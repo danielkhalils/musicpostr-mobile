@@ -4,7 +4,7 @@ import { AppEvents } from './storage';
 
 export type AudienceOption = 'everyone' | 'friends' | 'nobody';
 export type FeedSortOption = 'for_you' | 'recent' | 'friends_only';
-export type ActivityCardMode = 'full' | 'compact';
+export type ActivityCardMode = 'full' | 'social' | 'compact';
 export type RatingScaleOption = '5_stars' | '10_points' | '100_points';
 export type StreamingServiceOption = 'spotify' | 'apple_music' | 'youtube_music' | 'deezer' | 'tidal';
 export type ImageQualityOption = 'auto' | 'high' | 'data_saver';

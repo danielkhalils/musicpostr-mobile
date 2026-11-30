@@ -327,6 +327,9 @@ export default function AlbumDetailScreen() {
         ).toFixed(1)
       );
 
+      const wasAlreadyListener = Boolean(
+        album.listenedByMe || album.isFavorite || currentUserReview
+      );
       const shouldMarkListened = !album.listenedByMe;
       if (shouldMarkListened) {
         await toggleListenedAlbumInSupabase(user.id, album, false);
@@ -339,9 +342,9 @@ export default function AlbumDetailScreen() {
         totalReviews: nextTotal,
         communityRating: nextAvg,
         listenedByMe: true,
-        listenersCount: shouldMarkListened
-          ? album.listenersCount + 1
-          : album.listenersCount,
+        listenersCount: wasAlreadyListener
+          ? album.listenersCount
+          : album.listenersCount + 1,
       });
       notifyCatalogUpdated();
 
@@ -542,10 +545,14 @@ export default function AlbumDetailScreen() {
       return;
     }
     const prev = Boolean(album.listenedByMe);
+    const hasOtherListenerSignal = Boolean(album.isFavorite || currentUserReview);
+    const nextListenersCount = hasOtherListenerSignal
+      ? album.listenersCount
+      : Math.max(0, prev ? album.listenersCount - 1 : album.listenersCount + 1);
     setAlbum({
       ...album,
       listenedByMe: !prev,
-      listenersCount: Math.max(0, prev ? album.listenersCount - 1 : album.listenersCount + 1),
+      listenersCount: nextListenersCount,
     });
     await toggleListenedAlbumInSupabase(user.id, album, prev);
     notifyCatalogUpdated();
@@ -558,12 +565,25 @@ export default function AlbumDetailScreen() {
       return;
     }
     const prevFav = Boolean(album.isFavorite);
+    const hasOtherListenerSignal = Boolean(album.listenedByMe || currentUserReview);
+    const nextListenersCount = hasOtherListenerSignal
+      ? album.listenersCount
+      : Math.max(0, prevFav ? album.listenersCount - 1 : album.listenersCount + 1);
     setAlbum({
       ...album,
       isFavorite: !prevFav,
+      listenersCount: nextListenersCount,
     });
     const isFav = await toggleFavoriteAlbumInSupabase(user.id, album);
-    setAlbum((curr) => (curr ? { ...curr, isFavorite: isFav } : curr));
+    setAlbum((curr) => {
+      if (!curr) return curr;
+      const resolvedListenersCount = hasOtherListenerSignal
+        ? curr.listenersCount
+        : isFav === !prevFav
+          ? curr.listenersCount
+          : Math.max(0, isFav ? album.listenersCount + 1 : album.listenersCount - 1);
+      return { ...curr, isFavorite: isFav, listenersCount: resolvedListenersCount };
+    });
     notifyCatalogUpdated();
   };
 

@@ -47,7 +47,6 @@ import {
   LogOut,
   MessageSquareOff,
   Moon,
-  Music,
   Palette,
   Plus,
   Save,
@@ -89,7 +88,6 @@ type SettingsSection =
   | 'privacy'
   | 'moderation'
   | 'notifications'
-  | 'content'
   | 'appearance'
   | 'data_about';
 
@@ -145,18 +143,11 @@ const HUB_ITEMS: HubItemDef[] = [
     keywords: 'notificacoes push email nao perturbe curtidas comentarios seguidores mencoes lancamentos listas resumo',
   },
   {
-    id: 'content',
-    group: 'experience',
-    title: 'Feed, Avaliações & Música',
-    subtitle: 'Ordenação do feed, escala de notas, streaming e qualidade de mídia',
-    keywords: 'feed ordenacao algoritmo cronologico avaliacoes estrelas nota escala streaming spotify apple deezer tidal previas qualidade capas',
-  },
-  {
     id: 'appearance',
     group: 'experience',
-    title: 'Aparência, Idioma & Acessibilidade',
-    subtitle: 'Tema escuro/claro, idioma, tamanho de texto, contraste e vibração',
-    keywords: 'aparencia tema escuro claro dark light idioma portugues ingles espanhol fonte texto acessibilidade contraste animacoes vibracao tatil',
+    title: 'Aparência, Feed & Música',
+    subtitle: 'Tema, modelo da interface, feed, avaliações, streaming, idioma e acessibilidade',
+    keywords: 'aparencia tema escuro claro dark light modelo interface padrao grande compacto rede social feed ordenacao algoritmo cronologico avaliacoes estrelas nota escala streaming spotify apple deezer tidal previas qualidade capas idioma portugues ingles espanhol fonte texto acessibilidade contraste animacoes vibracao tatil',
   },
   {
     id: 'data_about',
@@ -592,8 +583,6 @@ export default function SettingsScreen() {
         return { icon: <EyeOff size={17} color={colors.rose} />, bg: `${colors.rose}18` };
       case 'notifications':
         return { icon: <Bell size={17} color={colors.amber} />, bg: `${colors.amber}18` };
-      case 'content':
-        return { icon: <Music size={17} color={colors.emerald} />, bg: `${colors.emerald}18` };
       case 'appearance':
         return { icon: <Palette size={17} color={colors.primary} />, bg: `${colors.primary}18` };
       case 'data_about':
@@ -1798,38 +1787,95 @@ export default function SettingsScreen() {
   );
 
   // ==========================
-  // 7. FEED, AVALIAÇÕES & MÚSICA
+  // 7. APARÊNCIA, FEED & MÚSICA
   // ==========================
-  const renderContentSection = () => (
+  const renderAppearanceSection = () => (
     <>
       <SettingsSubHeader
-        title="Feed, Avaliações & Música"
-        subtitle="Personalize a forma como você descobre, ouve e avalia álbuns."
-        icon={<Music size={20} color={colors.emerald} />}
+        title="Aparência, Feed & Música"
+        subtitle="Personalize tema, modelo da interface, feed, avaliações, streaming, idioma e acessibilidade."
+        icon={<Palette size={20} color={colors.primary} />}
         onBack={() => openSection('hub')}
       />
       {renderFeedbackBanners()}
 
-      <SettingsSectionCard title="Feed Social" icon={<Sliders size={16} color={colors.primary} />}>
+      <SettingsSectionCard title="Tema do Aplicativo">
+        <View style={styles.themeRow}>
+          <TouchableOpacity
+            onPress={() => setDarkMode(true)}
+            activeOpacity={0.8}
+            style={[
+              styles.themeOption,
+              {
+                backgroundColor: isDark ? `${colors.primary}18` : colors.secondary,
+                borderColor: isDark ? colors.primary : colors.border,
+              },
+            ]}
+          >
+            <Moon size={18} color={isDark ? colors.primary : colors.mutedForeground} />
+            <Text style={{ fontSize: 13, fontWeight: '800', color: colors.foreground }}>
+              Modo Escuro
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setDarkMode(false)}
+            activeOpacity={0.8}
+            style={[
+              styles.themeOption,
+              {
+                backgroundColor: !isDark ? `${colors.primary}18` : colors.secondary,
+                borderColor: !isDark ? colors.primary : colors.border,
+              },
+            ]}
+          >
+            <Sun size={18} color={!isDark ? colors.amber : colors.mutedForeground} />
+            <Text style={{ fontSize: 13, fontWeight: '800', color: colors.foreground }}>
+              Modo Claro
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </SettingsSectionCard>
+
+      <SettingsSectionCard title="Modelo da Interface">
         <SettingsChoiceGroup
-          label="Visualização dos Cards de Atividade"
-          helper="Aplica-se à Timeline, Perfil, Comunidades e Minhas Avaliações."
+          label="Exibição das Atividades"
+          helper="Escolha como as atividades aparecem na tela inicial, perfil, comunidade e demais listas."
           value={ext.activityCardMode}
           onChange={(v) => updateExt('activityCardMode', v)}
           options={[
             {
               value: 'full',
-              label: 'Completo (Estilo Feed)',
-              description: 'Capa grande em destaque, selo de nota e visualização completa igual à timeline.',
+              label: 'Padrão',
+              description: 'Atividades exibidas em cards com capa em destaque e bordas arredondadas.',
+            },
+            {
+              value: 'social',
+              label: 'Grande (Rede Social)',
+              description: 'Exibição em modo feed de rede social, de ponta a ponta e separadas por linhas.',
             },
             {
               value: 'compact',
               label: 'Compacto',
-              description: 'Layout condensado em linha com miniatura da capa para navegar mais rápido.',
+              description: 'Exibição pequena dos cards de atividade com miniatura para navegar mais rápido.',
             },
           ]}
         />
         <SettingsDivider />
+        <SettingsChoiceGroup
+          label="Qualidade de Capas e Imagens"
+          layout="pills"
+          value={ext.imageQuality}
+          onChange={(v) => updateExt('imageQuality', v)}
+          options={[
+            { value: 'auto', label: 'Automática' },
+            { value: 'high', label: 'Alta (HD)' },
+            { value: 'data_saver', label: 'Economia de Dados' },
+          ]}
+        />
+      </SettingsSectionCard>
+
+      <SettingsSectionCard title="Feed Social" icon={<Sliders size={16} color={colors.primary} />}>
         <SettingsChoiceGroup
           label="Ordenação Padrão do Feed"
           value={ext.defaultFeedSort}
@@ -1875,96 +1921,7 @@ export default function SettingsScreen() {
         />
       </SettingsSectionCard>
 
-      <SettingsSectionCard title="Streaming & Mídia">
-        <SettingsChoiceGroup
-          label="Serviço de Streaming Preferido"
-          helper="Usado como atalho principal ao abrir álbuns e faixas."
-          layout="pills"
-          value={ext.preferredStreaming}
-          onChange={(v) => updateExt('preferredStreaming', v)}
-          options={[
-            { value: 'spotify', label: 'Spotify' },
-            { value: 'apple_music', label: 'Apple Music' },
-            { value: 'youtube_music', label: 'YouTube Music' },
-            { value: 'deezer', label: 'Deezer' },
-            { value: 'tidal', label: 'Tidal' },
-          ]}
-        />
-        <SettingsDivider />
-        <SettingsToggleRow
-          title="Reprodução Automática de Prévias"
-          subtitle="Tocar trechos curtos automaticamente ao abrir um álbum no Wi-Fi."
-          value={ext.autoplayPreviews}
-          onValueChange={(v) => updateExt('autoplayPreviews', v)}
-          showDivider
-        />
-        <SettingsChoiceGroup
-          label="Qualidade de Capas e Imagens"
-          layout="pills"
-          value={ext.imageQuality}
-          onChange={(v) => updateExt('imageQuality', v)}
-          options={[
-            { value: 'auto', label: 'Automática' },
-            { value: 'high', label: 'Alta (HD)' },
-            { value: 'data_saver', label: 'Economia de Dados' },
-          ]}
-        />
-      </SettingsSectionCard>
-    </>
-  );
-
-  // ==========================
-  // 8. APARÊNCIA & ACESSIBILIDADE
-  // ==========================
-  const renderAppearanceSection = () => (
-    <>
-      <SettingsSubHeader
-        title="Aparência, Idioma & Acessibilidade"
-        subtitle="Ajuste tema visual, idioma e recursos de leitura e conforto."
-        icon={<Palette size={20} color={colors.primary} />}
-        onBack={() => openSection('hub')}
-      />
-      {renderFeedbackBanners()}
-
-      <SettingsSectionCard title="Tema do Aplicativo">
-        <View style={styles.themeRow}>
-          <TouchableOpacity
-            onPress={() => setDarkMode(true)}
-            activeOpacity={0.8}
-            style={[
-              styles.themeOption,
-              {
-                backgroundColor: isDark ? `${colors.primary}18` : colors.secondary,
-                borderColor: isDark ? colors.primary : colors.border,
-              },
-            ]}
-          >
-            <Moon size={18} color={isDark ? colors.primary : colors.mutedForeground} />
-            <Text style={{ fontSize: 13, fontWeight: '800', color: colors.foreground }}>
-              Modo Escuro
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => setDarkMode(false)}
-            activeOpacity={0.8}
-            style={[
-              styles.themeOption,
-              {
-                backgroundColor: !isDark ? `${colors.primary}18` : colors.secondary,
-                borderColor: !isDark ? colors.primary : colors.border,
-              },
-            ]}
-          >
-            <Sun size={18} color={!isDark ? colors.amber : colors.mutedForeground} />
-            <Text style={{ fontSize: 13, fontWeight: '800', color: colors.foreground }}>
-              Modo Claro
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </SettingsSectionCard>
-
-      <SettingsSectionCard title="Idioma & Tipografia">
+      <SettingsSectionCard title="Acessibilidade & Conforto">
         <SettingsChoiceGroup
           label="Idioma da Interface"
           layout="pills"
@@ -1977,20 +1934,6 @@ export default function SettingsScreen() {
           ]}
         />
         <SettingsDivider />
-        <SettingsChoiceGroup
-          label="Tamanho do Texto"
-          layout="pills"
-          value={ext.fontScale}
-          onChange={(v) => updateExt('fontScale', v)}
-          options={[
-            { value: 'compact', label: 'Compacto' },
-            { value: 'default', label: 'Padrão' },
-            { value: 'large', label: 'Grande' },
-          ]}
-        />
-      </SettingsSectionCard>
-
-      <SettingsSectionCard title="Acessibilidade & Conforto">
         <SettingsToggleRow
           title="Reduzir Animações e Movimentos"
           subtitle="Minimiza transições e efeitos visuais de movimento na navegação."
@@ -2179,7 +2122,6 @@ export default function SettingsScreen() {
           {activeSection === 'privacy' && renderPrivacySection()}
           {activeSection === 'moderation' && renderModerationSection()}
           {activeSection === 'notifications' && renderNotificationsSection()}
-          {activeSection === 'content' && renderContentSection()}
           {activeSection === 'appearance' && renderAppearanceSection()}
           {activeSection === 'data_about' && renderDataAboutSection()}
         </ScrollView>

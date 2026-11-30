@@ -22,11 +22,13 @@ import { useAppTheme } from '@/context/ThemeContext';
 import { type FeedPostItem } from '@/services/musicBrainz.service';
 import { type ActivityCardMode } from '@/services/settings.service';
 import { formatRating } from '@/utils/rating';
+import { AnimatedLikeButton } from './AnimatedLikeButton';
 import { CoverImage } from './CoverImage';
 
 export interface FeedPostCardProps {
   item: FeedPostItem;
   cardMode: ActivityCardMode;
+  variant?: 'card' | 'flat';
   isCommentsOpen?: boolean;
   canShare?: boolean;
   onPressAuthor?: () => void;
@@ -57,6 +59,7 @@ function getActivityActionText(item: FeedPostItem) {
 export const FeedPostCard = React.memo(function FeedPostCard({
   item,
   cardMode,
+  variant = 'card',
   isCommentsOpen = false,
   canShare = false,
   onPressAuthor,
@@ -68,6 +71,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
   isDeleting = false,
 }: FeedPostCardProps) {
   const { colors, isDark } = useAppTheme();
+  const isFlat = variant === 'flat';
   const isSuperfanActivity = item.activityType === 'superfan';
   const isIdolActivity = item.activityType === 'follow_idol' || isSuperfanActivity;
   const isFavoriteActivity = item.activityType === 'favorite';
@@ -154,8 +158,8 @@ export const FeedPostCard = React.memo(function FeedPostCard({
   return (
     <View
       style={[
-        styles.postCard,
-        {
+        isFlat ? styles.postFlat : styles.postCard,
+        !isFlat && {
           backgroundColor: colors.card,
           borderColor: colors.border,
           shadowOpacity: isDark ? 0.35 : 0.06,
@@ -163,7 +167,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
       ]}
     >
       {/* 1. CABEÇALHO DO POST (Autor + Ação + Tempo + Badge) */}
-      <View style={styles.postHeader}>
+      <View style={[styles.postHeader, isFlat && styles.flatHorizontalPadding]}>
         <TouchableOpacity
           style={styles.authorTouchArea}
           onPress={onPressAuthor}
@@ -334,7 +338,10 @@ export const FeedPostCard = React.memo(function FeedPostCard({
         </TouchableOpacity>
       ) : (
         <TouchableOpacity
-          style={styles.heroMediaContainer}
+          style={[
+            styles.heroMediaContainer,
+            isFlat && styles.heroMediaContainerFlat,
+          ]}
           onPress={onPressTarget}
           activeOpacity={0.92}
         >
@@ -390,7 +397,10 @@ export const FeedPostCard = React.memo(function FeedPostCard({
               'rgba(0, 0, 0, 0.9)',
             ]}
             locations={[0, 0.45, 0.72, 1]}
-            style={styles.heroGradientOverlay}
+            style={[
+              styles.heroGradientOverlay,
+              isFlat && styles.heroGradientOverlayFlat,
+            ]}
           >
             <View style={styles.heroMediaInfo}>
               <View style={styles.heroMediaTypePill}>
@@ -413,32 +423,24 @@ export const FeedPostCard = React.memo(function FeedPostCard({
       )}
 
       {/* 3. BARRA DE INTERAÇÃO ESTILO INSTAGRAM (Curtir, Comentar, Compartilhar) */}
-      <View style={styles.instagramActionBar}>
+      <View
+        style={[
+          styles.instagramActionBar,
+          isFlat && styles.instagramActionBarFlat,
+        ]}
+      >
         {/* Botão Curtir */}
-        <TouchableOpacity
-          style={styles.instagramActionBtn}
+        <AnimatedLikeButton
+          isLiked={item.isLiked}
+          likesCount={item.likesCount}
+          size={22}
+          activeColor={colors.rose}
+          inactiveColor={colors.foreground}
           onPress={onToggleLike}
-          activeOpacity={0.7}
+          style={styles.instagramActionBtn}
+          countStyle={styles.instagramActionCount}
           accessibilityLabel="Curtir publicação"
-        >
-          <Heart
-            size={22}
-            color={item.isLiked ? colors.rose : colors.foreground}
-            fill={item.isLiked ? colors.rose : 'transparent'}
-          />
-          {item.likesCount > 0 && (
-            <Text
-              style={[
-                styles.instagramActionCount,
-                {
-                  color: item.isLiked ? colors.rose : colors.foreground,
-                },
-              ]}
-            >
-              {item.likesCount}
-            </Text>
-          )}
-        </TouchableOpacity>
+        />
 
         {/* Botão Comentar */}
         <TouchableOpacity
@@ -479,7 +481,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
       </View>
 
       {/* 3.5. FAVORITO (quando escolhida na avaliação) */}
-      {cardMode === 'full' && Boolean(item.favoriteTrack) && !isIdolActivity && (
+      {cardMode !== 'compact' && Boolean(item.favoriteTrack) && !isIdolActivity && (
         <View
           style={{
             flexDirection: 'row',
@@ -512,8 +514,13 @@ export const FeedPostCard = React.memo(function FeedPostCard({
       )}
 
       {/* 4. CAPTION DO USUÁRIO ESTILO INSTAGRAM */}
-      {cardMode === 'full' && Boolean(item.comment) && (
-        <View style={styles.instagramCaptionContainer}>
+      {cardMode !== 'compact' && Boolean(item.comment) && (
+        <View
+          style={[
+            styles.instagramCaptionContainer,
+            isFlat && styles.flatHorizontalPadding,
+          ]}
+        >
           <Text
             style={[styles.instagramCaptionText, { color: colors.foreground }]}
           >
@@ -532,55 +539,97 @@ export const FeedPostCard = React.memo(function FeedPostCard({
       )}
 
       {/* 5. PRÉVIA DO ÚLTIMO COMENTÁRIO (abre o bottom sheet estilo rede social) */}
-      {item.comments.length > 0 && (
-        <TouchableOpacity
-          style={[
-            styles.commentPreviewBox,
-            {
-              backgroundColor: isDark
-                ? 'rgba(39, 39, 42, 0.35)'
-                : colors.secondary,
-              borderColor: colors.border,
-            },
-          ]}
-          onPress={onPressComment}
-          activeOpacity={0.8}
-        >
-          <CoverImage
-            uri={item.comments[item.comments.length - 1].avatar}
-            style={styles.commentPreviewAvatar}
-            fallbackType="artist"
-          />
-          <Text
-            style={[
-              styles.commentPreviewText,
-              { color: colors.mutedForeground },
-            ]}
-            numberOfLines={1}
+      {item.comments.length > 0 &&
+        (isFlat ? (
+          <TouchableOpacity
+            style={styles.commentPreviewFlat}
+            onPress={onPressComment}
+            activeOpacity={0.75}
           >
+            {item.comments.length > 1 && (
+              <Text
+                style={[
+                  styles.viewAllCommentsText,
+                  { color: colors.mutedForeground },
+                ]}
+              >
+                Ver todos os {item.comments.length} comentários
+              </Text>
+            )}
+            <View style={styles.commentPreviewFlatRow}>
+              <CoverImage
+                uri={item.comments[item.comments.length - 1].avatar}
+                style={styles.commentPreviewAvatar}
+                fallbackType="artist"
+              />
+              <Text
+                style={[
+                  styles.commentPreviewText,
+                  { color: colors.foreground },
+                ]}
+                numberOfLines={2}
+              >
+                <Text
+                  style={{
+                    fontWeight: '800',
+                    color: colors.foreground,
+                  }}
+                >
+                  {item.comments[item.comments.length - 1].author}{' '}
+                </Text>
+                {item.comments[item.comments.length - 1].text}
+              </Text>
+            </View>
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity
+            style={[
+              styles.commentPreviewBox,
+              {
+                backgroundColor: isDark
+                  ? 'rgba(39, 39, 42, 0.35)'
+                  : colors.secondary,
+                borderColor: colors.border,
+              },
+            ]}
+            onPress={onPressComment}
+            activeOpacity={0.8}
+          >
+            <CoverImage
+              uri={item.comments[item.comments.length - 1].avatar}
+              style={styles.commentPreviewAvatar}
+              fallbackType="artist"
+            />
             <Text
-              style={{
-                fontWeight: '800',
-                color: colors.foreground,
-              }}
+              style={[
+                styles.commentPreviewText,
+                { color: colors.mutedForeground },
+              ]}
+              numberOfLines={1}
             >
-              {item.comments[item.comments.length - 1].author}:{' '}
+              <Text
+                style={{
+                  fontWeight: '800',
+                  color: colors.foreground,
+                }}
+              >
+                {item.comments[item.comments.length - 1].author}:{' '}
+              </Text>
+              {item.comments[item.comments.length - 1].text}
             </Text>
-            {item.comments[item.comments.length - 1].text}
-          </Text>
-          {item.comments.length > 1 && (
-            <Text
-              style={{
-                fontSize: 11,
-                fontWeight: '700',
-                color: colors.primary,
-              }}
-            >
-              Ver {item.comments.length}
-            </Text>
-          )}
-        </TouchableOpacity>
-      )}
+            {item.comments.length > 1 && (
+              <Text
+                style={{
+                  fontSize: 11,
+                  fontWeight: '700',
+                  color: colors.primary,
+                }}
+              >
+                Ver {item.comments.length}
+              </Text>
+            )}
+          </TouchableOpacity>
+        ))}
     </View>
   );
 });
@@ -594,6 +643,13 @@ const styles = StyleSheet.create({
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowRadius: 12,
+  },
+  postFlat: {
+    paddingVertical: 14,
+    gap: 10,
+  },
+  flatHorizontalPadding: {
+    paddingHorizontal: 14,
   },
   postHeader: {
     flexDirection: 'row',
@@ -725,6 +781,10 @@ const styles = StyleSheet.create({
     position: 'relative',
     backgroundColor: '#09090b',
   },
+  heroMediaContainerFlat: {
+    borderRadius: 0,
+    aspectRatio: 1.45,
+  },
   heroMediaImage: {
     position: 'absolute',
     top: 0,
@@ -773,6 +833,10 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingBottom: 12,
   },
+  heroGradientOverlayFlat: {
+    paddingHorizontal: 14,
+    paddingBottom: 14,
+  },
   heroMediaInfo: {
     gap: 2,
   },
@@ -816,6 +880,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
     paddingVertical: 2,
   },
+  instagramActionBarFlat: {
+    paddingHorizontal: 14,
+    paddingTop: 2,
+    paddingBottom: 0,
+    gap: 20,
+  },
   instagramActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -846,6 +916,19 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 12,
     borderWidth: 1,
+  },
+  commentPreviewFlat: {
+    paddingHorizontal: 14,
+    gap: 5,
+  },
+  viewAllCommentsText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  commentPreviewFlatRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
   },
   commentPreviewAvatar: {
     width: 20,

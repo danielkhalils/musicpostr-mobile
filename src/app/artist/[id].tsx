@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
+  Animated,
   View,
   Text,
   ScrollView,
@@ -34,6 +35,7 @@ import { Image } from 'expo-image';
 import { CoverImage } from '@/components/CoverImage';
 import { AwardLogo } from '@/components/AwardLogo';
 import { RecordLabelLogo } from '@/components/RecordLabelLogo';
+import { SuperfanCelebration } from '@/components/SuperfanCelebration';
 import {
   buildDeezerCoverIndex,
   fetchDeezerArtistAlbums,
@@ -93,6 +95,11 @@ export default function ArtistDetailScreen() {
 
   const [followedIds, setFollowedIds] = useState<string[]>([]);
   const [superfanIds, setSuperfanIds] = useState<string[]>([]);
+  const [showSuperfanCelebration, setShowSuperfanCelebration] = useState(false);
+  const [superfanBtnScale] = useState(() => new Animated.Value(1));
+  const handleCloseSuperfanCelebration = useCallback(() => {
+    setShowSuperfanCelebration(false);
+  }, []);
 
   const [visibleAlbumsCount, setVisibleAlbumsCount] = useState(10);
   const [visibleEpsCount, setVisibleEpsCount] = useState(10);
@@ -435,6 +442,24 @@ export default function ArtistDetailScreen() {
     setSuperfanIds((prev) =>
       currentlySuperfan ? prev.filter((item) => item !== id) : [...prev, id]
     );
+    if (!currentlySuperfan) {
+      setShowSuperfanCelebration(true);
+      superfanBtnScale.setValue(0.76);
+      Animated.sequence([
+        Animated.spring(superfanBtnScale, {
+          toValue: 1.18,
+          friction: 4,
+          tension: 220,
+          useNativeDriver: true,
+        }),
+        Animated.spring(superfanBtnScale, {
+          toValue: 1,
+          friction: 5,
+          tension: 180,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    }
     if (!currentlySuperfan && !followedIds.includes(id)) {
       setFollowedIds((prev) => [...prev, id]);
     }
@@ -664,41 +689,43 @@ export default function ArtistDetailScreen() {
               </TouchableOpacity>
 
               {/* Botão de Superfã com estrela dourada */}
-              <TouchableOpacity
-                onPress={handleToggleSuperfan}
-                style={[
-                  styles.heroFollowBtn,
-                  isSuperfan
-                    ? {
-                        backgroundColor: 'rgba(245, 158, 11, 0.24)',
-                        borderColor: '#f59e0b',
-                      }
-                    : {
-                        backgroundColor: isDark
-                          ? 'rgba(0, 0, 0, 0.55)'
-                          : 'rgba(245, 158, 11, 0.10)',
-                        borderColor: isDark
-                          ? 'rgba(251, 191, 36, 0.55)'
-                          : 'rgba(217, 119, 6, 0.35)',
-                      },
-                ]}
-                activeOpacity={0.85}
-                accessibilityLabel={isSuperfan ? 'Remover Superfã' : 'Tornar-se Superfã'}
-              >
-                <Star
-                  size={12}
-                  color="#fbbf24"
-                  fill={isSuperfan ? '#fbbf24' : 'transparent'}
-                />
-                <Text
+              <Animated.View style={{ transform: [{ scale: superfanBtnScale }] }}>
+                <TouchableOpacity
+                  onPress={handleToggleSuperfan}
                   style={[
-                    styles.heroFollowBtnText,
-                    { color: isSuperfan ? '#fbbf24' : isDark ? '#fde68a' : '#b45309' },
+                    styles.heroFollowBtn,
+                    isSuperfan
+                      ? {
+                          backgroundColor: 'rgba(245, 158, 11, 0.24)',
+                          borderColor: '#f59e0b',
+                        }
+                      : {
+                          backgroundColor: isDark
+                            ? 'rgba(0, 0, 0, 0.55)'
+                            : 'rgba(245, 158, 11, 0.10)',
+                          borderColor: isDark
+                            ? 'rgba(251, 191, 36, 0.55)'
+                            : 'rgba(217, 119, 6, 0.35)',
+                        },
                   ]}
+                  activeOpacity={0.85}
+                  accessibilityLabel={isSuperfan ? 'Remover Superfã' : 'Tornar-se Superfã'}
                 >
-                  Superfã
-                </Text>
-              </TouchableOpacity>
+                  <Star
+                    size={12}
+                    color="#fbbf24"
+                    fill={isSuperfan ? '#fbbf24' : 'transparent'}
+                  />
+                  <Text
+                    style={[
+                      styles.heroFollowBtnText,
+                      { color: isSuperfan ? '#fbbf24' : isDark ? '#fde68a' : '#b45309' },
+                    ]}
+                  >
+                    Superfã
+                  </Text>
+                </TouchableOpacity>
+              </Animated.View>
             </View>
           </View>
         </View>
@@ -1268,6 +1295,13 @@ export default function ArtistDetailScreen() {
           )}
         </View>
       </ScrollView>
+
+      {/* Animação de celebração ao se tornar Superfã */}
+      <SuperfanCelebration
+        visible={showSuperfanCelebration}
+        artistName={artistName}
+        onComplete={handleCloseSuperfanCelebration}
+      />
 
       {/* Modal de Informações Detalhadas do Artista */}
       <Modal

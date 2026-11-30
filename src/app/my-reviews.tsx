@@ -143,25 +143,42 @@ export default function MyReviewsScreen() {
             </Text>
           </View>
         ) : (
-          <View style={{ gap: 12 }}>
-            {reviews.slice(0, visibleCount).map((rev) =>
-              cardMode === 'full' ? (
-                <FeedStyleActivityCard
-                  key={rev.id}
-                  activityType="review"
-                  authorName={authProfile?.full_name || authProfile?.username || 'Você'}
-                  authorUsername={authProfile?.username || 'user'}
-                  authorAvatar={authProfile?.avatar_url || ''}
-                  timeAgo={rev.date}
-                  title={rev.albumTitle}
-                  subtitle={rev.artistName}
-                  coverUrl={rev.coverUrl}
-                  rating={rev.rating}
-                  comment={rev.comment}
-                  onPressTarget={() => router.push(`/album/${rev.albumId}` as any)}
-                  onDelete={() => handleDelete(rev.id, rev.albumTitle)}
-                  isDeleting={deletingReviewId === rev.id}
-                />
+          <View
+            style={
+              cardMode === 'social'
+                ? { gap: 0, marginHorizontal: -14 }
+                : { gap: 12 }
+            }
+          >
+            {reviews.slice(0, visibleCount).map((rev, index, list) =>
+              cardMode !== 'compact' ? (
+                <React.Fragment key={rev.id}>
+                  <FeedStyleActivityCard
+                    activityType="review"
+                    variant={cardMode === 'social' ? 'flat' : 'card'}
+                    authorName={authProfile?.full_name || authProfile?.username || 'Você'}
+                    authorUsername={authProfile?.username || 'user'}
+                    authorAvatar={authProfile?.avatar_url || ''}
+                    timeAgo={rev.date}
+                    title={rev.albumTitle}
+                    subtitle={rev.artistName}
+                    coverUrl={rev.coverUrl}
+                    rating={rev.rating}
+                    comment={rev.comment}
+                    onPressTarget={() => router.push(`/album/${rev.albumId}` as any)}
+                    onDelete={() => handleDelete(rev.id, rev.albumTitle)}
+                    isDeleting={deletingReviewId === rev.id}
+                  />
+                  {cardMode === 'social' && index < list.length - 1 && (
+                    <View
+                      style={{
+                        height: StyleSheet.hairlineWidth,
+                        width: '100%',
+                        backgroundColor: colors.border,
+                      }}
+                    />
+                  )}
+                </React.Fragment>
               ) : (
               <View
                 key={rev.id}

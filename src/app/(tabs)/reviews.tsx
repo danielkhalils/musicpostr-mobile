@@ -1,5 +1,6 @@
 import { CoverImage } from '@/components/CoverImage';
 import { PageHeader } from '@/components/PageHeader';
+import { AnimatedLikeButton } from '@/components/AnimatedLikeButton';
 import { FeedStyleActivityCard } from '@/components/FeedStyleActivityCard';
 import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
 import { useAppTheme } from '@/context/ThemeContext';
@@ -18,7 +19,6 @@ import {
   ChevronDown,
   Clock,
   Flame,
-  Heart,
   MessageSquare,
   Search,
   Share2,
@@ -546,29 +546,46 @@ export default function CommunityReviewsScreen() {
           </View>
         ) : (
           <>
-            {displayedReviews.map((review) =>
-              cardMode === 'full' ? (
-                <FeedStyleActivityCard
-                  key={review.id}
-                  activityType="review"
-                  authorName={review.userName}
-                  authorUsername={review.username}
-                  authorAvatar={review.userAvatar}
-                  timeAgo={review.timeAgo}
-                  title={review.albumTitle}
-                  subtitle={review.artistName}
-                  coverUrl={review.albumCover}
-                  rating={review.rating}
-                  comment={review.comment}
-                  onPressTarget={() => router.push(`/album/${review.albumId}` as any)}
-                  onPressAuthor={() => router.push(`/user/${review.username}` as any)}
-                  likesCount={review.likesCount}
-                  isLiked={review.isLiked}
-                  onToggleLike={() => handleToggleLike(review.id)}
-                  commentsCount={review.commentsCount}
-                  onPressComment={() => router.push(`/album/${review.albumId}` as any)}
-                  onShare={() => handleShareReview(review)}
-                />
+            <View
+              style={
+                cardMode === 'social'
+                  ? styles.socialReviewsWrapper
+                  : styles.reviewsListContainer
+              }
+            >
+            {displayedReviews.map((review, index, list) =>
+              cardMode !== 'compact' ? (
+                <React.Fragment key={review.id}>
+                  <FeedStyleActivityCard
+                    activityType="review"
+                    variant={cardMode === 'social' ? 'flat' : 'card'}
+                    authorName={review.userName}
+                    authorUsername={review.username}
+                    authorAvatar={review.userAvatar}
+                    timeAgo={review.timeAgo}
+                    title={review.albumTitle}
+                    subtitle={review.artistName}
+                    coverUrl={review.albumCover}
+                    rating={review.rating}
+                    comment={review.comment}
+                    onPressTarget={() => router.push(`/album/${review.albumId}` as any)}
+                    onPressAuthor={() => router.push(`/user/${review.username}` as any)}
+                    likesCount={review.likesCount}
+                    isLiked={review.isLiked}
+                    onToggleLike={() => handleToggleLike(review.id)}
+                    commentsCount={review.commentsCount}
+                    onPressComment={() => router.push(`/album/${review.albumId}` as any)}
+                    onShare={() => handleShareReview(review)}
+                  />
+                  {cardMode === 'social' && index < list.length - 1 && (
+                    <View
+                      style={[
+                        styles.feedDivider,
+                        { backgroundColor: colors.border },
+                      ]}
+                    />
+                  )}
+                </React.Fragment>
               ) : (
               <View
                 key={review.id}
@@ -716,27 +733,17 @@ export default function CommunityReviewsScreen() {
 
                 {/* Rodapé de Ações: Curtir e Compartilhar */}
                 <View style={styles.cardActionsFooter}>
-                  <TouchableOpacity
+                  <AnimatedLikeButton
+                    isLiked={review.isLiked}
+                    likesCount={review.likesCount}
+                    size={16}
+                    activeColor={colors.rose}
+                    inactiveColor={colors.mutedForeground}
                     onPress={() => handleToggleLike(review.id)}
                     style={styles.actionBtn}
-                    activeOpacity={0.7}
-                  >
-                    <Heart
-                      size={16}
-                      color={review.isLiked ? colors.rose : colors.mutedForeground}
-                      fill={review.isLiked ? colors.rose : 'transparent'}
-                    />
-                    <Text
-                      style={[
-                        styles.actionBtnText,
-                        {
-                          color: review.isLiked ? colors.rose : colors.mutedForeground,
-                        },
-                      ]}
-                    >
-                      {review.likesCount}
-                    </Text>
-                  </TouchableOpacity>
+                    showZeroCount
+                    countStyle={styles.actionBtnText}
+                  />
 
                   <TouchableOpacity
                     onPress={() => handleShareReview(review)}
@@ -750,6 +757,7 @@ export default function CommunityReviewsScreen() {
               </View>
               )
             )}
+            </View>
 
             {/* Botão de carregar mais 10 publicações */}
             {visibleCount < filteredReviews.length && (
@@ -876,6 +884,14 @@ const styles = StyleSheet.create({
   },
   reviewsListContainer: {
     gap: 12,
+  },
+  socialReviewsWrapper: {
+    marginHorizontal: -14,
+    gap: 0,
+  },
+  feedDivider: {
+    height: StyleSheet.hairlineWidth,
+    width: '100%',
   },
   emptyCard: {
     padding: 32,

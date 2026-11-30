@@ -13,10 +13,12 @@ import {
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
 import { formatRating } from '@/utils/rating';
+import { AnimatedLikeButton } from './AnimatedLikeButton';
 import { CoverImage } from './CoverImage';
 
 export interface FeedStyleActivityCardProps {
   activityType: 'review' | 'favorite' | 'follow_idol';
+  variant?: 'card' | 'flat';
   authorName: string;
   authorUsername: string;
   authorAvatar?: string;
@@ -49,6 +51,7 @@ function getScoreColor(rating: number) {
 
 export function FeedStyleActivityCard({
   activityType,
+  variant = 'card',
   authorName,
   authorUsername,
   authorAvatar,
@@ -71,6 +74,7 @@ export function FeedStyleActivityCard({
   onShare,
 }: FeedStyleActivityCardProps) {
   const { colors, isDark } = useAppTheme();
+  const isFlat = variant === 'flat';
   const isIdol = activityType === 'follow_idol';
   const isFavorite = activityType === 'favorite';
 
@@ -83,8 +87,8 @@ export function FeedStyleActivityCard({
   return (
     <View
       style={[
-        styles.postCard,
-        {
+        isFlat ? styles.postFlat : styles.postCard,
+        !isFlat && {
           backgroundColor: colors.card,
           borderColor: colors.border,
           shadowOpacity: isDark ? 0.32 : 0.06,
@@ -92,7 +96,7 @@ export function FeedStyleActivityCard({
       ]}
     >
       {/* 1. Cabeçalho do Post */}
-      <View style={styles.postHeader}>
+      <View style={[styles.postHeader, isFlat && styles.flatHorizontalPadding]}>
         <TouchableOpacity
           style={styles.authorTouchArea}
           onPress={onPressAuthor}
@@ -201,7 +205,10 @@ export function FeedStyleActivityCard({
 
       {/* 2. Hero Media igual ao Feed */}
       <TouchableOpacity
-        style={styles.heroMediaContainer}
+        style={[
+          styles.heroMediaContainer,
+          isFlat && styles.heroMediaContainerFlat,
+        ]}
         onPress={onPressTarget}
         activeOpacity={0.92}
       >
@@ -245,7 +252,10 @@ export function FeedStyleActivityCard({
             'rgba(0, 0, 0, 0.9)',
           ]}
           locations={[0, 0.45, 0.72, 1]}
-          style={styles.heroGradientOverlay}
+          style={[
+            styles.heroGradientOverlay,
+            isFlat && styles.heroGradientOverlayFlat,
+          ]}
         >
           <View style={styles.heroMediaInfo}>
             <View style={styles.heroMediaTypePill}>
@@ -268,29 +278,19 @@ export function FeedStyleActivityCard({
 
       {/* 3. Barra de interações (quando fornecida) */}
       {(onToggleLike || onPressComment || onShare) && (
-        <View style={styles.actionBar}>
+        <View style={[styles.actionBar, isFlat && styles.flatHorizontalPadding]}>
           {onToggleLike && (
-            <TouchableOpacity
-              style={styles.actionBtn}
+            <AnimatedLikeButton
+              isLiked={isLiked}
+              likesCount={likesCount}
+              size={21}
+              activeColor={colors.rose}
+              inactiveColor={colors.foreground}
               onPress={onToggleLike}
-              activeOpacity={0.7}
-            >
-              <Heart
-                size={21}
-                color={isLiked ? colors.rose : colors.foreground}
-                fill={isLiked ? colors.rose : 'transparent'}
-              />
-              {likesCount > 0 && (
-                <Text
-                  style={[
-                    styles.actionCount,
-                    { color: isLiked ? colors.rose : colors.foreground },
-                  ]}
-                >
-                  {likesCount}
-                </Text>
-              )}
-            </TouchableOpacity>
+              style={styles.actionBtn}
+              countStyle={styles.actionCount}
+              accessibilityLabel="Curtir publicação"
+            />
           )}
 
           {onPressComment && (
@@ -322,7 +322,12 @@ export function FeedStyleActivityCard({
 
       {/* 4. Caption estilo Feed */}
       {Boolean(comment) && (
-        <View style={styles.captionContainer}>
+        <View
+          style={[
+            styles.captionContainer,
+            isFlat && styles.flatHorizontalPadding,
+          ]}
+        >
           <Text style={[styles.captionText, { color: colors.foreground }]}>
             <Text
               style={[styles.captionUsername, { color: colors.foreground }]}
@@ -347,6 +352,13 @@ const styles = StyleSheet.create({
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowRadius: 12,
+  },
+  postFlat: {
+    paddingVertical: 14,
+    gap: 10,
+  },
+  flatHorizontalPadding: {
+    paddingHorizontal: 14,
   },
   postHeader: {
     flexDirection: 'row',
@@ -427,6 +439,10 @@ const styles = StyleSheet.create({
     position: 'relative',
     backgroundColor: '#09090b',
   },
+  heroMediaContainerFlat: {
+    borderRadius: 0,
+    aspectRatio: 1.45,
+  },
   heroMediaImage: {
     position: 'absolute',
     top: 0,
@@ -474,6 +490,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingTop: 10,
     paddingBottom: 12,
+  },
+  heroGradientOverlayFlat: {
+    paddingHorizontal: 14,
+    paddingBottom: 14,
   },
   heroMediaInfo: {
     gap: 2,

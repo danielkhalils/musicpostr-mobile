@@ -40,6 +40,7 @@ export default function HomeScreen() {
   const { user, profile: authProfile } = useAuth();
   const { setIsHeaderVisible } = useHeaderVisibility();
   const { mode: cardMode } = useActivityCardMode();
+  const isSocialMode = cardMode === 'social';
   const lastScrollY = useRef(0);
 
   const [feedItems, setFeedItems] = useState<FeedPostItem[]>([]);
@@ -286,7 +287,9 @@ export default function HomeScreen() {
       <MobileHeader />
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={styles.container}
+        contentContainerStyle={
+          isSocialMode ? styles.containerSocial : styles.container
+        }
         showsVerticalScrollIndicator={false}
         onScroll={(e) => {
           handleScroll(e);
@@ -310,6 +313,7 @@ export default function HomeScreen() {
           <View
             style={[
               styles.headerBox,
+              isSocialMode && styles.headerBoxSocial,
               {
                 backgroundColor: colors.card,
                 borderColor: colors.border,
@@ -354,6 +358,7 @@ export default function HomeScreen() {
           <View
             style={[
               styles.emptyBox,
+              isSocialMode && styles.emptyBoxSocial,
               { backgroundColor: colors.card, borderColor: colors.border, gap: 10 },
             ]}
           >
@@ -399,8 +404,10 @@ export default function HomeScreen() {
             </TouchableOpacity>
           </View>
         ) : (
-          <View style={styles.feedList}>
-            {feedItems.slice(0, visibleCount).map((item) => {
+          <View
+            style={isSocialMode ? styles.feedListSocial : styles.feedList}
+          >
+            {feedItems.slice(0, visibleCount).map((item, index, list) => {
               const isArtistActivity =
                 item.activityType === 'follow_idol' ||
                 item.activityType === 'superfan';
@@ -424,18 +431,28 @@ export default function HomeScreen() {
               );
 
               return (
-                <FeedPostCard
-                  key={item.id}
-                  item={item}
-                  cardMode={cardMode}
-                  isCommentsOpen={activeCommentPostId === item.id}
-                  canShare={canShare}
-                  onPressAuthor={() => router.push(authorRoute as any)}
-                  onPressTarget={() => router.push(targetRoute as any)}
-                  onToggleLike={() => handleToggleLike(item.id)}
-                  onPressComment={() => handleOpenComments(item.id)}
-                  onShare={() => handleSharePost(item)}
-                />
+                <React.Fragment key={item.id}>
+                  <FeedPostCard
+                    item={item}
+                    cardMode={cardMode}
+                    variant={isSocialMode ? 'flat' : 'card'}
+                    isCommentsOpen={activeCommentPostId === item.id}
+                    canShare={canShare}
+                    onPressAuthor={() => router.push(authorRoute as any)}
+                    onPressTarget={() => router.push(targetRoute as any)}
+                    onToggleLike={() => handleToggleLike(item.id)}
+                    onPressComment={() => handleOpenComments(item.id)}
+                    onShare={() => handleSharePost(item)}
+                  />
+                  {isSocialMode && index < list.length - 1 && (
+                    <View
+                      style={[
+                        styles.feedDivider,
+                        { backgroundColor: colors.border },
+                      ]}
+                    />
+                  )}
+                </React.Fragment>
               );
             })}
           </View>
@@ -466,11 +483,21 @@ const styles = StyleSheet.create({
     padding: 14,
     paddingBottom: 110,
   },
+  containerSocial: {
+    paddingHorizontal: 0,
+    paddingTop: 0,
+    paddingBottom: 110,
+  },
   headerBox: {
     padding: 14,
     borderRadius: 18,
     borderWidth: 1,
     marginBottom: 14,
+  },
+  headerBoxSocial: {
+    marginHorizontal: 14,
+    marginTop: 12,
+    marginBottom: 8,
   },
   headerRow: {
     flexDirection: 'row',
@@ -505,7 +532,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
+  emptyBoxSocial: {
+    marginHorizontal: 14,
+    marginTop: 16,
+  },
   feedList: {
     gap: 16,
+  },
+  feedListSocial: {
+    gap: 0,
+  },
+  feedDivider: {
+    height: StyleSheet.hairlineWidth,
+    width: '100%',
   },
 });

@@ -906,7 +906,7 @@ export async function getAlbumFromSupabase(
 
     const album = mapDbAlbumToCatalog(albumRow);
 
-    const [tracksRes, reviewsRes, listenedRes] = await Promise.all([
+    const [tracksRes, reviewsRes, allListenedRes, allFavoritesRes] = await Promise.all([
       supabase
         .from('tracks')
         .select('*')
@@ -917,14 +917,14 @@ export async function getAlbumFromSupabase(
         .select('*')
         .eq('album_id', albumId)
         .order('created_at', { ascending: false }),
-      currentUserId
-        ? supabase
-            .from('user_listened_albums')
-            .select('id')
-            .eq('user_id', currentUserId)
-            .eq('album_id', albumId)
-            .maybeSingle()
-        : Promise.resolve({ data: null, error: null }),
+      supabase
+        .from('user_listened_albums')
+        .select('user_id')
+        .eq('album_id', albumId),
+      supabase
+        .from('user_favorite_albums')
+        .select('user_id')
+        .eq('album_id', albumId),
     ]);
 
     if (!tracksRes.error && tracksRes.data) {
@@ -978,9 +978,36 @@ export async function getAlbumFromSupabase(
       }
     }
 
-    if (!listenedRes.error && listenedRes.data) {
-      album.listenedByMe = true;
+    const listenerUserIds = new Set<string>();
+    if (!reviewsRes.error && reviewsRes.data) {
+      reviewsRes.data.forEach((r: any) => {
+        const key = r.user_id
+          ? String(r.user_id)
+          : r.username
+            ? `u:${String(r.username).toLowerCase()}`
+            : `r:${String(r.id)}`;
+        listenerUserIds.add(key);
+      });
     }
+    if (!allListenedRes.error && allListenedRes.data) {
+      allListenedRes.data.forEach((row: any) => {
+        if (row.user_id) {
+          const uid = String(row.user_id);
+          listenerUserIds.add(uid);
+          if (currentUserId && uid === currentUserId) {
+            album.listenedByMe = true;
+          }
+        }
+      });
+    }
+    if (!allFavoritesRes.error && allFavoritesRes.data) {
+      allFavoritesRes.data.forEach((row: any) => {
+        if (row.user_id) {
+          listenerUserIds.add(String(row.user_id));
+        }
+      });
+    }
+    album.listenersCount = listenerUserIds.size;
 
     return album;
   } catch {

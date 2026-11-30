@@ -1023,8 +1023,13 @@ export function ProfileView({
       </ScrollView>
 
       {/* Histórico Completo Carregado Direto no Perfil (idêntico ao Feed) */}
-      <View style={styles.feedHistoryContainer}>
-        {filteredFeedPosts.slice(0, visibleHistoryCount).map((item) => {
+      <View
+        style={[
+          styles.feedHistoryContainer,
+          cardMode === 'social' && styles.feedHistoryContainerSocial,
+        ]}
+      >
+        {filteredFeedPosts.slice(0, visibleHistoryCount).map((item, index, list) => {
           const isArtistActivity =
             item.activityType === 'follow_idol' ||
             item.activityType === 'superfan';
@@ -1045,35 +1050,45 @@ export function ProfileView({
           );
 
           return (
-            <FeedPostCard
-              key={item.id}
-              item={{
-                ...item,
-                friendName: displayProfile.name,
-                friendUsername: displayProfile.username,
-                friendAvatar: displayProfile.avatarUrl,
-              }}
-              cardMode={cardMode}
-              isCommentsOpen={activeCommentPostId === item.id}
-              canShare={canShare}
-              onPressTarget={() => router.push(targetRoute as any)}
-              onToggleLike={() => handleToggleLike(item.id)}
-              onPressComment={() => setActiveCommentPostId(item.id)}
-              onShare={() =>
-                setSharePostItem({
+            <React.Fragment key={item.id}>
+              <FeedPostCard
+                item={{
                   ...item,
                   friendName: displayProfile.name,
                   friendUsername: displayProfile.username,
                   friendAvatar: displayProfile.avatarUrl,
-                })
-              }
-              onDelete={
-                !isVisiting && linkedReviewId
-                  ? () => handleDeleteReview(linkedReviewId, item.albumTitle, item.albumId)
-                  : undefined
-              }
-              isDeleting={Boolean(linkedReviewId && deletingReviewId === linkedReviewId)}
-            />
+                }}
+                cardMode={cardMode}
+                variant={cardMode === 'social' ? 'flat' : 'card'}
+                isCommentsOpen={activeCommentPostId === item.id}
+                canShare={canShare}
+                onPressTarget={() => router.push(targetRoute as any)}
+                onToggleLike={() => handleToggleLike(item.id)}
+                onPressComment={() => setActiveCommentPostId(item.id)}
+                onShare={() =>
+                  setSharePostItem({
+                    ...item,
+                    friendName: displayProfile.name,
+                    friendUsername: displayProfile.username,
+                    friendAvatar: displayProfile.avatarUrl,
+                  })
+                }
+                onDelete={
+                  !isVisiting && linkedReviewId
+                    ? () => handleDeleteReview(linkedReviewId, item.albumTitle, item.albumId)
+                    : undefined
+                }
+                isDeleting={Boolean(linkedReviewId && deletingReviewId === linkedReviewId)}
+              />
+              {cardMode === 'social' && index < list.length - 1 && (
+                <View
+                  style={[
+                    styles.feedDivider,
+                    { backgroundColor: colors.border },
+                  ]}
+                />
+              )}
+            </React.Fragment>
           );
         })}
       </View>
@@ -1376,6 +1391,14 @@ const styles = StyleSheet.create({
   feedHistoryContainer: {
     gap: 16,
     paddingHorizontal: 14,
+  },
+  feedHistoryContainerSocial: {
+    gap: 0,
+    paddingHorizontal: 0,
+  },
+  feedDivider: {
+    height: StyleSheet.hairlineWidth,
+    width: '100%',
   },
   activityItemCard: {
     borderRadius: 16,
