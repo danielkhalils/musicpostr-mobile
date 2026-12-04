@@ -6,6 +6,7 @@ export type ProfileMediaKind = 'avatar' | 'banner';
 export type ImageSourceMode = 'library' | 'camera';
 
 const BUCKET_NAME = 'profile-media';
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
 
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
@@ -42,13 +43,12 @@ function getFileExtension(mimeType?: string | null, uri?: string): string {
   if (mimeType) {
     if (mimeType.includes('png')) return 'png';
     if (mimeType.includes('webp')) return 'webp';
-    if (mimeType.includes('gif')) return 'gif';
     if (mimeType.includes('jpeg') || mimeType.includes('jpg')) return 'jpg';
   }
   const uriMatch = uri?.match(/\.([a-zA-Z0-9]+)(?:\?|$)/);
   if (uriMatch?.[1]) {
     const ext = uriMatch[1].toLowerCase();
-    if (['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext)) {
+    if (['jpg', 'jpeg', 'png', 'webp'].includes(ext)) {
       return ext === 'jpeg' ? 'jpg' : ext;
     }
   }
@@ -62,10 +62,8 @@ export interface PickAndUploadResult {
 }
 
 /**
- * Abre a galeria ou a câmera do dispositivo, permite recorte adequado
- * (1:1 para avatar, 16:9 para capa) e faz upload para o Supabase Storage.
- * Caso o bucket `profile-media` ainda não exista no Supabase, usa fallback
- * seguro em data URI comprimido para não bloquear o usuário.
+ * Abre a galeria ou a câmera, aplica recorte (1:1 avatar, 16:9 banner)
+ * e faz upload obrigatório para o Supabase Storage (sem fallback Base64).
  */
 export async function pickAndUploadProfileMedia(
   userId: string,
@@ -92,7 +90,7 @@ export async function pickAndUploadProfileMedia(
       mediaTypes: ['images'],
       allowsEditing: true,
       aspect: kind === 'avatar' ? [1, 1] : [16, 9],
-      quality: 0.72,
+      quality: 0.65,
       base64: true,
     };
 
@@ -108,9 +106,10 @@ export async function pickAndUploadProfileMedia(
     const asset = result.assets[0];
     const mimeType = asset.mimeType || 'image/jpeg';
     const ext = getFileExtension(mimeType, asset.uri);
-    const filePath = `${userId}/${kind}-${Date.now()}.${ext}`;
 
-    // Prepara os bytes para upload no Supabase Storage
+    // Caminho fixo por usuário/tipo evita acumular arquivos órfãos no Storage
+    const filePath = `${userId}/${kind}.${ext}`;
+
     let bytes: Uint8Array | null = null;
     if (asset.base64) {
       bytes = base64ToUint8Array(asset.base64);
@@ -124,40 +123,34 @@ export async function pickAndUploadProfileMedia(
       return { error: 'Não foi possível ler o arquivo de imagem selecionado.' };
     }
 
-    // 1. Tenta enviar para o Supabase Storage (bucket `profile-media`)
+    if (bytes.length > MAX_UPLOAD_BYTES) {
+      return { error: 'A imagem excede o limite máximo de 5 MB. Escolha uma foto menor.' };
+    }
+
     const { error: uploadError } = await supabase.storage
       .from(BUCKET_NAME)
-      .upload(filePath, bytes, {
+      .upload(filePath, bytes.buffer, {
         contentType: mimeType,
+        cacheControl: '31536000', // 1 ano de cache no CDN/dispositivo (economiza Storage Egress)
         upsert: true,
       });
 
-    if (!uploadError) {
-      const { data: publicData } = supabase.storage.from(BUCKET_NAME).getPublicUrl(filePath);
-      if (publicData?.publicUrl) {
-        return { url: publicData.publicUrl };
-      }
-    } else {
-      console.warn('[ProfileMedia] Upload no Supabase Storage falhou, tentando fallback:', uploadError.message);
-    }
-
-    // 2. Fallback: salva como Data URI caso o bucket `profile-media` ainda não tenha sido criado no Supabase
-    if (asset.base64) {
-      const dataUri = `data:${mimeType};base64,${asset.base64}`;
-      if (dataUri.length <= 1_500_000) {
-        return { url: dataUri };
-      }
+    if (uploadError) {
+      console.error('[ProfileMedia] Erro no upload para o Supabase Storage:', uploadError.message);
       return {
-        error:
-          'Imagem muito grande para fallback sem Storage. Crie o bucket "profile-media" executando supabase/04_profile_media_storage.sql no Supabase.',
+        error: `Falha ao enviar imagem (${uploadError.message}). Verifique se o bucket "${BUCKET_NAME}" e as políticas RLS estão ativos.`,
       };
     }
 
-    return {
-      error: uploadError?.message || 'Não foi possível enviar a imagem para o servidor.',
-    };
+    const { data: publicData } = supabase.storage.from(BUCKET_NAME).getPublicUrl(filePath);
+    if (!publicData?.publicUrl) {
+      return { error: 'Imagem enviada, mas não foi possível gerar a URL pública.' };
+    }
+
+    // Query param força o app/CDN a atualizar a foto imediatamente após a troca
+    return { url: `${publicData.publicUrl}?t=${Date.now()}` };
   } catch (err: any) {
-    console.warn('[ProfileMedia] Erro inesperado ao selecionar/enviar imagem:', err);
+    console.error('[ProfileMedia] Erro inesperado ao selecionar/enviar imagem:', err);
     return { error: err?.message || 'Erro ao processar a imagem.' };
   }
 }

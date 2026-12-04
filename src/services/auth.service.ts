@@ -1,4 +1,4 @@
-import Constants from 'expo-constants';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { Platform } from 'react-native';
@@ -41,10 +41,19 @@ export function getAuthRedirectUrl(path = 'auth/callback'): string {
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
     return `${window.location.origin}/login`;
   }
-  if (Constants.appOwnership !== 'expo') {
-    return `musicpostr://${cleanPath}`;
+
+  // No Expo Go, força o esquema exp:// com o IP/porta atual do Metro
+  const isExpoGo =
+    Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+  if (isExpoGo && Constants.expoConfig?.hostUri) {
+    const url = `exp://${Constants.expoConfig.hostUri}/--/${cleanPath}`;
+    console.log('[OAuth] redirectTo gerado (Expo Go):', url);
+    return url;
   }
-  return Linking.createURL(cleanPath);
+
+  const url = Linking.createURL(cleanPath);
+  console.log('[OAuth] redirectTo gerado:', url);
+  return url;
 }
 
 function safeDecodeURIComponent(value: string): string {
