@@ -5,7 +5,7 @@ import { ScreenLoader } from '@/components/ScreenLoader';
 import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
 import { useHeaderVisibility } from '@/context/HeaderVisibilityContext';
 import { useAppTheme } from '@/context/ThemeContext';
-import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
+import { INFINITE_PAGE_SIZE } from '@/utils/pagination';
 import { useAuth } from '@/context/AuthContext';
 import {
   consumeTimelineIntroOnce,
@@ -17,6 +17,7 @@ import {
   ensureFeedPostInSupabase,
   toggleFeedPostLikeInSupabase,
   addFeedPostCommentInSupabase,
+  updateFeedPostCommentInSupabase,
   deleteFeedPostCommentInSupabase,
 } from '@/services/catalog.service';
 import { router, useFocusEffect } from 'expo-router';
@@ -24,11 +25,11 @@ import { Disc, Sparkles, Star, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  FlatList,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Platform,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -85,13 +86,17 @@ export default function HomeScreen() {
     }
   }, [loadFeed]);
 
-  const handleTimelineScroll = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (visibleCount < feedItems.length && isNearScrollBottom(event)) {
-        setVisibleCount((prev) => Math.min(feedItems.length, prev + INFINITE_PAGE_SIZE));
-      }
-    },
-    [visibleCount, feedItems.length]
+  const handleLoadMore = useCallback(() => {
+    setVisibleCount((prev) =>
+      prev < feedItems.length
+        ? Math.min(feedItems.length, prev + INFINITE_PAGE_SIZE)
+        : prev
+    );
+  }, [feedItems.length]);
+
+  const displayedFeedItems = useMemo(
+    () => feedItems.slice(0, visibleCount),
+    [feedItems, visibleCount]
   );
 
   useEffect(() => {
@@ -141,45 +146,52 @@ export default function HomeScreen() {
     lastScrollY.current = currentScrollY;
   };
 
-  const handleToggleLike = async (id: string) => {
-    const target = feedItems.find((item) => item.id === id);
-    if (!target) return;
-    const prevLiked = target.isLiked;
+  const handleToggleLike = useCallback(
+    async (id: string) => {
+      const target = feedItems.find((item) => item.id === id);
+      if (!target) return;
+      const prevLiked = target.isLiked;
 
-    setFeedItems((prev) =>
-      prev.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              isLiked: !prevLiked,
-              likesCount: Math.max(0, prevLiked ? item.likesCount - 1 : item.likesCount + 1),
-            }
-          : item
-      )
-    );
+      setFeedItems((prev) =>
+        prev.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                isLiked: !prevLiked,
+                likesCount: Math.max(0, prevLiked ? item.likesCount - 1 : item.likesCount + 1),
+              }
+            : item
+        )
+      );
 
-    if (user) {
-      const realPostId = await ensureFeedPostInSupabase(target);
-      if (!realPostId) return;
-      if (realPostId !== id) {
-        setFeedItems((prev) =>
-          prev.map((item) => (item.id === id ? { ...item, id: realPostId } : item))
-        );
-        setActiveCommentPostId((prev) => (prev === id ? realPostId : prev));
+      if (user) {
+        const realPostId = await ensureFeedPostInSupabase(target);
+        if (!realPostId) return;
+        if (realPostId !== id) {
+          setFeedItems((prev) =>
+            prev.map((item) => (item.id === id ? { ...item, id: realPostId } : item))
+          );
+          setActiveCommentPostId((prev) => (prev === id ? realPostId : prev));
+        }
+        await toggleFeedPostLikeInSupabase(realPostId, user.id, prevLiked);
       }
-      await toggleFeedPostLikeInSupabase(realPostId, user.id, prevLiked);
-    }
-  };
+    },
+    [feedItems, user]
+  );
 
-  const handleSharePost = (item: FeedPostItem) => {
+  const handleSharePost = useCallback((item: FeedPostItem) => {
     setSharePostItem(item);
-  };
+  }, []);
 
-  const handleOpenComments = (id: string) => {
+  const handleOpenComments = useCallback((id: string) => {
     setActiveCommentPostId(id);
-  };
+  }, []);
 
-  const handleAddComment = async (id: string, commentText: string): Promise<boolean> => {
+  const handleAddComment = async (
+    id: string,
+    commentText: string,
+    parentCommentId?: string
+  ): Promise<boolean> => {
     const text = commentText.trim();
     if (!text) return false;
     if (!user) {
@@ -203,6 +215,7 @@ export default function HomeScreen() {
       author: authorName,
       avatar: authorAvatar,
       text,
+      parentCommentId,
     });
 
     if (created) {
@@ -225,6 +238,33 @@ export default function HomeScreen() {
     return false;
   };
 
+  const handleEditComment = async (
+    postId: string,
+    commentId: string,
+    newText: string
+  ): Promise<boolean> => {
+    const trimmed = newText.trim();
+    if (!trimmed) return false;
+    const ok = await updateFeedPostCommentInSupabase(commentId, trimmed);
+    if (ok) {
+      setFeedItems((prev) =>
+        prev.map((item) =>
+          item.id === postId
+            ? {
+                ...item,
+                comments: item.comments.map((c) =>
+                  c.id === commentId
+                    ? { ...c, text: trimmed, isEdited: true }
+                    : c
+                ),
+              }
+            : item
+        )
+      );
+    }
+    return ok;
+  };
+
   const executeDeleteComment = async (postId: string, commentId: string) => {
     if (deletingCommentId) return;
     setDeletingCommentId(commentId);
@@ -236,7 +276,9 @@ export default function HomeScreen() {
             item.id === postId
               ? {
                   ...item,
-                  comments: item.comments.filter((c) => c.id !== commentId),
+                  comments: item.comments.filter(
+                    (c) => c.id !== commentId && c.parentCommentId !== commentId
+                  ),
                 }
               : item
           )
@@ -273,6 +315,69 @@ export default function HomeScreen() {
     ]);
   };
 
+  const renderFeedItem = useCallback(
+    ({ item }: { item: FeedPostItem }) => {
+      const isArtistActivity =
+        item.activityType === 'follow_idol' ||
+        item.activityType === 'superfan';
+      const targetRoute = isArtistActivity
+        ? `/artist/${item.artistId || ''}`
+        : `/album/${item.albumId}`;
+      const authorRoute =
+        item.friendUsername === 'anabeat' ||
+        (authProfile?.username &&
+          item.friendUsername.toLowerCase() ===
+            authProfile.username.toLowerCase())
+          ? '/(tabs)/profile'
+          : `/user/${item.friendUsername}`;
+      const canShare = Boolean(
+        item.activityType !== 'follow_idol' &&
+          user &&
+          ((item.userId && item.userId === user.id) ||
+            (authProfile?.username &&
+              item.friendUsername.toLowerCase() ===
+                authProfile.username.toLowerCase()))
+      );
+
+      return (
+        <FeedPostCard
+          item={item}
+          cardMode={cardMode}
+          variant={isSocialMode ? 'flat' : 'card'}
+          isCommentsOpen={activeCommentPostId === item.id}
+          canShare={canShare}
+          onPressAuthor={() => router.push(authorRoute as any)}
+          onPressTarget={() => router.push(targetRoute as any)}
+          onToggleLike={() => handleToggleLike(item.id)}
+          onPressComment={() => handleOpenComments(item.id)}
+          onShare={() => handleSharePost(item)}
+        />
+      );
+    },
+    [
+      authProfile?.username,
+      user,
+      cardMode,
+      isSocialMode,
+      activeCommentPostId,
+      handleToggleLike,
+      handleOpenComments,
+      handleSharePost,
+    ]
+  );
+
+  const renderSeparator = useCallback(
+    () =>
+      isSocialMode ? (
+        <View style={[styles.feedDivider, { backgroundColor: colors.border }]} />
+      ) : (
+        <View style={{ height: 14 }} />
+      ),
+    [isSocialMode, colors.border]
+  );
+
+  const keyExtractor = useCallback((item: FeedPostItem) => item.id, []);
+
   if (isInitialLoading && feedItems.length === 0) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -285,17 +390,25 @@ export default function HomeScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <MobileHeader />
-      <ScrollView
+      <FlatList
+        data={displayedFeedItems}
+        keyExtractor={keyExtractor}
+        renderItem={renderFeedItem}
+        ItemSeparatorComponent={renderSeparator}
         style={{ flex: 1 }}
         contentContainerStyle={
           isSocialMode ? styles.containerSocial : styles.container
         }
         showsVerticalScrollIndicator={false}
-        onScroll={(e) => {
-          handleScroll(e);
-          handleTimelineScroll(e);
-        }}
-        scrollEventThrottle={32}
+        onScroll={handleScroll}
+        scrollEventThrottle={48}
+        onEndReached={handleLoadMore}
+        onEndReachedThreshold={0.6}
+        initialNumToRender={5}
+        maxToRenderPerBatch={4}
+        updateCellsBatchingPeriod={50}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS !== 'web'}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         refreshControl={
@@ -307,54 +420,53 @@ export default function HomeScreen() {
             progressBackgroundColor={colors.card}
           />
         }
-      >
-        {/* Sessão "Timeline de Atividades" - exibida apenas uma vez quando o usuário se cadastra e depois some */}
-        {showTimelineIntro && (
-          <View
-            style={[
-              styles.headerBox,
-              isSocialMode && styles.headerBoxSocial,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            <View style={styles.headerRow}>
-              <View
-                style={[
-                  styles.iconBox,
-                  {
-                    backgroundColor: `${colors.primary}18`,
-                    borderColor: `${colors.primary}35`,
-                  },
-                ]}
-              >
-                <Sparkles size={22} color={colors.primary} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.pageTitle, { color: colors.foreground }]}>
-                  Timeline de Atividades
-                </Text>
-                <Text
-                  style={[styles.pageSubtitle, { color: colors.mutedForeground }]}
+        ListHeaderComponent={
+          showTimelineIntro ? (
+            <View
+              style={[
+                styles.headerBox,
+                isSocialMode && styles.headerBoxSocial,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <View style={styles.headerRow}>
+                <View
+                  style={[
+                    styles.iconBox,
+                    {
+                      backgroundColor: `${colors.primary}18`,
+                      borderColor: `${colors.primary}35`,
+                    },
+                  ]}
                 >
-                  Veja álbuns favoritados, notas compartilhadas por amigos e por
-                  você, ídolos seguidos, curta e comente!
-                </Text>
+                  <Sparkles size={22} color={colors.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.pageTitle, { color: colors.foreground }]}>
+                    Timeline de Atividades
+                  </Text>
+                  <Text
+                    style={[styles.pageSubtitle, { color: colors.mutedForeground }]}
+                  >
+                    Veja álbuns favoritados, notas compartilhadas por amigos e por
+                    você, ídolos seguidos, curta e comente!
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setShowTimelineIntro(false)}
+                  style={styles.dismissIntroBtn}
+                  accessibilityLabel="Fechar boas-vindas"
+                >
+                  <X size={16} color={colors.mutedForeground} />
+                </TouchableOpacity>
               </View>
-              <TouchableOpacity
-                onPress={() => setShowTimelineIntro(false)}
-                style={styles.dismissIntroBtn}
-                accessibilityLabel="Fechar boas-vindas"
-              >
-                <X size={16} color={colors.mutedForeground} />
-              </TouchableOpacity>
             </View>
-          </View>
-        )}
-
-        {feedItems.length === 0 ? (
+          ) : undefined
+        }
+        ListEmptyComponent={
           <View
             style={[
               styles.emptyBox,
@@ -381,83 +493,50 @@ export default function HomeScreen() {
                 lineHeight: 19,
               }}
             >
-              Que tal dar o primeiro play? Publique sua primeira avaliação de álbum e compartilhe seu gosto musical com a comunidade!
+              Adicione amigos para acompanhar as avaliações deles aqui ou publique sua primeira avaliação! Para ver avaliações de toda a comunidade, acesse a aba Comunidades.
             </Text>
-            <TouchableOpacity
-              onPress={() => router.push('/(tabs)/artists' as any)}
-              activeOpacity={0.85}
-              style={{
-                marginTop: 6,
-                backgroundColor: colors.primary,
-                paddingHorizontal: 20,
-                paddingVertical: 11,
-                borderRadius: 999,
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 8,
-              }}
-            >
-              <Star size={15} color="#fff" fill="#fff" />
-              <Text style={{ color: '#fff', fontSize: 13, fontWeight: '800' }}>
-                Avaliar meu primeiro álbum
-              </Text>
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 6 }}>
+              <TouchableOpacity
+                onPress={() => router.push('/(tabs)/artists' as any)}
+                activeOpacity={0.85}
+                style={{
+                  backgroundColor: colors.primary,
+                  paddingHorizontal: 18,
+                  paddingVertical: 11,
+                  borderRadius: 999,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <Star size={15} color="#fff" fill="#fff" />
+                <Text style={{ color: '#fff', fontSize: 13, fontWeight: '800' }}>
+                  Avaliar meu primeiro álbum
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => router.push('/(tabs)/reviews' as any)}
+                activeOpacity={0.85}
+                style={{
+                  backgroundColor: colors.secondary,
+                  borderColor: colors.border,
+                  borderWidth: 1,
+                  paddingHorizontal: 16,
+                  paddingVertical: 11,
+                  borderRadius: 999,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: '800' }}>
+                  Explorar Comunidades
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
-        ) : (
-          <View
-            style={isSocialMode ? styles.feedListSocial : styles.feedList}
-          >
-            {feedItems.slice(0, visibleCount).map((item, index, list) => {
-              const isArtistActivity =
-                item.activityType === 'follow_idol' ||
-                item.activityType === 'superfan';
-              const targetRoute = isArtistActivity
-                ? `/artist/${item.artistId || ''}`
-                : `/album/${item.albumId}`;
-              const authorRoute =
-                item.friendUsername === 'anabeat' ||
-                (authProfile?.username &&
-                  item.friendUsername.toLowerCase() ===
-                    authProfile.username.toLowerCase())
-                  ? '/(tabs)/profile'
-                  : `/user/${item.friendUsername}`;
-              const canShare = Boolean(
-                item.activityType !== 'follow_idol' &&
-                  user &&
-                  ((item.userId && item.userId === user.id) ||
-                    (authProfile?.username &&
-                      item.friendUsername.toLowerCase() ===
-                        authProfile.username.toLowerCase()))
-              );
-
-              return (
-                <React.Fragment key={item.id}>
-                  <FeedPostCard
-                    item={item}
-                    cardMode={cardMode}
-                    variant={isSocialMode ? 'flat' : 'card'}
-                    isCommentsOpen={activeCommentPostId === item.id}
-                    canShare={canShare}
-                    onPressAuthor={() => router.push(authorRoute as any)}
-                    onPressTarget={() => router.push(targetRoute as any)}
-                    onToggleLike={() => handleToggleLike(item.id)}
-                    onPressComment={() => handleOpenComments(item.id)}
-                    onShare={() => handleSharePost(item)}
-                  />
-                  {isSocialMode && index < list.length - 1 && (
-                    <View
-                      style={[
-                        styles.feedDivider,
-                        { backgroundColor: colors.border },
-                      ]}
-                    />
-                  )}
-                </React.Fragment>
-              );
-            })}
-          </View>
-        )}
-      </ScrollView>
+        }
+      />
 
       <FeedCommentsModal
         post={activeCommentPost}
@@ -467,6 +546,7 @@ export default function HomeScreen() {
         deletingCommentId={deletingCommentId}
         onClose={() => setActiveCommentPostId(null)}
         onAddComment={handleAddComment}
+        onEditComment={handleEditComment}
         onDeleteComment={handleDeleteComment}
       />
 

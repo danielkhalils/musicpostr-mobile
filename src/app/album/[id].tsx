@@ -1,9 +1,13 @@
 import { AwardLogo } from '@/components/AwardLogo';
 import { CoverImage } from '@/components/CoverImage';
+import { FavoriteTrackBadge } from '@/components/FavoriteTrackBadge';
+import { FeedPostCard } from '@/components/FeedPostCard';
 import { KeyboardAwareSheetModal } from '@/components/KeyboardAwareSheetModal';
 import { MobileHeader } from '@/components/MobileHeader';
 import { ShareableReviewCard } from '@/components/ShareableReviewCard';
+import { SmoothModal } from '@/components/SmoothModal';
 import { StreamingIcon } from '@/components/StreamingIcon';
+import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
 import { useAuth } from '@/context/AuthContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import {
@@ -17,6 +21,7 @@ import {
   toggleFavoriteAlbumInSupabase,
   toggleFollowArtistInSupabase,
   toggleListenedAlbumInSupabase,
+  toggleReviewLikeInSupabase,
 } from '@/services/catalog.service';
 import {
   findAlbumCoverArt,
@@ -29,6 +34,7 @@ import {
   type AlbumAward,
   type AlbumUserReview,
   type CatalogAlbum,
+  type FeedPostItem,
   type UserListRecord,
 } from '@/services/musicBrainz.service';
 import {
@@ -67,13 +73,12 @@ import {
   Users,
   X,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Dimensions,
   Linking,
-  Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Platform,
@@ -114,6 +119,7 @@ export default function AlbumDetailScreen() {
   const { colors, isDark } = useAppTheme();
   const { user, profile: authProfile } = useAuth();
   const insets = useSafeAreaInsets();
+  const { mode: cardMode } = useActivityCardMode();
 
   const [album, setAlbum] = useState<CatalogAlbum | null>(null);
   const [awards, setAwards] = useState<AlbumAward[]>([]);
@@ -147,6 +153,8 @@ export default function AlbumDetailScreen() {
   const [savingListId, setSavingListId] = useState<string | null>(null);
   const [isCreatingList, setIsCreatingList] = useState<boolean>(false);
 
+  const [coverSlideIndex, setCoverSlideIndex] = useState<number>(0);
+  const coverSliderRef = useRef<any>(null);
   const [scoreSlideIndex, setScoreSlideIndex] = useState<number>(0);
   const scoreSliderRef = useRef<any>(null);
   const reviewScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -644,19 +652,42 @@ export default function AlbumDetailScreen() {
     }
   };
 
-  // Avaliações de amigos e da comunidade
+  const handleToggleReviewLike = async (reviewId: string) => {
+    const target = submittedReviews.find((r) => String(r.id) === reviewId);
+    if (!target) return;
+    const prevLiked = Boolean(target.likedByMe);
+
+    setSubmittedReviews((prev) =>
+      prev.map((r) =>
+        String(r.id) === reviewId
+          ? {
+              ...r,
+              likedByMe: !prevLiked,
+              likes: Math.max(0, prevLiked ? (r.likes || 0) - 1 : (r.likes || 0) + 1),
+            }
+          : r
+      )
+    );
+
+    if (user) {
+      await toggleReviewLikeInSupabase(reviewId, user.id, prevLiked);
+    }
+  };
+
+  // Avaliações exclusivamente de amigos
   const friendReviews = useMemo(() => {
-    const list: (AlbumUserReview & { isFriend?: boolean })[] = submittedReviews.map((rev) => ({
-      ...rev,
-      isFriend: Boolean(
-        rev.username && friendUsernames.has(rev.username.toLowerCase().trim())
-      ),
-    }));
+    const friendsOnly: (AlbumUserReview & { isFriend: boolean })[] = submittedReviews
+      .filter(
+        (rev) =>
+          Boolean(rev.username) &&
+          friendUsernames.has(String(rev.username).toLowerCase().trim())
+      )
+      .map((rev) => ({
+        ...rev,
+        isFriend: true,
+      }));
 
-    const friendsOnly = list.filter((r) => r.isFriend);
-    const pool = friendsOnly.length > 0 ? friendsOnly : list;
-
-    return pool.sort((a, b) => {
+    return friendsOnly.sort((a, b) => {
       const scoreA = (a.likes || 0) + (a.commentsCount || 0) * 2;
       const scoreB = (b.likes || 0) + (b.commentsCount || 0) * 2;
       return scoreB - scoreA;
@@ -827,23 +858,88 @@ export default function AlbumDetailScreen() {
           />
         </View>
 
-          {/* Capa do Álbum */}
-          <View style={[styles.heroSlidePage, { paddingTop: Math.max(insets.top + 48, 60) }]}>
-            <TouchableOpacity
-              onPress={handleOpenCoverModal}
-              style={styles.heroCoverTouch}
-              activeOpacity={0.88}
+          {/* Carrossel Deslizante no Hero: 1) Capa do Álbum  2) Informações do Álbum */}
+          <View style={{ paddingTop: Math.max(insets.top + 48, 60) }}>
+            <ScrollView
+              ref={coverSliderRef}
+              horizontal
+              pagingEnabled
+              showsHorizontalScrollIndicator={false}
+              onMomentumScrollEnd={(e: NativeSyntheticEvent<NativeScrollEvent>) => {
+                setCoverSlideIndex(
+                  Math.round(e.nativeEvent.contentOffset.x / screenWidth)
+                );
+              }}
             >
-              <CoverImage
-                uri={coverImage}
-                style={styles.heroCoverImage}
-                quality="high"
-              />
-              <View style={styles.hdBadgeOverlay}>
-                <Maximize2 size={11} color="#fff" />
-                <Text style={styles.hdBadgeText}>HD</Text>
+              {/* Slide 0: Capa do Álbum */}
+              <View style={[styles.heroSlidePage, { width: screenWidth }]}>
+                <TouchableOpacity
+                  onPress={handleOpenCoverModal}
+                  style={styles.heroCoverTouch}
+                  activeOpacity={0.88}
+                >
+                  <CoverImage
+                    uri={coverImage}
+                    style={styles.heroCoverImage}
+                    quality="high"
+                  />
+                  <View style={styles.hdBadgeOverlay}>
+                    <Maximize2 size={11} color="#fff" />
+                    <Text style={styles.hdBadgeText}>HD</Text>
+                  </View>
+                </TouchableOpacity>
               </View>
-            </TouchableOpacity>
+
+              {/* Slide 1: Informações do Álbum */}
+              <View style={[styles.heroSlidePage, { width: screenWidth, justifyContent: 'center' }]}>
+                <View style={[styles.heroInfoGridCard, { width: scorePagerWidth }]}>
+                  {[
+                    { icon: Layers, label: 'Formato', value: recordTypeLabel },
+                    { icon: Calendar, label: 'Lançamento', value: album.release_date?.substring(0, 4) || '—' },
+                    { icon: Music, label: 'Gênero', value: album.genreName || 'Música' },
+                    { icon: Users, label: 'Ouvintes', value: album.listenersCount.toLocaleString('pt-BR') },
+                  ].map(({ icon: Icon, label, value }) => (
+                    <View
+                      key={label}
+                      style={[
+                        styles.heroInfoGridItem,
+                        { backgroundColor: colors.card, borderColor: colors.border },
+                      ]}
+                    >
+                      <View style={styles.heroInfoItemHeader}>
+                        <Icon size={13} color={colors.primary} />
+                        <Text style={[styles.albumInfoLabel, { color: colors.mutedForeground }]}>
+                          {label}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[styles.albumInfoValue, { color: colors.foreground, fontSize: 13.5 }]}
+                        numberOfLines={1}
+                      >
+                        {value}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            </ScrollView>
+
+            <View style={[styles.heroPaginationDots, { marginTop: 10, marginBottom: 4 }]}>
+              {[0, 1].map((i) => (
+                <TouchableOpacity
+                  key={i}
+                  onPress={() => {
+                    coverSliderRef.current?.scrollTo({ x: i * screenWidth, animated: true });
+                    setCoverSlideIndex(i);
+                  }}
+                  style={[
+                    styles.heroDot,
+                    coverSlideIndex === i ? styles.heroDotActive : styles.heroDotInactive,
+                    { backgroundColor: coverSlideIndex === i ? colors.primary : colors.border },
+                  ]}
+                />
+              ))}
+            </View>
           </View>
 
           {/* Conteúdo Central do Hero: Título, Artista e Nota Pitchfork Style */}
@@ -870,37 +966,6 @@ export default function AlbumDetailScreen() {
                   {artistName}
                 </Text>
               </TouchableOpacity>
-            </View>
-
-            {/* Informações do Álbum */}
-            <View style={styles.albumInfoRow}>
-              {[
-                { icon: Layers, label: 'Formato', value: recordTypeLabel },
-                { icon: Calendar, label: 'Lançamento', value: album.release_date?.substring(0, 4) || '—' },
-                { icon: Music, label: 'Gênero', value: album.genreName || 'Música' },
-                { icon: Users, label: 'Ouvintes', value: album.listenersCount.toLocaleString('pt-BR') },
-              ].map(({ icon: Icon, label, value }) => (
-                <View
-                  key={label}
-                  style={[
-                    styles.albumInfoChip,
-                    { backgroundColor: colors.card, borderColor: colors.border },
-                  ]}
-                >
-                  <View style={styles.heroInfoItemHeader}>
-                    <Icon size={12} color={colors.mutedForeground} />
-                    <Text style={[styles.albumInfoLabel, { color: colors.mutedForeground }]}>
-                      {label}
-                    </Text>
-                  </View>
-                  <Text
-                    style={[styles.albumInfoValue, { color: colors.foreground }]}
-                    numberOfLines={1}
-                  >
-                    {value}
-                  </Text>
-                </View>
-              ))}
             </View>
 
             {/* Notas em swipe: 1) Amigos  2) Comunidade */}
@@ -1051,32 +1116,10 @@ export default function AlbumDetailScreen() {
                 </View>
 
                 {Boolean(currentUserReview.favoriteTrack) && (
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 6,
-                      alignSelf: 'flex-start',
-                      paddingHorizontal: 10,
-                      paddingVertical: 5,
-                      borderRadius: 999,
-                      backgroundColor: `${colors.primary}14`,
-                      borderWidth: 1,
-                      borderColor: `${colors.primary}32`,
-                    }}
-                  >
-                    <Music size={12} color={colors.primary} />
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: '700',
-                        color: colors.foreground,
-                      }}
-                      numberOfLines={1}
-                    >
-                      Favorito: {currentUserReview.favoriteTrack}
-                    </Text>
-                  </View>
+                  <FavoriteTrackBadge
+                    trackName={currentUserReview.favoriteTrack!}
+                    style={{ alignSelf: 'flex-start' }}
+                  />
                 )}
 
                 <View style={styles.userReviewFooter}>
@@ -1502,7 +1545,7 @@ export default function AlbumDetailScreen() {
               marginBottom: 12,
             }}
           >
-            Principais impressões da comunidade e amigos. Toque no perfil para se conectar.
+            Avaliações dos seus amigos sobre este álbum. Toque no perfil para se conectar.
           </Text>
 
           {displayedReviews.length === 0 ? (
@@ -1524,150 +1567,92 @@ export default function AlbumDetailScreen() {
               </Text>
             </View>
           ) : (
-            <View style={{ gap: 12 }}>
-              {displayedReviews.map((rev) => {
-                const revPhrase =
-                  GEN_Z_PHRASES[Math.round(rev.rating)] || GEN_Z_PHRASES[0];
+            <View
+              style={
+                cardMode === 'social'
+                  ? { gap: 0, marginHorizontal: -16 }
+                  : { gap: 12 }
+              }
+            >
+              {displayedReviews.map((rev, index, list) => {
                 const authorTag = rev.username || rev.user;
                 const authorAvatar = rev.avatar || getFallbackImageUrl(rev.user);
+                const reviewId = String(rev.id);
+                const postItem: FeedPostItem = {
+                  id: reviewId,
+                  userId: rev.userId,
+                  activityType: 'review',
+                  friendName: rev.user,
+                  friendUsername: authorTag,
+                  friendAvatar: authorAvatar,
+                  albumTitle: album.title,
+                  artistName,
+                  albumCover: hdCoverImage || coverImage || '',
+                  albumId: album.id,
+                  rating: rev.rating,
+                  comment: rev.comment,
+                  favoriteTrack: rev.favoriteTrack,
+                  timeAgo: rev.date || 'Recente',
+                  likesCount: rev.likes || 0,
+                  isLiked: Boolean(rev.likedByMe),
+                  comments: [],
+                };
+
                 return (
-                  <View
-                    key={rev.id}
-                    style={[
-                      styles.communityReviewItem,
-                      {
-                        backgroundColor: colors.secondary,
-                        borderColor: colors.border,
-                      },
-                    ]}
-                  >
-                    <View style={styles.revHeader}>
-                      <TouchableOpacity
-                        onPress={() => {
-                          if (authorTag) {
-                            router.push(`/user/${authorTag}` as any);
-                          }
-                        }}
-                        style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}
-                        activeOpacity={0.7}
-                      >
-                        <CoverImage
-                          uri={authorAvatar}
-                          style={styles.revUserAvatar}
-                          quality="low"
-                        />
-                        <View style={{ flex: 1 }}>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                            <Text
-                              style={{
-                                fontSize: 13.5,
-                                fontWeight: '800',
-                                color: colors.foreground,
-                              }}
-                              numberOfLines={1}
-                            >
-                              {rev.user}
-                            </Text>
-                            {rev.isFriend && (
-                              <View
-                                style={{
-                                  backgroundColor: `${colors.primary}18`,
-                                  paddingHorizontal: 6,
-                                  paddingVertical: 1.5,
-                                  borderRadius: 6,
-                                }}
-                              >
-                                <Text
-                                  style={{
-                                    fontSize: 9.5,
-                                    fontWeight: '700',
-                                    color: colors.primary,
-                                  }}
-                                >
-                                  Amigo
-                                </Text>
-                              </View>
-                            )}
-                          </View>
-                          <Text
-                            style={{
-                              fontSize: 11.5,
-                              color: colors.mutedForeground,
-                            }}
-                          >
-                            @{authorTag}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
-
-                      <View
-                        style={[
-                          styles.revScorePill,
-                          { backgroundColor: `${revPhrase.color}22` },
-                        ]}
-                      >
-                        <Star size={11} color={revPhrase.color} fill={revPhrase.color} />
-                        <Text
-                          style={{
-                            fontSize: 11.5,
-                            fontWeight: '900',
-                            color: revPhrase.color,
-                          }}
-                        >
-                          {formatRating(rev.rating)}/10
-                        </Text>
-                      </View>
-                    </View>
-
-                    {/* Estrelas */}
-                    <View style={{ flexDirection: 'row', gap: 2, marginTop: 6 }}>
-                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((s) => (
-                        <Star
-                          key={s}
-                          size={11}
-                          color={
-                            rev.rating >= s
-                              ? colors.amber
-                              : colors.mutedForeground
-                          }
-                          fill={rev.rating >= s ? colors.amber : 'transparent'}
-                        />
-                      ))}
-                    </View>
-
-                    <Text
-                      style={{
-                        fontSize: 12.5,
-                        color: colors.foreground,
-                        marginTop: 6,
-                        lineHeight: 18,
+                  <Fragment key={reviewId}>
+                    <FeedPostCard
+                      item={postItem}
+                      cardMode={cardMode}
+                      variant={cardMode === 'social' ? 'flat' : 'card'}
+                      commentsCount={rev.commentsCount ?? 0}
+                      onPressAuthor={() => {
+                        if (authorTag) {
+                          router.push(`/user/${authorTag}` as any);
+                        }
                       }}
-                    >
-                      {rev.comment}
-                    </Text>
-
-                    <View style={{ marginTop: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
-                        {rev.date || 'Recente'}
-                      </Text>
-                      <Text style={{ fontSize: 11, fontStyle: 'italic', color: revPhrase.color }}>
-                        {revPhrase.text}
-                      </Text>
-                    </View>
-                  </View>
+                      onPressTarget={() => {
+                        if (authorTag) {
+                          router.push(`/user/${authorTag}` as any);
+                        }
+                      }}
+                      onToggleLike={() => handleToggleReviewLike(reviewId)}
+                      onPressComment={() => {
+                        router.push({
+                          pathname: '/album-reviews/[id]' as any,
+                          params: {
+                            id: album.id,
+                            title: album.title,
+                            artist: artistName,
+                            cover: coverImage || '',
+                          },
+                        });
+                      }}
+                    />
+                    {cardMode === 'social' && index < list.length - 1 && (
+                      <View
+                        style={{
+                          height: StyleSheet.hairlineWidth,
+                          width: '100%',
+                          backgroundColor: colors.border,
+                        }}
+                      />
+                    )}
+                  </Fragment>
                 );
               })}
             </View>
           )}
 
-          {/* Botão Ver mais avaliações dos amigos */}
+          {/* Botão Ver mais avaliações dos amigos (abre página dedicada com todas as avaliações dos amigos) */}
           <TouchableOpacity
             onPress={() => {
               router.push({
-                pathname: '/(tabs)/reviews' as any,
+                pathname: '/album-reviews/[id]' as any,
                 params: {
-                  albumId: album.id,
-                  search: album.title,
+                  id: album.id,
+                  title: album.title,
+                  artist: artistName,
+                  cover: coverImage || '',
                 },
               });
             }}
@@ -1697,20 +1682,17 @@ export default function AlbumDetailScreen() {
       </ScrollView>
 
       {/* Modal Visualizador de Capa em HD */}
-      <Modal
+      <SmoothModal
         visible={isCoverViewerOpen}
-        animationType="fade"
-        transparent
-        statusBarTranslucent
-        onRequestClose={() => setIsCoverViewerOpen(false)}
+        onClose={() => setIsCoverViewerOpen(false)}
+        variant="dialog"
       >
-        <View style={styles.modalBackdrop}>
-          <View
-            style={[
-              styles.modalCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
+        <View
+          style={[
+            styles.modalCard,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
             <View style={styles.modalHeader}>
               <View style={{ flex: 1 }}>
                 <Text
@@ -1802,8 +1784,7 @@ export default function AlbumDetailScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
-      </Modal>
+      </SmoothModal>
 
       {/* Menu Inferior Flutuante Estilo Navbar adaptado */}
       <View
@@ -2483,29 +2464,21 @@ export default function AlbumDetailScreen() {
       </KeyboardAwareSheetModal>
 
       {/* MODAL 3: Opções do Álbum (3 pontinhos) */}
-      <Modal
+      <SmoothModal
         visible={isOptionsMenuOpen}
-        animationType="slide"
-        transparent
-        statusBarTranslucent
-        onRequestClose={() => setIsOptionsMenuOpen(false)}
+        onClose={() => setIsOptionsMenuOpen(false)}
+        variant="sheet"
       >
-        <View style={styles.sheetModalOverlay}>
-          <TouchableOpacity
-            style={StyleSheet.absoluteFill}
-            activeOpacity={1}
-            onPress={() => setIsOptionsMenuOpen(false)}
-          />
-          <View
-            style={[
-              styles.sheetModalContent,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-                paddingBottom: insets.bottom > 0 ? insets.bottom + 12 : 20,
-              },
-            ]}
-          >
+        <View
+          style={[
+            styles.sheetModalContent,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              paddingBottom: insets.bottom > 0 ? insets.bottom + 12 : 20,
+            },
+          ]}
+        >
             <View style={styles.sheetModalDragIndicator} />
 
             <View style={styles.sheetModalHeader}>
@@ -2530,6 +2503,36 @@ export default function AlbumDetailScreen() {
             </View>
 
             <View style={{ gap: 8, marginTop: 4 }}>
+              {/* Comunidade do Álbum */}
+              <TouchableOpacity
+                style={[styles.menuOptionRow, { backgroundColor: colors.secondary }]}
+                onPress={() => {
+                  setIsOptionsMenuOpen(false);
+                  router.push({
+                    pathname: '/community/[albumId]' as any,
+                    params: {
+                      albumId: album.id,
+                      title: album.title,
+                      artist: artistName,
+                      cover: coverImage || '',
+                    },
+                  });
+                }}
+                activeOpacity={0.7}
+              >
+                <View style={[styles.menuOptionIconWrap, { backgroundColor: `${colors.primary}22` }]}>
+                  <Users size={18} color={colors.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.menuOptionTitle, { color: colors.foreground }]}>
+                    Comunidade do álbum
+                  </Text>
+                  <Text style={[styles.menuOptionSubtitle, { color: colors.mutedForeground }]}>
+                    Participe das discussões e comentários sobre este álbum
+                  </Text>
+                </View>
+              </TouchableOpacity>
+
               {/* Compartilhar Álbum */}
               <TouchableOpacity
                 style={[styles.menuOptionRow, { backgroundColor: colors.secondary }]}
@@ -2663,33 +2666,24 @@ export default function AlbumDetailScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
-      </Modal>
+      </SmoothModal>
 
       {/* MODAL 4: Compartilhar Nota / Stories do Instagram */}
-      <Modal
+      <SmoothModal
         visible={isShareModalOpen}
-        animationType="slide"
-        transparent
-        statusBarTranslucent
-        onRequestClose={() => setIsShareModalOpen(false)}
+        onClose={() => setIsShareModalOpen(false)}
+        variant="sheet"
       >
-        <View style={styles.sheetModalOverlay}>
-          <TouchableOpacity
-            style={StyleSheet.absoluteFill}
-            activeOpacity={1}
-            onPress={() => setIsShareModalOpen(false)}
-          />
-          <View
-            style={[
-              styles.sheetModalContent,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-                paddingBottom: insets.bottom > 0 ? insets.bottom + 12 : 20,
-              },
-            ]}
-          >
+        <View
+          style={[
+            styles.sheetModalContent,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              paddingBottom: insets.bottom > 0 ? insets.bottom + 12 : 20,
+            },
+          ]}
+        >
             <View style={styles.sheetModalDragIndicator} />
 
             <View style={styles.sheetModalHeader}>
@@ -2743,8 +2737,7 @@ export default function AlbumDetailScreen() {
               </ScrollView>
             )}
           </View>
-        </View>
-      </Modal>
+      </SmoothModal>
     </View>
   );
 }
@@ -2802,6 +2795,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 20,
     minHeight: 255,
+  },
+  heroInfoGridCard: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    justifyContent: 'space-between',
+    paddingVertical: 14,
+  },
+  heroInfoGridItem: {
+    width: '48%',
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    gap: 6,
   },
   heroCoverTouch: {
     position: 'relative',
@@ -2880,17 +2888,6 @@ const styles = StyleSheet.create({
   },
   heroInfoGrid: {
     gap: 8,
-  },
-  heroInfoGridItem: {
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
   },
   albumInfoRow: {
     flexDirection: 'row',

@@ -1,0 +1,1341 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
+import {
+  ArrowLeft,
+  CornerDownRight,
+  Disc,
+  MessageSquare,
+  Pencil,
+  Send,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react-native';
+import { CoverImage } from '@/components/CoverImage';
+import { useAppTheme } from '@/context/ThemeContext';
+import { useAuth } from '@/context/AuthContext';
+import { safeGoBack } from '@/utils/navigation';
+import { formatRating } from '@/utils/rating';
+import {
+  type CatalogAlbum,
+  fetchAlbumDetailsFromMusicBrainz,
+} from '@/services/musicBrainz.service';
+import {
+  type AlbumCommunityComment,
+  getAlbumFromSupabase,
+  getAlbumCommunityCommentsFromSupabase,
+  getAlbumCommunityStatusInSupabase,
+  toggleAlbumCommunityMembershipInSupabase,
+  addAlbumCommunityCommentInSupabase,
+  updateAlbumCommunityCommentInSupabase,
+  deleteAlbumCommunityCommentInSupabase,
+} from '@/services/catalog.service';
+import {
+  searchUsersByUsername,
+  type UserSearchResult,
+} from '@/services/profile.service';
+
+function getScoreColor(rating: number): string {
+  if (rating >= 8.5) return '#10b981';
+  if (rating >= 7.0) return '#84cc16';
+  if (rating >= 5.0) return '#eab308';
+  if (rating >= 3.0) return '#f97316';
+  return '#ef4444';
+}
+
+interface CommentThreadGroup {
+  root: AlbumCommunityComment;
+  replies: AlbumCommunityComment[];
+}
+
+function renderFormattedMentions(
+  content: string,
+  primaryColor: string,
+  textColor: string
+) {
+  const parts = content.split(/(@[a-zA-Z0-9._-]+)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('@') && part.length > 1) {
+      const uname = part.slice(1);
+      return (
+        <Text
+          key={`${idx}-${part}`}
+          style={{ color: primaryColor, fontWeight: '700' }}
+          onPress={() => router.push(`/user/${uname}` as any)}
+        >
+          {part}
+        </Text>
+      );
+    }
+    return (
+      <Text key={`${idx}-t`} style={{ color: textColor }}>
+        {part}
+      </Text>
+    );
+  });
+}
+
+export default function AlbumCommunityScreen() {
+  const { albumId, title: paramTitle, artist: paramArtist, cover: paramCover } =
+    useLocalSearchParams<{
+      albumId: string;
+      title?: string;
+      artist?: string;
+      cover?: string;
+    }>();
+
+  const { colors, isDark } = useAppTheme();
+  const { user, profile: authProfile } = useAuth();
+  const insets = useSafeAreaInsets();
+  const inputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+
+  const [album, setAlbum] = useState<CatalogAlbum | null>(() =>
+    paramTitle
+      ? {
+          id: String(albumId || ''),
+          title: String(paramTitle),
+          cover_xl: String(paramCover || ''),
+          cover_big: String(paramCover || ''),
+          cover_medium: String(paramCover || ''),
+          release_date: '',
+          record_type: 'album',
+          genreName: 'Música',
+          label: 'Oficial',
+          artist: { id: '', name: String(paramArtist || 'Artista') },
+          communityRating: 0,
+          totalReviews: 0,
+          listenersCount: 0,
+        }
+      : null
+  );
+  const [comments, setComments] = useState<AlbumCommunityComment[]>([]);
+  const [communityExists, setCommunityExists] = useState<boolean>(false);
+  const [membersCount, setMembersCount] = useState<number>(0);
+  const [isMember, setIsMember] = useState<boolean>(false);
+  const [isTogglingMember, setIsTogglingMember] = useState<boolean>(false);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+
+  const [draftText, setDraftText] = useState<string>('');
+  const [replyingTo, setReplyingTo] = useState<AlbumCommunityComment | null>(null);
+  const [editingComment, setEditingComment] = useState<AlbumCommunityComment | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
+
+  const [mentionSuggestions, setMentionSuggestions] = useState<UserSearchResult[]>([]);
+
+  const loadData = useCallback(async () => {
+    const id = String(albumId || '').trim();
+    if (!id) {
+      setIsLoading(false);
+      return;
+    }
+
+    try {
+      const [dbAlbum, fetchedComments, status] = await Promise.all([
+        getAlbumFromSupabase(id),
+        getAlbumCommunityCommentsFromSupabase(id, user?.id),
+        getAlbumCommunityStatusInSupabase(id, user?.id),
+      ]);
+
+      setComments(fetchedComments);
+      setCommunityExists(status.exists || fetchedComments.length > 0);
+      setMembersCount(status.membersCount);
+      setIsMember(status.isMember);
+
+      if (dbAlbum) {
+        setAlbum(dbAlbum);
+      } else {
+        const apiAlbum = await fetchAlbumDetailsFromMusicBrainz(id).catch(() => null);
+        if (apiAlbum) {
+          setAlbum(apiAlbum);
+        }
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  }, [albumId, user?.id]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await loadData();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadData]);
+
+  // Autocomplete de @menções
+  useEffect(() => {
+    const match = draftText.match(/(?:^|\s)@([a-zA-Z0-9._-]{1,24})$/);
+    if (!match?.[1]) {
+      setMentionSuggestions([]);
+      return;
+    }
+    const query = match[1];
+    let alive = true;
+    const timer = setTimeout(() => {
+      searchUsersByUsername(query, 5)
+        .then((res) => {
+          if (alive) setMentionSuggestions(res);
+        })
+        .catch(() => {
+          if (alive) setMentionSuggestions([]);
+        });
+    }, 200);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [draftText]);
+
+  const handleSelectMention = useCallback((username: string) => {
+    setDraftText((prev) =>
+      prev.replace(/(^|\s)@[a-zA-Z0-9._-]{1,24}$/, `$1@${username} `)
+    );
+    setMentionSuggestions([]);
+    inputRef.current?.focus();
+  }, []);
+
+  const handleStartReply = useCallback((comment: AlbumCommunityComment) => {
+    setEditingComment(null);
+    setReplyingTo(comment);
+    setDraftText(`@${comment.authorUsername} `);
+    setTimeout(() => inputRef.current?.focus(), 60);
+  }, []);
+
+  const handleStartEdit = useCallback((comment: AlbumCommunityComment) => {
+    setReplyingTo(null);
+    setEditingComment(comment);
+    setDraftText(comment.content);
+    setTimeout(() => inputRef.current?.focus(), 60);
+  }, []);
+
+  const handleCancelContext = useCallback(() => {
+    setReplyingTo(null);
+    setEditingComment(null);
+    setDraftText('');
+  }, []);
+
+  const executeDelete = useCallback(
+    async (commentId: string) => {
+      if (!user?.id || deletingCommentId) return;
+      setDeletingCommentId(commentId);
+      try {
+        const ok = await deleteAlbumCommunityCommentInSupabase(commentId, user.id);
+        if (ok) {
+          setComments((prev) =>
+            prev.filter((c) => c.id !== commentId && c.parentCommentId !== commentId)
+          );
+          if (editingComment?.id === commentId) {
+            handleCancelContext();
+          }
+        } else {
+          Alert.alert('Erro', 'Não foi possível excluir o comentário.');
+        }
+      } finally {
+        setDeletingCommentId(null);
+      }
+    },
+    [user?.id, deletingCommentId, editingComment?.id, handleCancelContext]
+  );
+
+  const handleDelete = useCallback(
+    (commentId: string) => {
+      const msg = 'Tem certeza que deseja excluir este comentário?';
+      if (Platform.OS === 'web') {
+        if (typeof window !== 'undefined' && window.confirm(msg)) {
+          executeDelete(commentId);
+        }
+        return;
+      }
+      Alert.alert('Excluir comentário', msg, [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Excluir',
+          style: 'destructive',
+          onPress: () => executeDelete(commentId),
+        },
+      ]);
+    },
+    [executeDelete]
+  );
+
+  const handleSubmit = useCallback(async () => {
+    const trimmed = draftText.trim();
+    if (!trimmed || isSubmitting) return;
+    if (!user) {
+      router.push('/login' as any);
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      if (editingComment) {
+        const ok = await updateAlbumCommunityCommentInSupabase(
+          editingComment.id,
+          user.id,
+          trimmed
+        );
+        if (ok) {
+          setComments((prev) =>
+            prev.map((c) =>
+              c.id === editingComment.id
+                ? { ...c, content: trimmed, isEdited: true }
+                : c
+            )
+          );
+          setEditingComment(null);
+          setDraftText('');
+        } else {
+          Alert.alert('Erro', 'Não foi possível editar o comentário.');
+        }
+        return;
+      }
+
+      const targetAlbumId = String(album?.id || albumId || '');
+      const rootParentId = replyingTo
+        ? replyingTo.parentCommentId || replyingTo.id
+        : undefined;
+
+      const created = await addAlbumCommunityCommentInSupabase(
+        {
+          id: targetAlbumId,
+          title: album?.title || String(paramTitle || 'Álbum'),
+          artistName: album?.artist?.name || String(paramArtist || 'Artista'),
+          cover:
+            album?.cover_medium ||
+            album?.cover_big ||
+            String(paramCover || ''),
+          genreName: album?.genreName,
+          releaseDate: album?.release_date,
+        },
+        {
+          userId: user.id,
+          name: authProfile?.full_name || authProfile?.username || 'Usuário',
+          username: authProfile?.username || user.email?.split('@')[0] || 'user',
+          avatar: authProfile?.avatar_url || '',
+        },
+        trimmed,
+        rootParentId
+      );
+
+      if (created) {
+        setComments((prev) => [...prev, created]);
+        setCommunityExists(true);
+        if (!isMember) {
+          setIsMember(true);
+          setMembersCount((prev) => prev + 1);
+        }
+        setReplyingTo(null);
+        setDraftText('');
+      } else {
+        Alert.alert('Erro', 'Não foi possível enviar seu comentário. Tente novamente.');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  }, [
+    draftText,
+    isSubmitting,
+    user,
+    editingComment,
+    album,
+    albumId,
+    replyingTo,
+    paramTitle,
+    paramArtist,
+    paramCover,
+    authProfile,
+    isMember,
+  ]);
+
+  const handleToggleMembership = useCallback(async () => {
+    if (isTogglingMember) return;
+    if (!user?.id) {
+      router.push('/login' as any);
+      return;
+    }
+    const targetAlbumId = String(album?.id || albumId || '');
+    if (!targetAlbumId) return;
+
+    setIsTogglingMember(true);
+    try {
+      const res = await toggleAlbumCommunityMembershipInSupabase(
+        {
+          id: targetAlbumId,
+          title: album?.title || String(paramTitle || 'Álbum'),
+          artistName: album?.artist?.name || String(paramArtist || 'Artista'),
+          cover:
+            album?.cover_medium ||
+            album?.cover_big ||
+            String(paramCover || ''),
+          genreName: album?.genreName,
+          releaseDate: album?.release_date,
+        },
+        user.id
+      );
+      setIsMember(res.isMember);
+      setMembersCount(res.membersCount);
+      setCommunityExists(res.exists);
+    } finally {
+      setIsTogglingMember(false);
+    }
+  }, [isTogglingMember, user?.id, album, albumId, paramTitle, paramArtist, paramCover]);
+
+  // Agrupa comentários principais com suas respostas aninhadas
+  const threads = useMemo<CommentThreadGroup[]>(() => {
+    const roots: AlbumCommunityComment[] = [];
+    const repliesMap = new Map<string, AlbumCommunityComment[]>();
+    const rootIds = new Set<string>();
+
+    for (const c of comments) {
+      if (!c.parentCommentId) {
+        roots.push(c);
+        rootIds.add(c.id);
+      }
+    }
+
+    for (const c of comments) {
+      if (c.parentCommentId) {
+        const parentKey = rootIds.has(c.parentCommentId)
+          ? c.parentCommentId
+          : c.parentCommentId;
+        const list = repliesMap.get(parentKey) || [];
+        list.push(c);
+        repliesMap.set(parentKey, list);
+      }
+    }
+
+    // Mais recentes primeiro no topo para discussão ativa
+    return [...roots].reverse().map((root) => ({
+      root,
+      replies: repliesMap.get(root.id) || [],
+    }));
+  }, [comments]);
+
+  const communityScore = album?.communityRating || 0;
+  const communityTotalReviews = album?.totalReviews || 0;
+  const communityScoreColor =
+    communityTotalReviews > 0 && communityScore > 0
+      ? getScoreColor(communityScore)
+      : colors.primary;
+
+  const coverUri =
+    album?.cover_big ||
+    album?.cover_medium ||
+    album?.cover_xl ||
+    String(paramCover || '');
+  const releaseYear = album?.release_date ? String(album.release_date).slice(0, 4) : '';
+
+  const renderCommentCard = useCallback(
+    (c: AlbumCommunityComment, isReply = false) => {
+      const isMine = Boolean(user?.id && c.userId === user.id);
+      const isMyUsername =
+        authProfile?.username &&
+        c.authorUsername.toLowerCase() === authProfile.username.toLowerCase();
+      const authorRoute = isMyUsername
+        ? '/(tabs)/profile'
+        : `/user/${c.authorUsername}`;
+
+      return (
+        <View
+          key={c.id}
+          style={[
+            isReply ? styles.replyCard : styles.commentCard,
+            {
+              backgroundColor: isReply
+                ? isDark
+                  ? 'rgba(255,255,255,0.03)'
+                  : colors.secondary
+                : colors.card,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <View style={styles.commentHeader}>
+            <TouchableOpacity
+              style={styles.commentAuthorRow}
+              onPress={() => router.push(authorRoute as any)}
+              activeOpacity={0.8}
+            >
+              <CoverImage
+                uri={c.authorAvatar}
+                style={isReply ? styles.replyAvatar : styles.commentAvatar}
+                fallbackType="artist"
+              />
+              <View style={{ flex: 1 }}>
+                <View style={styles.authorTitleRow}>
+                  <Text
+                    style={[styles.authorName, { color: colors.foreground }]}
+                    numberOfLines={1}
+                  >
+                    {c.authorName}
+                  </Text>
+                  <Text
+                    style={[styles.authorHandle, { color: colors.primary }]}
+                    numberOfLines={1}
+                  >
+                    @{c.authorUsername}
+                  </Text>
+                </View>
+                <Text style={[styles.commentTime, { color: colors.mutedForeground }]}>
+                  {c.timeAgo}
+                  {c.isEdited ? ' • editado' : ''}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          </View>
+
+          <Text style={[styles.commentContent, { color: colors.foreground }]}>
+            {renderFormattedMentions(c.content, colors.primary, colors.foreground)}
+          </Text>
+
+          <View style={styles.commentActionsRow}>
+            <TouchableOpacity
+              onPress={() => handleStartReply(c)}
+              style={styles.commentActionBtn}
+              activeOpacity={0.75}
+            >
+              <CornerDownRight size={12} color={colors.mutedForeground} />
+              <Text style={[styles.commentActionText, { color: colors.mutedForeground }]}>
+                Responder
+              </Text>
+            </TouchableOpacity>
+
+            {isMine && (
+              <>
+                <TouchableOpacity
+                  onPress={() => handleStartEdit(c)}
+                  style={styles.commentActionBtn}
+                  activeOpacity={0.75}
+                >
+                  <Pencil size={12} color={colors.mutedForeground} />
+                  <Text
+                    style={[styles.commentActionText, { color: colors.mutedForeground }]}
+                  >
+                    Editar
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => handleDelete(c.id)}
+                  disabled={deletingCommentId === c.id}
+                  style={styles.commentActionBtn}
+                  activeOpacity={0.75}
+                >
+                  {deletingCommentId === c.id ? (
+                    <ActivityIndicator size="small" color={colors.destructive} />
+                  ) : (
+                    <>
+                      <Trash2 size={12} color={colors.destructive} />
+                      <Text
+                        style={[styles.commentActionText, { color: colors.destructive }]}
+                      >
+                        Excluir
+                      </Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
+        </View>
+      );
+    },
+    [
+      user?.id,
+      authProfile?.username,
+      isDark,
+      colors,
+      deletingCommentId,
+      handleStartReply,
+      handleStartEdit,
+      handleDelete,
+    ]
+  );
+
+  const renderThreadItem = useCallback(
+    ({ item }: { item: CommentThreadGroup }) => (
+      <View style={styles.threadBlock}>
+        {renderCommentCard(item.root, false)}
+        {item.replies.length > 0 && (
+          <View
+            style={[
+              styles.repliesContainer,
+              { borderLeftColor: `${colors.primary}45` },
+            ]}
+          >
+            {item.replies.map((reply) => renderCommentCard(reply, true))}
+          </View>
+        )}
+      </View>
+    ),
+    [renderCommentCard, colors.primary]
+  );
+
+  const keyExtractor = useCallback((item: CommentThreadGroup) => item.root.id, []);
+
+  const compactHeroHeader = (
+    <View>
+      {/* Hero Compacto com Capa de Fundo Desfocada (estilo tela de avaliação, porém mais compacto) */}
+      <View style={styles.compactHeroWrapper}>
+        <View style={StyleSheet.absoluteFill}>
+          <CoverImage
+            uri={coverUri}
+            style={{ width: '100%', height: '100%' }}
+            quality="low"
+          />
+          {Platform.OS === 'ios' || Platform.OS === 'android' ? (
+            <BlurView
+              intensity={isDark ? 60 : 45}
+              tint={isDark ? 'dark' : 'light'}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : null}
+          <LinearGradient
+            colors={[
+              isDark ? 'rgba(9, 9, 11, 0.45)' : 'rgba(255, 255, 255, 0.35)',
+              isDark ? 'rgba(9, 9, 11, 0.78)' : 'rgba(255, 255, 255, 0.76)',
+              colors.background,
+            ]}
+            locations={[0, 0.62, 1]}
+            style={StyleSheet.absoluteFill}
+          />
+        </View>
+
+        <View
+          style={[
+            styles.compactHeroContent,
+            { paddingTop: Math.max(insets.top + 52, 62) },
+          ]}
+        >
+          <TouchableOpacity
+            activeOpacity={0.88}
+            onPress={() => album?.id && router.push(`/album/${album.id}` as any)}
+            style={styles.compactCoverShadow}
+          >
+            <CoverImage
+              uri={coverUri}
+              style={styles.compactCover}
+              quality="medium"
+              albumTitle={album?.title}
+              albumArtist={album?.artist?.name}
+            />
+          </TouchableOpacity>
+
+          <View style={styles.compactHeroInfo}>
+            <View
+              style={[
+                styles.communityBadge,
+                {
+                  backgroundColor: `${colors.primary}22`,
+                  borderColor: `${colors.primary}45`,
+                },
+              ]}
+            >
+              <Users size={10} color={colors.primary} />
+              <Text style={[styles.communityBadgeText, { color: colors.primary }]}>
+                COMUNIDADE DO ÁLBUM
+              </Text>
+            </View>
+
+            <Text
+              style={[styles.compactAlbumTitle, { color: colors.foreground }]}
+              numberOfLines={2}
+            >
+              {album?.title || String(paramTitle || 'Álbum')}
+            </Text>
+
+            <Text
+              style={[styles.compactAlbumArtist, { color: colors.mutedForeground }]}
+              numberOfLines={1}
+            >
+              {album?.artist?.name || String(paramArtist || 'Artista')}
+              {releaseYear ? ` • ${releaseYear}` : ''}
+              {album?.genreName ? ` • ${album.genreName}` : ''}
+            </Text>
+
+            <View style={styles.compactStatsRow}>
+              <View
+                style={[
+                  styles.compactStatPill,
+                  { backgroundColor: colors.card, borderColor: colors.border },
+                ]}
+              >
+                <MessageSquare size={11} color={colors.primary} />
+                <Text style={[styles.compactStatText, { color: colors.foreground }]}>
+                  {comments.length}{' '}
+                  {comments.length === 1 ? 'comentário' : 'comentários'}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.compactStatPill,
+                  { backgroundColor: colors.card, borderColor: colors.border },
+                ]}
+              >
+                <Users size={11} color={colors.primary} />
+                <Text style={[styles.compactStatText, { color: colors.foreground }]}>
+                  {membersCount}{' '}
+                  {membersCount === 1 ? 'membro' : 'membros'}
+                </Text>
+              </View>
+            </View>
+          </View>
+        </View>
+
+        {/* Botão Tornar-se Membro da Comunidade */}
+        <View style={styles.membershipRow}>
+          <TouchableOpacity
+            onPress={handleToggleMembership}
+            disabled={isTogglingMember}
+            activeOpacity={0.85}
+            style={[
+              styles.membershipBtn,
+              isMember
+                ? {
+                    backgroundColor: `${colors.emerald}18`,
+                    borderColor: `${colors.emerald}55`,
+                  }
+                : {
+                    backgroundColor: colors.primary,
+                    borderColor: colors.primary,
+                  },
+              isTogglingMember && { opacity: 0.65 },
+            ]}
+          >
+            {isTogglingMember ? (
+              <ActivityIndicator
+                size="small"
+                color={isMember ? colors.emerald : '#fff'}
+              />
+            ) : isMember ? (
+              <UserCheck size={14} color={colors.emerald} />
+            ) : (
+              <UserPlus size={14} color="#fff" />
+            )}
+            <Text
+              style={[
+                styles.membershipBtnText,
+                { color: isMember ? colors.emerald : '#fff' },
+              ]}
+            >
+              {isMember ? 'Membro da comunidade' : 'Tornar-se membro'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Card Nota da Comunidade */}
+      <View
+        style={[
+          styles.communityScoreCard,
+          { backgroundColor: colors.card, borderColor: colors.border },
+        ]}
+      >
+        <View
+          style={[
+            styles.communityScoreCircle,
+            {
+              backgroundColor: colors.secondary,
+              borderColor: communityScoreColor,
+            },
+          ]}
+        >
+          <Text style={[styles.communityScoreText, { color: colors.foreground }]}>
+            {communityTotalReviews > 0 ? formatRating(communityScore) : '—'}
+          </Text>
+        </View>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={[styles.communityScoreLabel, { color: colors.foreground }]}>
+            NOTA DA COMUNIDADE
+          </Text>
+          <Text style={[styles.communityScoreSub, { color: colors.mutedForeground }]}>
+            {communityTotalReviews > 0
+              ? `Baseada em ${communityTotalReviews} ${
+                  communityTotalReviews === 1 ? 'avaliação' : 'avaliações'
+                } da comunidade`
+              : 'Este álbum ainda não recebeu avaliações da comunidade'}
+          </Text>
+        </View>
+      </View>
+
+      {/* Cabeçalho da Discussão */}
+      <View style={styles.discussionHeadingRow}>
+        <MessageSquare size={15} color={colors.primary} />
+        <Text style={[styles.discussionHeading, { color: colors.foreground }]}>
+          Discussão da comunidade
+        </Text>
+      </View>
+    </View>
+  );
+
+  return (
+    <KeyboardAvoidingView
+      style={{ flex: 1, backgroundColor: colors.background }}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={0}
+    >
+      {/* Barra Superior Flutuante */}
+      <View
+        style={[styles.floatingHeaderBar, { top: Math.max(insets.top, 10) }]}
+        pointerEvents="box-none"
+      >
+        <TouchableOpacity
+          style={styles.backCircleBtn}
+          onPress={() => safeGoBack('/(tabs)/reviews')}
+          activeOpacity={0.85}
+          accessibilityLabel="Voltar"
+        >
+          <ArrowLeft size={18} color="#fff" />
+        </TouchableOpacity>
+
+        {Boolean(album?.id || albumId) && (
+          <TouchableOpacity
+            style={styles.openAlbumPillBtn}
+            onPress={() => router.push(`/album/${album?.id || albumId}` as any)}
+            activeOpacity={0.85}
+          >
+            <Disc size={13} color="#fff" />
+            <Text style={styles.openAlbumPillText}>Ver álbum</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {isLoading && !album ? (
+        <View style={styles.centerBox}>
+          <ActivityIndicator size="large" color={colors.primary} />
+        </View>
+      ) : (
+        <FlatList
+          data={threads}
+          keyExtractor={keyExtractor}
+          renderItem={renderThreadItem}
+          ListHeaderComponent={compactHeroHeader}
+          style={{ flex: 1 }}
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          initialNumToRender={8}
+          maxToRenderPerBatch={6}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS !== 'web'}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          }
+          ListEmptyComponent={
+            isLoading ? (
+              <View style={{ paddingVertical: 32, alignItems: 'center' }}>
+                <ActivityIndicator size="small" color={colors.primary} />
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.emptyBox,
+                  { backgroundColor: colors.card, borderColor: colors.border },
+                ]}
+              >
+                <MessageSquare size={32} color={colors.mutedForeground} />
+                <Text
+                  style={[styles.emptyTitle, { color: colors.foreground }]}
+                >
+                  {communityExists
+                    ? 'Nenhum comentário ainda'
+                    : 'Iniciar discussão na comunidade'}
+                </Text>
+                <Text
+                  style={[styles.emptySub, { color: colors.mutedForeground }]}
+                >
+                  {communityExists
+                    ? 'Compartilhe o que você achou deste álbum e comece a conversa com a comunidade!'
+                    : 'Esta comunidade ainda não foi iniciada. Envie o primeiro comentário abaixo para criar a comunidade oficial deste álbum!'}
+                </Text>
+              </View>
+            )
+          }
+        />
+      )}
+
+      {/* Barra Fixa de Novo Comentário */}
+      <View
+        style={[
+          styles.composerOuter,
+          {
+            backgroundColor: colors.card,
+            borderTopColor: colors.border,
+            paddingBottom: Math.max(insets.bottom, 10),
+          },
+        ]}
+      >
+        {mentionSuggestions.length > 0 && (
+          <View
+            style={[
+              styles.mentionDropdown,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            {mentionSuggestions.map((u) => (
+              <TouchableOpacity
+                key={u.id}
+                onPress={() => handleSelectMention(u.username)}
+                style={[styles.mentionRow, { borderBottomColor: colors.border }]}
+                activeOpacity={0.8}
+              >
+                <CoverImage
+                  uri={u.avatar}
+                  style={styles.mentionAvatar}
+                  fallbackType="artist"
+                />
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: '700',
+                      color: colors.foreground,
+                    }}
+                    numberOfLines={1}
+                  >
+                    {u.name}
+                  </Text>
+                  <Text
+                    style={{ fontSize: 11, color: colors.primary }}
+                    numberOfLines={1}
+                  >
+                    @{u.username}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+
+        {(replyingTo || editingComment) && (
+          <View
+            style={[
+              styles.contextBanner,
+              { backgroundColor: colors.secondary, borderColor: colors.border },
+            ]}
+          >
+            <Text
+              style={{
+                fontSize: 11.5,
+                fontWeight: '700',
+                color: colors.foreground,
+                flex: 1,
+              }}
+              numberOfLines={1}
+            >
+              {editingComment
+                ? 'Editando comentário'
+                : `Respondendo a @${replyingTo?.authorUsername}`}
+            </Text>
+            <TouchableOpacity onPress={handleCancelContext} hitSlop={8}>
+              <X size={14} color={colors.mutedForeground} />
+            </TouchableOpacity>
+          </View>
+        )}
+
+        <View style={styles.composerRow}>
+          <TextInput
+            ref={inputRef}
+            placeholder="Comente sobre este álbum..."
+            placeholderTextColor={colors.mutedForeground}
+            value={draftText}
+            onChangeText={setDraftText}
+            multiline
+            maxLength={500}
+            style={[
+              styles.composerInput,
+              {
+                backgroundColor: colors.secondary,
+                borderColor: colors.border,
+                color: colors.foreground,
+              },
+            ]}
+          />
+          <TouchableOpacity
+            onPress={handleSubmit}
+            disabled={!draftText.trim() || isSubmitting}
+            activeOpacity={0.85}
+            style={[
+              styles.sendBtn,
+              {
+                backgroundColor: draftText.trim()
+                  ? colors.primary
+                  : colors.secondary,
+                opacity: isSubmitting ? 0.65 : 1,
+              },
+            ]}
+            accessibilityLabel="Enviar comentário"
+          >
+            {isSubmitting ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <Send
+                size={16}
+                color={draftText.trim() ? '#fff' : colors.mutedForeground}
+              />
+            )}
+          </TouchableOpacity>
+        </View>
+      </View>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  centerBox: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  floatingHeaderBar: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    zIndex: 30,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  backCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0, 0, 0, 0.52)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  openAlbumPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0, 0, 0, 0.52)',
+  },
+  openAlbumPillText: {
+    color: '#fff',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  compactHeroWrapper: {
+    width: '100%',
+    overflow: 'hidden',
+    paddingBottom: 14,
+  },
+  compactHeroContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingHorizontal: 14,
+  },
+  compactCoverShadow: {
+    borderRadius: 14,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    elevation: 6,
+  },
+  compactCover: {
+    width: 88,
+    height: 88,
+    borderRadius: 14,
+  },
+  compactHeroInfo: {
+    flex: 1,
+    gap: 4,
+  },
+  communityBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  communityBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  compactAlbumTitle: {
+    fontSize: 18,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+  },
+  compactAlbumArtist: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  compactStatsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 4,
+  },
+  compactStatPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  compactStatText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  membershipRow: {
+    paddingHorizontal: 14,
+    marginTop: 12,
+  },
+  membershipBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  membershipBtnText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  communityScoreCard: {
+    marginHorizontal: 14,
+    marginBottom: 10,
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  communityScoreCircle: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    borderWidth: 2.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  communityScoreText: {
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  communityScoreLabel: {
+    fontSize: 11.5,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  communityScoreSub: {
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  discussionHeadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingTop: 6,
+    paddingBottom: 10,
+  },
+  discussionHeading: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  listContent: {
+    paddingBottom: 20,
+  },
+  threadBlock: {
+    paddingHorizontal: 14,
+    marginBottom: 10,
+  },
+  commentCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 12,
+    gap: 8,
+  },
+  replyCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 10,
+    gap: 6,
+  },
+  repliesContainer: {
+    marginLeft: 18,
+    paddingLeft: 10,
+    borderLeftWidth: 2,
+    marginTop: 8,
+    gap: 8,
+  },
+  commentHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  commentAuthorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    flex: 1,
+  },
+  commentAvatar: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+  },
+  replyAvatar: {
+    width: 26,
+    height: 26,
+    borderRadius: 999,
+  },
+  authorTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  authorName: {
+    fontSize: 13,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  authorHandle: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  commentTime: {
+    fontSize: 10.5,
+    marginTop: 1,
+  },
+  commentContent: {
+    fontSize: 13.5,
+    lineHeight: 19,
+  },
+  commentActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    marginTop: 2,
+  },
+  commentActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 2,
+  },
+  commentActionText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  emptyBox: {
+    marginHorizontal: 14,
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingVertical: 32,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    gap: 8,
+  },
+  emptyTitle: {
+    fontSize: 14.5,
+    fontWeight: '800',
+  },
+  emptySub: {
+    fontSize: 12.5,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  composerOuter: {
+    borderTopWidth: 1,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    gap: 8,
+  },
+  mentionDropdown: {
+    borderRadius: 12,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  mentionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  mentionAvatar: {
+    width: 26,
+    height: 26,
+    borderRadius: 999,
+  },
+  contextBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  composerRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+  },
+  composerInput: {
+    flex: 1,
+    minHeight: 40,
+    maxHeight: 100,
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    fontSize: 13.5,
+  },
+  sendBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

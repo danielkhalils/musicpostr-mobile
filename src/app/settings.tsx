@@ -19,9 +19,26 @@ import {
   clearTemporaryCache,
   DEFAULT_EXTENDED_SETTINGS,
   loadExtendedSettings,
+  normalizeHandleTag,
   saveExtendedSettings,
   type ExtendedSettings,
 } from '@/services/settings.service';
+import {
+  blockUser,
+  getBlockedUsersFromSupabase,
+  getProfileByUsername,
+  getUserFavoriteAlbums,
+  getUserFriends,
+  getUserListsFromSupabase,
+  getUserReviews,
+  unblockUser,
+} from '@/services/profile.service';
+import { signInWithOAuthProvider } from '@/services/auth.service';
+import {
+  notifyCatalogUpdated,
+  subscribeAlbumsUpdated,
+} from '@/services/musicBrainz.service';
+import { AppEvents } from '@/services/storage';
 import { supabase } from '@/services/supabase';
 import { safeGoBack } from '@/utils/navigation';
 import Constants from 'expo-constants';
@@ -71,6 +88,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -245,11 +263,41 @@ export default function SettingsScreen() {
 
   useEffect(() => {
     let active = true;
-    loadExtendedSettings(user?.id).then((loaded) => {
-      if (active) setExt(loaded);
+    const syncSettingsAndModeration = async () => {
+      const [loaded, dbBlocked] = await Promise.all([
+        loadExtendedSettings(user?.id),
+        user?.id ? getBlockedUsersFromSupabase(user.id) : Promise.resolve([]),
+      ]);
+      if (!active) return;
+
+      const mergedBlockedMap = new Map<string, string>();
+      for (const b of dbBlocked) {
+        const tag = normalizeHandleTag(b.username);
+        if (tag) mergedBlockedMap.set(tag, tag);
+      }
+      for (const localTag of loaded.blockedUsers || []) {
+        const tag = normalizeHandleTag(localTag);
+        if (tag) mergedBlockedMap.set(tag, tag);
+      }
+
+      setExt({
+        ...loaded,
+        blockedUsers: Array.from(mergedBlockedMap.values()),
+      });
+    };
+
+    void syncSettingsAndModeration();
+    const unsubSettings = AppEvents.on('musicpostr:settings-updated', () => {
+      void syncSettingsAndModeration();
     });
+    const unsubCatalog = subscribeAlbumsUpdated(() => {
+      void syncSettingsAndModeration();
+    });
+
     return () => {
       active = false;
+      unsubSettings();
+      unsubCatalog();
     };
   }, [user?.id]);
 
@@ -444,6 +492,68 @@ export default function SettingsScreen() {
     showToast('Todas as configurações foram salvas com sucesso!');
   };
 
+  const handleUpdatePassword = async () => {
+    setErrorMessage(null);
+    if (!user) {
+      setErrorMessage('Faça login para alterar sua senha.');
+      return;
+    }
+    if (newPassword.trim().length < 6) {
+      setErrorMessage('A nova senha deve ter pelo menos 6 caracteres.');
+      return;
+    }
+    if (newPassword.trim() !== confirmPassword.trim()) {
+      setErrorMessage('A confirmação da nova senha não coincide.');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      const { error: passError } = await supabase.auth.updateUser({
+        password: newPassword.trim(),
+      });
+      if (passError) {
+        setErrorMessage('Não foi possível atualizar a senha: ' + passError.message);
+        return;
+      }
+      setNewPassword('');
+      setConfirmPassword('');
+      setCurrentPassword('');
+      showToast('Senha atualizada com sucesso!');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleToggleGoogleProvider = async () => {
+    if (!user) {
+      Alert.alert('Conta', 'Faça login para vincular sua conta Google.');
+      return;
+    }
+    if (isLinkedGoogle) {
+      setIsLinkedGoogle(false);
+      await updateProfileData({ is_linked_google: false });
+      showToast('Conta Google desvinculada das preferências do perfil.');
+      return;
+    }
+
+    const res = await signInWithOAuthProvider('google');
+    if (res.success) {
+      setIsLinkedGoogle(true);
+      await updateProfileData({ is_linked_google: true });
+      showToast('Conta Google conectada com sucesso!');
+    } else if (!res.canceled && res.error) {
+      setErrorMessage(res.error);
+    }
+  };
+
+  const handleChangeTheme = (dark: boolean) => {
+    setDarkMode(dark);
+    if (user) {
+      updateProfileData({ theme_preference: dark ? 'dark' : 'light' }).catch(() => {});
+    }
+  };
+
   const handleSignOutOtherSessions = async () => {
     if (!user) {
       Alert.alert('Sessão', 'Faça login para gerenciar sessões ativas.');
@@ -468,65 +578,162 @@ export default function SettingsScreen() {
     );
   };
 
-  const handleAddListTag = (
+  const handleAddListTag = async (
     raw: string,
     listKey: 'blockedUsers' | 'mutedUsers' | 'mutedWords',
     clearInput: () => void,
     prefixAt = false
   ) => {
-    const cleaned = raw.trim().replace(/^@+/, '');
+    const cleaned = raw.trim().replace(/^@+/, '').toLowerCase();
     if (!cleaned) return;
-    const formatted = prefixAt ? `@${cleaned}` : cleaned.toLowerCase();
+    const formatted = prefixAt ? `@${cleaned}` : cleaned;
     const current = ext[listKey];
-    if (!current.includes(formatted)) {
-      updateExt(listKey, [...current, formatted]);
-    }
+    const nextList = current.some((x) => x.toLowerCase() === formatted.toLowerCase())
+      ? current
+      : [formatted, ...current];
+    const nextExt = { ...ext, [listKey]: nextList };
+    setExt(nextExt);
     clearInput();
+
+    if (listKey === 'blockedUsers') {
+      await saveExtendedSettings(nextExt, user?.id);
+      if (user?.id) {
+        const target = await getProfileByUsername(cleaned);
+        if (target?.id && target.id !== user.id) {
+          await blockUser(user.id, target.id, target.username);
+        }
+      }
+    } else if (listKey === 'mutedUsers' || listKey === 'mutedWords') {
+      await saveExtendedSettings(nextExt, user?.id);
+      notifyCatalogUpdated();
+    }
   };
 
-  const handleRemoveListTag = (
+  const handleRemoveListTag = async (
     item: string,
     listKey: 'blockedUsers' | 'mutedUsers' | 'mutedWords'
   ) => {
-    updateExt(
-      listKey,
-      ext[listKey].filter((x) => x !== item)
-    );
+    const nextList = ext[listKey].filter((x) => x !== item);
+    const nextExt = { ...ext, [listKey]: nextList };
+    setExt(nextExt);
+
+    if (listKey === 'blockedUsers') {
+      await saveExtendedSettings(nextExt, user?.id);
+      if (user?.id) {
+        const cleaned = item.trim().replace(/^@+/, '').toLowerCase();
+        const target = await getProfileByUsername(cleaned);
+        if (target?.id) {
+          await unblockUser(user.id, target.id, target.username);
+        }
+      }
+    } else if (listKey === 'mutedUsers' || listKey === 'mutedWords') {
+      await saveExtendedSettings(nextExt, user?.id);
+      notifyCatalogUpdated();
+    }
   };
 
-  const handleExportData = () => {
-    Alert.alert(
-      'Exportar Seus Dados (LGPD)',
-      'Prepararemos um arquivo JSON contendo seu perfil, avaliações, favoritos, listas e configurações. Quando estiver pronto, enviaremos o link para o e-mail cadastrado.',
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Solicitar Exportação',
-          onPress: () => showToast('Solicitação de exportação registrada!'),
-        },
-      ]
-    );
+  const handleExportData = async () => {
+    try {
+      const [userReviews, userFavs, userLists, userFriends] = user?.id
+        ? await Promise.all([
+            getUserReviews({ userId: user.id }),
+            getUserFavoriteAlbums({ userId: user.id }),
+            getUserListsFromSupabase({ userId: user.id }),
+            getUserFriends({ userId: user.id }),
+          ])
+        : [[], [], [], []];
+
+      const exportPayload = {
+        exportedAt: new Date().toISOString(),
+        app: 'Musicpostr',
+        profile: authProfile || { username, full_name: name, email },
+        settings: ext,
+        reviews: userReviews,
+        favorites: userFavs,
+        lists: userLists,
+        friends: userFriends,
+      };
+
+      const jsonText = JSON.stringify(exportPayload, null, 2);
+
+      if (Platform.OS === 'web' && typeof document !== 'undefined') {
+        const blob = new Blob([jsonText], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `musicpostr-dados-${username || 'usuario'}.json`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        showToast('Arquivo JSON exportado com sucesso!');
+        return;
+      }
+
+      await Share.share({
+        title: 'Meus dados do Musicpostr (LGPD)',
+        message: jsonText,
+      });
+      showToast('Exportação de dados concluída!');
+    } catch {
+      Alert.alert('Erro', 'Não foi possível exportar seus dados agora.');
+    }
+  };
+
+  const handleSignOutAndGo = async (target: '/login' | '/register' = '/login') => {
+    await signOut();
+    setTimeout(() => {
+      router.replace(target as any);
+    }, 60);
   };
 
   const handleDangerAction = (type: 'deactivate' | 'delete') => {
     const isDelete = type === 'delete';
+    const message = isDelete
+      ? 'Esta ação remove suas avaliações, publicações, listas, favoritos e amizades de forma irreversível e encerra sua sessão. Deseja prosseguir?'
+      : 'Seu perfil ficará privado e sua sessão será encerrada até que você faça login novamente. Deseja desativar agora?';
+
+    const executeAction = async () => {
+      try {
+        if (user?.id) {
+          if (isDelete) {
+            await Promise.all([
+              supabase.from('feed_posts').delete().eq('user_id', user.id),
+              supabase.from('album_reviews').delete().eq('user_id', user.id),
+              supabase.from('user_favorite_albums').delete().eq('user_id', user.id),
+              supabase.from('user_followed_artists').delete().eq('user_id', user.id),
+              supabase.from('user_lists').delete().eq('user_id', user.id),
+              supabase
+                .from('friendships')
+                .delete()
+                .or(`user_id.eq.${user.id},friend_id.eq.${user.id}`),
+            ]);
+          } else {
+            await updateProfileData({ profile_visibility: 'private' });
+          }
+        }
+        await handleSignOutAndGo('/login');
+      } catch {
+        Alert.alert('Erro', 'Não foi possível concluir esta ação. Tente novamente.');
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      const confirmed = typeof window !== 'undefined' && window.confirm(message);
+      if (confirmed) void executeAction();
+      return;
+    }
+
     Alert.alert(
       isDelete ? 'Excluir Conta Permanentemente' : 'Desativar Conta Temporariamente',
-      isDelete
-        ? 'Esta ação remove seu perfil, reviews, listas e conexões de forma irreversível. Deseja prosseguir?'
-        : 'Seu perfil e avaliações ficarão ocultos até que você faça login novamente. Deseja desativar agora?',
+      message,
       [
         { text: 'Cancelar', style: 'cancel' },
         {
-          text: isDelete ? 'Solicitar Exclusão' : 'Desativar',
+          text: isDelete ? 'Excluir Agora' : 'Desativar',
           style: 'destructive',
-          onPress: async () => {
-            if (isDelete) {
-              showToast('Solicitação de exclusão enviada. Verifique seu e-mail para confirmar.');
-            } else {
-              await signOut();
-              router.replace('/login' as any);
-            }
+          onPress: () => {
+            void executeAction();
           },
         },
       ]
@@ -818,16 +1025,20 @@ export default function SettingsScreen() {
             >
               <SettingsMenuRow
                 icon={<User size={17} color={colors.primary} />}
-                title="Trocar de Conta / Fazer Login"
+                title="Trocar de conta"
                 subtitle="Entrar com outro perfil no Musicpostr"
-                onPress={() => router.push('/login' as any)}
+                onPress={() => {
+                  void handleSignOutAndGo('/login');
+                }}
               />
               <SettingsMenuRow
                 icon={<UserPlus size={17} color={colors.emerald} />}
                 iconBg={`${colors.emerald}18`}
                 title="Cadastrar Nova Conta"
                 subtitle="Criar um novo perfil na comunidade"
-                onPress={() => router.push('/register' as any)}
+                onPress={() => {
+                  void handleSignOutAndGo('/register');
+                }}
               />
               <SettingsMenuRow
                 icon={<LogOut size={17} color={colors.destructive} />}
@@ -835,9 +1046,8 @@ export default function SettingsScreen() {
                 subtitle="Encerrar sua sessão neste dispositivo"
                 destructive
                 showDivider={false}
-                onPress={async () => {
-                  await signOut();
-                  router.replace('/login' as any);
+                onPress={() => {
+                  void handleSignOutAndGo('/login');
                 }}
               />
             </View>
@@ -1175,7 +1385,9 @@ export default function SettingsScreen() {
             title: 'Google',
             desc: 'Login rápido com sua conta Google.',
             linked: isLinkedGoogle,
-            onToggle: () => setIsLinkedGoogle(!isLinkedGoogle),
+            onToggle: () => {
+              void handleToggleGoogleProvider();
+            },
           },
           {
             title: 'Spotify',
@@ -1291,7 +1503,24 @@ export default function SettingsScreen() {
           secureTextEntry
           placeholder="Repita a nova senha"
         />
-        {renderSaveButton('Atualizar Senha')}
+        <TouchableOpacity
+          onPress={handleUpdatePassword}
+          disabled={isSaving}
+          activeOpacity={0.85}
+          style={[
+            styles.saveBtn,
+            { backgroundColor: colors.primary, opacity: isSaving ? 0.7 : 1 },
+          ]}
+        >
+          {isSaving ? (
+            <ActivityIndicator size="small" color="#fff" />
+          ) : (
+            <Save size={15} color="#fff" />
+          )}
+          <Text style={{ color: '#fff', fontSize: 13.5, fontWeight: '800' }}>
+            {isSaving ? 'Atualizando...' : 'Atualizar Senha'}
+          </Text>
+        </TouchableOpacity>
       </SettingsSectionCard>
 
       <SettingsSectionCard title="Proteção Adicional">
@@ -1802,7 +2031,7 @@ export default function SettingsScreen() {
       <SettingsSectionCard title="Tema do Aplicativo">
         <View style={styles.themeRow}>
           <TouchableOpacity
-            onPress={() => setDarkMode(true)}
+            onPress={() => handleChangeTheme(true)}
             activeOpacity={0.8}
             style={[
               styles.themeOption,
@@ -1819,7 +2048,7 @@ export default function SettingsScreen() {
           </TouchableOpacity>
 
           <TouchableOpacity
-            onPress={() => setDarkMode(false)}
+            onPress={() => handleChangeTheme(false)}
             activeOpacity={0.8}
             style={[
               styles.themeOption,

@@ -2,12 +2,12 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
+  FlatList,
   ScrollView,
   TouchableOpacity,
   Share,
   RefreshControl,
   StyleSheet,
-  Modal,
   ActivityIndicator,
   Alert,
   Platform,
@@ -30,9 +30,21 @@ import {
   ArrowLeft,
   LogIn,
   X,
+  UserPlus,
+  UserCheck,
+  UserMinus,
+  Clock,
+  MoreVertical,
+  Ban,
+  ShieldOff,
+  Flag,
+  VolumeX,
+  Volume2,
+  MessageSquare,
+  CornerDownRight,
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
-import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
+import { INFINITE_PAGE_SIZE } from '@/utils/pagination';
 import { useAuth } from '@/context/AuthContext';
 import {
   pickAndUploadProfileMedia,
@@ -44,35 +56,61 @@ import {
   type FavoriteAlbumRecord,
   type UserListRecord,
   type FeedPostItem,
+  notifyCatalogUpdated,
   subscribeAlbumsUpdated,
 } from '@/services/musicBrainz.service';
 import {
+  isUserMutedInSettings,
+  syncMutedUserInSettings,
+} from '@/services/settings.service';
+import {
   getProfileByUsername,
   getProfileById,
-  getProfileStats,
   getUserReviews,
   getUserFavoriteAlbums,
   getUserFollowedArtists,
   getUserListsFromSupabase,
+  getUserFriends,
   deleteReviewFromSupabase,
   mapSupabaseProfileToView,
+  getRelationshipStatus,
+  sendFriendRequest,
+  acceptFriendRequest,
+  removeOrCancelFriendship,
+  blockUser,
+  unblockUser,
+  reportUser,
   type UnifiedProfileViewData,
+  type UserRelationshipStatus,
 } from '@/services/profile.service';
 import {
   getUserFeedPostsFromSupabase,
   ensureFeedPostInSupabase,
   toggleFeedPostLikeInSupabase,
   addFeedPostCommentInSupabase,
+  updateFeedPostCommentInSupabase,
   deleteFeedPostCommentInSupabase,
+  getUserJoinedCommunitiesCountFromSupabase,
+  getUserCommunityActivityFromSupabase,
+  type UserCommunityActivityItem,
 } from '@/services/catalog.service';
 import { CoverImage } from '@/components/CoverImage';
 import { FeedPostCard } from '@/components/FeedPostCard';
+import { SmoothModal } from '@/components/SmoothModal';
 import { FeedCommentsModal, FeedShareModal } from '@/components/FeedPostModals';
 import { SocialIcon } from '@/components/SocialIcon';
 import { openSocialLink } from '@/utils/social';
 import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
 
-type ProfileHistoryTab = 'all' | 'reviews' | 'favorites';
+type ProfileHistoryTab = 'all' | 'reviews' | 'favorites' | 'communities';
+
+const REPORT_REASONS = [
+  'Spam ou conta falsa',
+  'Conteúdo ofensivo ou assédio',
+  'Discurso de ódio',
+  'Conteúdo inadequado',
+  'Outro motivo',
+] as const;
 
 export function ProfileView({
   visitingUsername,
@@ -102,6 +140,9 @@ export function ProfileView({
   const [reviews, setReviews] = useState<MyReviewRecord[]>([]);
   const [favorites, setFavorites] = useState<FavoriteAlbumRecord[]>([]);
   const [idolsCount, setIdolsCount] = useState(0);
+  const [friendsCount, setFriendsCount] = useState(0);
+  const [joinedCommunitiesCount, setJoinedCommunitiesCount] = useState(0);
+  const [communityActivities, setCommunityActivities] = useState<UserCommunityActivityItem[]>([]);
   const [lists, setLists] = useState<UserListRecord[]>([]);
   const [feedPosts, setFeedPosts] = useState<FeedPostItem[]>([]);
   const [activeCommentPostId, setActiveCommentPostId] = useState<string | null>(null);
@@ -126,55 +167,155 @@ export function ProfileView({
 
   // Dados consolidados do perfil carregado
   const [customProfile, setCustomProfile] = useState<UnifiedProfileViewData | null>(null);
+  const [visitedUserId, setVisitedUserId] = useState<string | null>(null);
+  const [relationshipStatus, setRelationshipStatus] =
+    useState<UserRelationshipStatus>('none');
+  const [isUserMuted, setIsUserMuted] = useState(false);
+  const [isUpdatingRelationship, setIsUpdatingRelationship] = useState(false);
+  const [isUserOptionsOpen, setIsUserOptionsOpen] = useState(false);
+  const [isReportModalOpen, setIsReportModalOpen] = useState(false);
+  const [selectedReportReason, setSelectedReportReason] = useState<string>(
+    REPORT_REASONS[0]
+  );
+  const [isSubmittingReport, setIsSubmittingReport] = useState(false);
 
   // Carrega os dados reais do Supabase
   const loadProfileData = useCallback(async () => {
     try {
+      const computeLiveStats = (
+        userRevs: MyReviewRecord[],
+        userFavs: FavoriteAlbumRecord[],
+        userIdolsCount: number,
+        userLists: UserListRecord[],
+        userFriendsCount: number
+      ) => {
+        const validRatings = userRevs
+          .map((r) => Number(r.rating))
+          .filter((val) => Number.isFinite(val));
+        const avgRating =
+          validRatings.length > 0
+            ? Number(
+                (
+                  validRatings.reduce((acc, val) => acc + val, 0) /
+                  validRatings.length
+                ).toFixed(1)
+              )
+            : 0.0;
+        return {
+          reviews: userRevs.length,
+          favorites: userFavs.length,
+          avgRating,
+          friends: userFriendsCount,
+          idols: userIdolsCount,
+          lists: userLists.length,
+        };
+      };
+
       if (isVisiting && visitingUsername) {
         // Carrega dados do perfil visitado no Supabase
-        const [dbProfile, stats, userRevs, userFavs, userIdols, userLists, userPosts] = await Promise.all([
+        const [
+          dbProfile,
+          userRevs,
+          userFavs,
+          userIdols,
+          userLists,
+          userFriends,
+          userPosts,
+          commCount,
+          commActivity,
+        ] = await Promise.all([
           getProfileByUsername(visitingUsername),
-          getProfileStats({ username: visitingUsername }),
           getUserReviews({ username: visitingUsername }),
           getUserFavoriteAlbums({ username: visitingUsername }),
           getUserFollowedArtists({ username: visitingUsername }),
           getUserListsFromSupabase({ username: visitingUsername }),
+          getUserFriends({ username: visitingUsername }),
           getUserFeedPostsFromSupabase({ username: visitingUsername }, user?.id),
+          getUserJoinedCommunitiesCountFromSupabase({ username: visitingUsername }),
+          getUserCommunityActivityFromSupabase({ username: visitingUsername }),
         ]);
 
+        const syncedStats = computeLiveStats(
+          userRevs,
+          userFavs,
+          userIdols.length,
+          userLists,
+          userFriends.length
+        );
+
         if (dbProfile) {
-          setCustomProfile(mapSupabaseProfileToView(dbProfile, stats));
+          setCustomProfile(mapSupabaseProfileToView(dbProfile, syncedStats));
+          setVisitedUserId(dbProfile.id);
+          if (user?.id && dbProfile.id !== user.id) {
+            const [rel, muted] = await Promise.all([
+              getRelationshipStatus(user.id, dbProfile.id),
+              isUserMutedInSettings(user.id, dbProfile.username),
+            ]);
+            setRelationshipStatus(rel);
+            setIsUserMuted(muted);
+          } else {
+            setRelationshipStatus('none');
+            setIsUserMuted(false);
+          }
         } else {
           setCustomProfile(null);
+          setVisitedUserId(null);
+          setRelationshipStatus('none');
+          setIsUserMuted(false);
         }
         setReviews(userRevs);
         setFavorites(userFavs);
         setIdolsCount(userIdols.length);
+        setFriendsCount(userFriends.length);
+        setJoinedCommunitiesCount(commCount);
+        setCommunityActivities(commActivity);
         setLists(userLists);
         setFeedPosts(userPosts);
       } else if (user) {
         // Carrega dados do usuário autenticado no Supabase
-        const [stats, userRevs, userFavs, userIdols, userLists, userPosts] = await Promise.all([
-          getProfileStats({ userId: user.id }),
+        const [
+          userRevs,
+          userFavs,
+          userIdols,
+          userLists,
+          userFriends,
+          userPosts,
+          commCount,
+          commActivity,
+        ] = await Promise.all([
           getUserReviews({ userId: user.id }),
           getUserFavoriteAlbums({ userId: user.id }),
           getUserFollowedArtists({ userId: user.id }),
           getUserListsFromSupabase({ userId: user.id }),
+          getUserFriends({ userId: user.id }),
           getUserFeedPostsFromSupabase({ userId: user.id }, user.id),
+          getUserJoinedCommunitiesCountFromSupabase({ userId: user.id }),
+          getUserCommunityActivityFromSupabase({ userId: user.id }),
         ]);
 
+        const syncedStats = computeLiveStats(
+          userRevs,
+          userFavs,
+          userIdols.length,
+          userLists,
+          userFriends.length
+        );
+
         if (authProfile) {
-          setCustomProfile(mapSupabaseProfileToView(authProfile, stats));
+          setCustomProfile(mapSupabaseProfileToView(authProfile, syncedStats));
         } else {
           const fresh = await getProfileById(user.id);
           if (fresh) {
-            setCustomProfile(mapSupabaseProfileToView(fresh, stats));
+            setCustomProfile(mapSupabaseProfileToView(fresh, syncedStats));
           }
         }
 
         setReviews(userRevs);
         setFavorites(userFavs);
         setIdolsCount(userIdols.length);
+        setFriendsCount(userFriends.length);
+        setJoinedCommunitiesCount(commCount);
+        setCommunityActivities(commActivity);
         setLists(userLists);
         setFeedPosts(userPosts);
       } else {
@@ -182,6 +323,9 @@ export function ProfileView({
         setReviews([]);
         setFavorites([]);
         setIdolsCount(0);
+        setFriendsCount(0);
+        setJoinedCommunitiesCount(0);
+        setCommunityActivities([]);
         setLists([]);
         setFeedPosts([]);
       }
@@ -212,41 +356,48 @@ export function ProfileView({
     setRefreshing(false);
   };
 
-  const handleToggleLike = async (postId: string) => {
-    const target = feedPosts.find((item) => item.id === postId);
-    if (!target) return;
-    if (!user) {
-      router.push('/login' as any);
-      return;
-    }
-    const prevLiked = target.isLiked;
+  const handleToggleLike = useCallback(
+    async (postId: string) => {
+      const target = feedPosts.find((item) => item.id === postId);
+      if (!target) return;
+      if (!user) {
+        router.push('/login' as any);
+        return;
+      }
+      const prevLiked = target.isLiked;
 
-    setFeedPosts((prev) =>
-      prev.map((item) =>
-        item.id === postId
-          ? {
-              ...item,
-              isLiked: !prevLiked,
-              likesCount: Math.max(0, prevLiked ? item.likesCount - 1 : item.likesCount + 1),
-            }
-          : item
-      )
-    );
-
-    const realPostId = await ensureFeedPostInSupabase(target);
-    if (!realPostId) return;
-
-    if (realPostId !== postId) {
       setFeedPosts((prev) =>
-        prev.map((item) => (item.id === postId ? { ...item, id: realPostId } : item))
+        prev.map((item) =>
+          item.id === postId
+            ? {
+                ...item,
+                isLiked: !prevLiked,
+                likesCount: Math.max(0, prevLiked ? item.likesCount - 1 : item.likesCount + 1),
+              }
+            : item
+        )
       );
-      setActiveCommentPostId((prev) => (prev === postId ? realPostId : prev));
-    }
 
-    await toggleFeedPostLikeInSupabase(realPostId, user.id, prevLiked);
-  };
+      const realPostId = await ensureFeedPostInSupabase(target);
+      if (!realPostId) return;
 
-  const handleAddComment = async (postId: string, commentText: string): Promise<boolean> => {
+      if (realPostId !== postId) {
+        setFeedPosts((prev) =>
+          prev.map((item) => (item.id === postId ? { ...item, id: realPostId } : item))
+        );
+        setActiveCommentPostId((prev) => (prev === postId ? realPostId : prev));
+      }
+
+      await toggleFeedPostLikeInSupabase(realPostId, user.id, prevLiked);
+    },
+    [feedPosts, user]
+  );
+
+  const handleAddComment = async (
+    postId: string,
+    commentText: string,
+    parentCommentId?: string
+  ): Promise<boolean> => {
     const text = commentText.trim();
     if (!text) return false;
     if (!user) {
@@ -270,6 +421,7 @@ export function ProfileView({
       author: authorName,
       avatar: authorAvatar,
       text,
+      parentCommentId,
     });
 
     if (created) {
@@ -292,6 +444,33 @@ export function ProfileView({
     return false;
   };
 
+  const handleEditComment = async (
+    postId: string,
+    commentId: string,
+    newText: string
+  ): Promise<boolean> => {
+    const trimmed = newText.trim();
+    if (!trimmed) return false;
+    const ok = await updateFeedPostCommentInSupabase(commentId, trimmed);
+    if (ok) {
+      setFeedPosts((prev) =>
+        prev.map((item) =>
+          item.id === postId
+            ? {
+                ...item,
+                comments: item.comments.map((c) =>
+                  c.id === commentId
+                    ? { ...c, text: trimmed, isEdited: true }
+                    : c
+                ),
+              }
+            : item
+        )
+      );
+    }
+    return ok;
+  };
+
   const executeDeleteComment = async (postId: string, commentId: string) => {
     if (deletingCommentId) return;
     setDeletingCommentId(commentId);
@@ -303,7 +482,9 @@ export function ProfileView({
             item.id === postId
               ? {
                   ...item,
-                  comments: item.comments.filter((c) => c.id !== commentId),
+                  comments: item.comments.filter(
+                    (c) => c.id !== commentId && c.parentCommentId !== commentId
+                  ),
                 }
               : item
           )
@@ -340,74 +521,269 @@ export function ProfileView({
     ]);
   };
 
-  const executeDeleteReview = async (id: string, albumId?: string) => {
-    if (isVisiting || deletingReviewId) return;
-    setDeletingReviewId(id);
-    try {
-      const ok = user ? await deleteReviewFromSupabase(id, user.id) : true;
-      if (ok) {
-        setReviews((prev) => prev.filter((r) => r.id !== id));
-        setFeedPosts((prev) =>
-          prev.filter(
-            (p) =>
-              !(
-                (p.activityType || 'review') === 'review' &&
-                (p.reviewId === id || (albumId && p.albumId === albumId))
-              )
-          )
-        );
-      } else {
-        Alert.alert(
-          'Erro ao excluir',
-          'Não foi possível excluir esta avaliação. Tente novamente.'
-        );
+  const executeDeleteReview = useCallback(
+    async (id: string, albumId?: string) => {
+      if (isVisiting || deletingReviewId) return;
+      setDeletingReviewId(id);
+      try {
+        const ok = user ? await deleteReviewFromSupabase(id, user.id) : true;
+        if (ok) {
+          setReviews((prev) => prev.filter((r) => r.id !== id));
+          setFeedPosts((prev) =>
+            prev.filter(
+              (p) =>
+                !(
+                  (p.activityType || 'review') === 'review' &&
+                  (p.reviewId === id || (albumId && p.albumId === albumId))
+                )
+            )
+          );
+        } else {
+          Alert.alert(
+            'Erro ao excluir',
+            'Não foi possível excluir esta avaliação. Tente novamente.'
+          );
+        }
+      } finally {
+        setDeletingReviewId(null);
       }
-    } finally {
-      setDeletingReviewId(null);
-    }
-  };
+    },
+    [isVisiting, deletingReviewId, user]
+  );
 
-  const handleDeleteReview = (id: string, albumTitle?: string, albumId?: string) => {
-    if (isVisiting || deletingReviewId) return;
-    const message = albumTitle
-      ? `Tem certeza que deseja excluir sua avaliação de "${albumTitle}"? Ela também será removida da timeline.`
-      : 'Tem certeza que deseja excluir esta avaliação? Ela também será removida da timeline.';
-
+  const runConfirmation = (
+    title: string,
+    message: string,
+    confirmLabel: string,
+    onConfirm: () => void
+  ) => {
     if (Platform.OS === 'web') {
       const confirmed = typeof window !== 'undefined' && window.confirm(message);
-      if (confirmed) {
-        executeDeleteReview(id, albumId);
+      if (confirmed) onConfirm();
+      return;
+    }
+    Alert.alert(title, message, [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: confirmLabel, style: 'destructive', onPress: onConfirm },
+    ]);
+  };
+
+  const handleFriendPrimaryAction = async () => {
+    if (!user?.id || !visitedUserId || isUpdatingRelationship) return;
+
+    if (relationshipStatus === 'blocked_by_me') {
+      await handleUnblockUser();
+      return;
+    }
+
+    if (relationshipStatus === 'none') {
+      setIsUpdatingRelationship(true);
+      try {
+        const res = await sendFriendRequest(user.id, visitedUserId);
+        if (res.ok) {
+          setRelationshipStatus(res.status);
+        } else if (res.error) {
+          Alert.alert('Não foi possível adicionar', res.error);
+        }
+      } finally {
+        setIsUpdatingRelationship(false);
       }
       return;
     }
 
-    Alert.alert('Excluir avaliação', message, [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Excluir',
-        style: 'destructive',
-        onPress: () => executeDeleteReview(id, albumId),
-      },
-    ]);
+    if (relationshipStatus === 'pending_received') {
+      setIsUpdatingRelationship(true);
+      try {
+        const ok = await acceptFriendRequest(user.id, visitedUserId);
+        if (ok) {
+          setRelationshipStatus('friends');
+          loadProfileData();
+        }
+      } finally {
+        setIsUpdatingRelationship(false);
+      }
+      return;
+    }
+
+    if (relationshipStatus === 'pending_sent') {
+      runConfirmation(
+        'Cancelar solicitação',
+        `Deseja cancelar a solicitação de amizade enviada para @${displayProfile.username}?`,
+        'Cancelar solicitação',
+        async () => {
+          setIsUpdatingRelationship(true);
+          try {
+            const ok = await removeOrCancelFriendship(user.id, visitedUserId);
+            if (ok) setRelationshipStatus('none');
+          } finally {
+            setIsUpdatingRelationship(false);
+          }
+        }
+      );
+      return;
+    }
+
+    if (relationshipStatus === 'friends') {
+      runConfirmation(
+        'Desfazer amizade',
+        `Deseja remover @${displayProfile.username} da sua lista de amigos?`,
+        'Remover',
+        async () => {
+          setIsUpdatingRelationship(true);
+          try {
+            const ok = await removeOrCancelFriendship(user.id, visitedUserId);
+            if (ok) {
+              setRelationshipStatus('none');
+              loadProfileData();
+            }
+          } finally {
+            setIsUpdatingRelationship(false);
+          }
+        }
+      );
+    }
   };
+
+  const handleDeclineFriendRequest = async () => {
+    if (!user?.id || !visitedUserId || isUpdatingRelationship) return;
+    setIsUpdatingRelationship(true);
+    try {
+      const ok = await removeOrCancelFriendship(user.id, visitedUserId);
+      if (ok) setRelationshipStatus('none');
+    } finally {
+      setIsUpdatingRelationship(false);
+    }
+  };
+
+  const handleToggleMuteUser = async () => {
+    if (!user?.id || !displayProfile.username || isUpdatingRelationship) return;
+    setIsUserOptionsOpen(false);
+    setIsUpdatingRelationship(true);
+    try {
+      const nextMuted = !isUserMuted;
+      await syncMutedUserInSettings(user.id, displayProfile.username, nextMuted);
+      setIsUserMuted(nextMuted);
+      notifyCatalogUpdated();
+      Alert.alert(
+        nextMuted ? 'Usuário silenciado' : 'Usuário reativado',
+        nextMuted
+          ? `As publicações de @${displayProfile.username} foram ocultadas do seu feed e aparecem em Configurações → Contas Silenciadas.`
+          : `As publicações de @${displayProfile.username} voltarão a aparecer normalmente no seu feed.`
+      );
+    } finally {
+      setIsUpdatingRelationship(false);
+    }
+  };
+
+  const handleBlockUser = () => {
+    if (!user?.id || !visitedUserId || isUpdatingRelationship) return;
+    setIsUserOptionsOpen(false);
+    runConfirmation(
+      `Bloquear @${displayProfile.username}?`,
+      `Ao bloquear @${displayProfile.username}, vocês deixarão de ser amigos e as avaliações e atividades desta conta não aparecerão mais para você.`,
+      'Bloquear',
+      async () => {
+        setIsUpdatingRelationship(true);
+        try {
+          const ok = await blockUser(user.id, visitedUserId, displayProfile.username);
+          if (ok) {
+            setRelationshipStatus('blocked_by_me');
+          } else {
+            Alert.alert('Erro', 'Não foi possível bloquear este usuário.');
+          }
+        } finally {
+          setIsUpdatingRelationship(false);
+        }
+      }
+    );
+  };
+
+  const handleUnblockUser = async () => {
+    if (!user?.id || !visitedUserId || isUpdatingRelationship) return;
+    setIsUserOptionsOpen(false);
+    setIsUpdatingRelationship(true);
+    try {
+      const ok = await unblockUser(user.id, visitedUserId, displayProfile.username);
+      if (ok) {
+        setRelationshipStatus('none');
+        loadProfileData();
+      }
+    } finally {
+      setIsUpdatingRelationship(false);
+    }
+  };
+
+  const handleSubmitReport = async () => {
+    if (!user?.id || !visitedUserId || isSubmittingReport) return;
+    setIsSubmittingReport(true);
+    try {
+      const ok = await reportUser(user.id, visitedUserId, selectedReportReason);
+      setIsReportModalOpen(false);
+      if (ok) {
+        Alert.alert(
+          'Denúncia enviada',
+          'Obrigado por avisar. Nossa equipe analisará este perfil.'
+        );
+      } else {
+        Alert.alert('Erro', 'Não foi possível enviar a denúncia. Tente novamente.');
+      }
+    } finally {
+      setIsSubmittingReport(false);
+    }
+  };
+
+  const isBlockedRelationship =
+    isVisiting &&
+    (relationshipStatus === 'blocked_by_me' ||
+      relationshipStatus === 'blocked_by_them');
+
+  const handleDeleteReview = useCallback(
+    (id: string, albumTitle?: string, albumId?: string) => {
+      if (isVisiting || deletingReviewId) return;
+      const message = albumTitle
+        ? `Tem certeza que deseja excluir sua avaliação de "${albumTitle}"? Ela também será removida da timeline.`
+        : 'Tem certeza que deseja excluir esta avaliação? Ela também será removida da timeline.';
+
+      if (Platform.OS === 'web') {
+        const confirmed = typeof window !== 'undefined' && window.confirm(message);
+        if (confirmed) {
+          executeDeleteReview(id, albumId);
+        }
+        return;
+      }
+
+      Alert.alert('Excluir avaliação', message, [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Excluir',
+          style: 'destructive',
+          onPress: () => executeDeleteReview(id, albumId),
+        },
+      ]);
+    },
+    [isVisiting, deletingReviewId, executeDeleteReview]
+  );
 
   const avgCalculated =
     reviews.length > 0
       ? Number(
-          (reviews.reduce((acc, r) => acc + r.rating, 0) / reviews.length).toFixed(1)
+          (
+            reviews.reduce((acc, r) => acc + Number(r.rating || 0), 0) /
+            reviews.length
+          ).toFixed(1)
         )
-      : (customProfile?.stats.avgRating || 0.0);
+      : 0.0;
 
   const displayProfile: UnifiedProfileViewData = customProfile
     ? {
         ...customProfile,
         stats: {
-          ...customProfile.stats,
-          reviews: customProfile.stats.reviews || reviews.length,
-          favorites: customProfile.stats.favorites || favorites.length,
-          idols: customProfile.stats.idols || idolsCount,
-          lists: customProfile.stats.lists || lists.length,
-          avgRating: customProfile.stats.avgRating || avgCalculated,
+          reviews: reviews.length,
+          favorites: favorites.length,
+          avgRating: avgCalculated,
+          friends: friendsCount,
+          idols: idolsCount,
+          lists: lists.length,
         },
       }
     : {
@@ -433,7 +809,7 @@ export function ProfileView({
           reviews: reviews.length,
           favorites: favorites.length,
           avgRating: avgCalculated,
-          friends: 0,
+          friends: friendsCount,
           idols: idolsCount,
           lists: lists.length,
         },
@@ -500,6 +876,116 @@ export function ProfileView({
     }
   };
 
+  const handleLoadMoreHistory = useCallback(() => {
+    setVisibleHistoryCount((prev) =>
+      prev < filteredFeedPosts.length
+        ? Math.min(filteredFeedPosts.length, prev + INFINITE_PAGE_SIZE)
+        : prev
+    );
+  }, [filteredFeedPosts.length]);
+
+  const displayedHistoryPosts = useMemo(() => {
+    if (isBlockedRelationship) return [];
+    return filteredFeedPosts.slice(0, visibleHistoryCount).map((item) => ({
+      ...item,
+      friendName: displayProfile.name,
+      friendUsername: displayProfile.username,
+      friendAvatar: displayProfile.avatarUrl,
+    }));
+  }, [
+    isBlockedRelationship,
+    filteredFeedPosts,
+    visibleHistoryCount,
+    displayProfile.name,
+    displayProfile.username,
+    displayProfile.avatarUrl,
+  ]);
+
+  const reviewIdByAlbumId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of reviews) {
+      if (r.albumId && !map.has(r.albumId)) {
+        map.set(r.albumId, r.id);
+      }
+    }
+    return map;
+  }, [reviews]);
+
+  const renderHistoryItem = useCallback(
+    ({ item }: { item: FeedPostItem }) => {
+      const isArtistActivity =
+        item.activityType === 'follow_idol' ||
+        item.activityType === 'superfan';
+      const isReviewActivity = (item.activityType || 'review') === 'review';
+      const targetRoute = isArtistActivity
+        ? `/artist/${item.artistId || ''}`
+        : `/album/${item.albumId}`;
+      const linkedReviewId = isReviewActivity
+        ? item.reviewId || reviewIdByAlbumId.get(item.albumId)
+        : undefined;
+      const canShare = Boolean(
+        item.activityType !== 'follow_idol' &&
+          user &&
+          ((item.userId && item.userId === user.id) ||
+            (authProfile?.username &&
+              item.friendUsername.toLowerCase() ===
+                authProfile.username.toLowerCase()))
+      );
+
+      return (
+        <View style={cardMode === 'social' ? undefined : { paddingHorizontal: 14 }}>
+          <FeedPostCard
+            item={item}
+            cardMode={cardMode}
+            variant={cardMode === 'social' ? 'flat' : 'card'}
+            isCommentsOpen={activeCommentPostId === item.id}
+            canShare={canShare}
+            onPressTarget={() => router.push(targetRoute as any)}
+            onToggleLike={() => handleToggleLike(item.id)}
+            onPressComment={() => setActiveCommentPostId(item.id)}
+            onShare={() => setSharePostItem(item)}
+            onDelete={
+              !isVisiting && linkedReviewId
+                ? () =>
+                    handleDeleteReview(
+                      linkedReviewId,
+                      item.albumTitle,
+                      item.albumId
+                    )
+                : undefined
+            }
+            isDeleting={Boolean(
+              linkedReviewId && deletingReviewId === linkedReviewId
+            )}
+          />
+        </View>
+      );
+    },
+    [
+      reviewIdByAlbumId,
+      user,
+      authProfile?.username,
+      cardMode,
+      activeCommentPostId,
+      isVisiting,
+      deletingReviewId,
+      handleToggleLike,
+      handleDeleteReview,
+    ]
+  );
+
+  const renderHistorySeparator = useCallback(
+    () =>
+      cardMode === 'social' ? (
+        <View style={[styles.feedDivider, { backgroundColor: colors.border }]} />
+      ) : (
+        <View style={{ height: 14 }} />
+      ),
+    [cardMode, colors.border]
+  );
+
+  const historyKeyExtractor = useCallback((item: FeedPostItem) => item.id, []);
+
   if (isInitialLoading && !customProfile) {
     return (
       <View
@@ -515,27 +1001,8 @@ export function ProfileView({
     );
   }
 
-  return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
-    <ScrollView
-      style={{ flex: 1 }}
-      contentContainerStyle={styles.container}
-      showsVerticalScrollIndicator={false}
-      onScroll={(e) => {
-        if (visibleHistoryCount < filteredFeedPosts.length && isNearScrollBottom(e)) {
-          setVisibleHistoryCount((prev) => prev + INFINITE_PAGE_SIZE);
-        }
-      }}
-      scrollEventThrottle={100}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={onRefresh}
-          tintColor={colors.primary}
-          colors={[colors.primary]}
-        />
-      }
-    >
+  const profileHeaderElement = (
+    <View style={{ marginBottom: cardMode === 'social' ? 6 : 12 }}>
       {/* Banner de Usuário Visitante (Deslogado) */}
       {!user && !isVisiting && (
         <View
@@ -650,7 +1117,7 @@ export function ProfileView({
               )}
             </TouchableOpacity>
 
-            {!isVisiting && (
+            {!isVisiting ? (
               <TouchableOpacity
                 onPress={() => router.push('/settings' as any)}
                 style={styles.topCircleBtn}
@@ -659,6 +1126,18 @@ export function ProfileView({
               >
                 <Settings size={18} color="#fff" />
               </TouchableOpacity>
+            ) : (
+              user &&
+              visitedUserId && (
+                <TouchableOpacity
+                  onPress={() => setIsUserOptionsOpen(true)}
+                  style={styles.topCircleBtn}
+                  accessibilityLabel="Mais opções do perfil"
+                  activeOpacity={0.85}
+                >
+                  <MoreVertical size={18} color="#fff" />
+                </TouchableOpacity>
+              )
             )}
           </View>
         </View>
@@ -759,6 +1238,104 @@ export function ProfileView({
               );
             })}
           </ScrollView>
+        )}
+
+        {/* Ações Sociais ao visitar outro usuário (Adicionar Amigo / Aceitar / Desbloquear / Opções) */}
+        {isVisiting && user && visitedUserId && relationshipStatus !== 'blocked_by_them' && (
+          <View style={styles.socialActionsRow}>
+            <TouchableOpacity
+              onPress={handleFriendPrimaryAction}
+              disabled={isUpdatingRelationship}
+              activeOpacity={0.85}
+              style={[
+                styles.socialPrimaryBtn,
+                relationshipStatus === 'none' || relationshipStatus === 'pending_received'
+                  ? { backgroundColor: colors.primary, borderColor: colors.primary }
+                  : relationshipStatus === 'blocked_by_me'
+                    ? {
+                        backgroundColor: `${colors.destructive}18`,
+                        borderColor: `${colors.destructive}45`,
+                      }
+                    : {
+                        backgroundColor: colors.secondary,
+                        borderColor: colors.border,
+                      },
+                isUpdatingRelationship && { opacity: 0.65 },
+              ]}
+            >
+              {isUpdatingRelationship ? (
+                <ActivityIndicator
+                  size="small"
+                  color={
+                    relationshipStatus === 'none' || relationshipStatus === 'pending_received'
+                      ? '#fff'
+                      : colors.foreground
+                  }
+                />
+              ) : relationshipStatus === 'friends' ? (
+                <UserCheck size={15} color={colors.emerald} />
+              ) : relationshipStatus === 'pending_sent' ? (
+                <Clock size={15} color={colors.mutedForeground} />
+              ) : relationshipStatus === 'pending_received' ? (
+                <UserCheck size={15} color="#fff" />
+              ) : relationshipStatus === 'blocked_by_me' ? (
+                <ShieldOff size={15} color={colors.destructive} />
+              ) : (
+                <UserPlus size={15} color="#fff" />
+              )}
+              <Text
+                style={[
+                  styles.socialPrimaryBtnText,
+                  {
+                    color:
+                      relationshipStatus === 'none' ||
+                      relationshipStatus === 'pending_received'
+                        ? '#fff'
+                        : relationshipStatus === 'blocked_by_me'
+                          ? colors.destructive
+                          : colors.foreground,
+                  },
+                ]}
+              >
+                {relationshipStatus === 'friends'
+                  ? 'Amigos'
+                  : relationshipStatus === 'pending_sent'
+                    ? 'Solicitação enviada'
+                    : relationshipStatus === 'pending_received'
+                      ? 'Aceitar amizade'
+                      : relationshipStatus === 'blocked_by_me'
+                        ? 'Desbloquear usuário'
+                        : 'Adicionar amigo'}
+              </Text>
+            </TouchableOpacity>
+
+            {relationshipStatus === 'pending_received' && (
+              <TouchableOpacity
+                onPress={handleDeclineFriendRequest}
+                disabled={isUpdatingRelationship}
+                activeOpacity={0.85}
+                style={[
+                  styles.socialIconOnlyBtn,
+                  { backgroundColor: colors.secondary, borderColor: colors.border },
+                ]}
+                accessibilityLabel="Recusar solicitação"
+              >
+                <X size={16} color={colors.foreground} />
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              onPress={() => setIsUserOptionsOpen(true)}
+              activeOpacity={0.85}
+              style={[
+                styles.socialIconOnlyBtn,
+                { backgroundColor: colors.secondary, borderColor: colors.border },
+              ]}
+              accessibilityLabel="Mais opções"
+            >
+              <MoreVertical size={16} color={colors.foreground} />
+            </TouchableOpacity>
+          </View>
         )}
 
         {/* Card Unificado de Estatísticas com Separador Pipe */}
@@ -909,6 +1486,45 @@ export function ProfileView({
               style={[styles.pipeDivider, { backgroundColor: colors.border }]}
             />
 
+            {/* Comunidades */}
+            <TouchableOpacity
+              style={[
+                styles.unifiedStatItem,
+                historyTab === 'communities' && {
+                  backgroundColor: `${colors.primary}18`,
+                  borderRadius: 10,
+                },
+              ]}
+              onPress={() => setHistoryTab('communities')}
+              activeOpacity={0.7}
+            >
+              <View style={styles.unifiedStatHeader}>
+                <MessageSquare size={12} color="#a855f7" />
+                <Text
+                  style={[styles.unifiedStatValue, { color: colors.foreground }]}
+                >
+                  {joinedCommunitiesCount}
+                </Text>
+              </View>
+              <Text
+                style={[
+                  styles.unifiedStatLabel,
+                  {
+                    color:
+                      historyTab === 'communities'
+                        ? colors.primary
+                        : colors.mutedForeground,
+                  },
+                ]}
+              >
+                Comunidades
+              </Text>
+            </TouchableOpacity>
+
+            <View
+              style={[styles.pipeDivider, { backgroundColor: colors.border }]}
+            />
+
             {/* Favoritos */}
             <TouchableOpacity
               style={[
@@ -982,8 +1598,44 @@ export function ProfileView({
         </View>
       </View>
 
-      {/* Abas de Filtro do Feed Completo do Perfil */}
-      <ScrollView
+      {/* Aviso de bloqueio ou Histórico Completo do Perfil */}
+      {isBlockedRelationship ? (
+        <View
+          style={[
+            styles.blockedNoticeCard,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
+          <Ban size={32} color={colors.mutedForeground} />
+          <Text
+            style={{
+              fontSize: 15,
+              fontWeight: '800',
+              color: colors.foreground,
+              textAlign: 'center',
+            }}
+          >
+            {relationshipStatus === 'blocked_by_me'
+              ? `Você bloqueou @${displayProfile.username}`
+              : 'Perfil indisponível'}
+          </Text>
+          <Text
+            style={{
+              fontSize: 12.5,
+              color: colors.mutedForeground,
+              textAlign: 'center',
+              lineHeight: 18,
+            }}
+          >
+            {relationshipStatus === 'blocked_by_me'
+              ? 'As avaliações e atividades desta conta ficam ocultas na sua timeline e em Comunidades.'
+              : 'Você não pode visualizar as atividades deste perfil no momento.'}
+          </Text>
+        </View>
+      ) : (
+        <>
+          {/* Abas de Filtro do Feed Completo do Perfil */}
+          <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.historyTabsRow}
@@ -993,6 +1645,7 @@ export function ProfileView({
             { key: 'all', label: 'Todo o Histórico' },
             { key: 'reviews', label: `Avaliados (${reviews.length})` },
             { key: 'favorites', label: `Favoritados (${favorites.length})` },
+            { key: 'communities', label: `Comunidades (${communityActivities.length})` },
           ] as const
         ).map((tab) => {
           const active = historyTab === tab.key;
@@ -1021,102 +1674,490 @@ export function ProfileView({
           );
         })}
       </ScrollView>
+        </>
+      )}
+    </View>
+  );
 
-      {/* Histórico Completo Carregado Direto no Perfil (idêntico ao Feed) */}
-      <View
-        style={[
-          styles.feedHistoryContainer,
-          cardMode === 'social' && styles.feedHistoryContainerSocial,
-        ]}
-      >
-        {filteredFeedPosts.slice(0, visibleHistoryCount).map((item, index, list) => {
-          const isArtistActivity =
-            item.activityType === 'follow_idol' ||
-            item.activityType === 'superfan';
-          const isReviewActivity = (item.activityType || 'review') === 'review';
-          const targetRoute = isArtistActivity
-            ? `/artist/${item.artistId || ''}`
-            : `/album/${item.albumId}`;
-          const linkedReviewId = isReviewActivity
-            ? item.reviewId || reviews.find((r) => r.albumId === item.albumId)?.id
-            : undefined;
-          const canShare = Boolean(
-            item.activityType !== 'follow_idol' &&
-              user &&
-              ((item.userId && item.userId === user.id) ||
-                (authProfile?.username &&
-                  item.friendUsername.toLowerCase() ===
-                    authProfile.username.toLowerCase()))
-          );
-
-          return (
-            <React.Fragment key={item.id}>
-              <FeedPostCard
-                item={{
-                  ...item,
-                  friendName: displayProfile.name,
-                  friendUsername: displayProfile.username,
-                  friendAvatar: displayProfile.avatarUrl,
-                }}
-                cardMode={cardMode}
-                variant={cardMode === 'social' ? 'flat' : 'card'}
-                isCommentsOpen={activeCommentPostId === item.id}
-                canShare={canShare}
-                onPressTarget={() => router.push(targetRoute as any)}
-                onToggleLike={() => handleToggleLike(item.id)}
-                onPressComment={() => setActiveCommentPostId(item.id)}
-                onShare={() =>
-                  setSharePostItem({
-                    ...item,
-                    friendName: displayProfile.name,
-                    friendUsername: displayProfile.username,
-                    friendAvatar: displayProfile.avatarUrl,
-                  })
-                }
-                onDelete={
-                  !isVisiting && linkedReviewId
-                    ? () => handleDeleteReview(linkedReviewId, item.albumTitle, item.albumId)
-                    : undefined
-                }
-                isDeleting={Boolean(linkedReviewId && deletingReviewId === linkedReviewId)}
-              />
-              {cardMode === 'social' && index < list.length - 1 && (
-                <View
-                  style={[
-                    styles.feedDivider,
-                    { backgroundColor: colors.border },
-                  ]}
-                />
-              )}
-            </React.Fragment>
-          );
-        })}
-      </View>
-
-      {/* Modal de escolha de foto (Avatar ou Capa) */}
-      <Modal
-        visible={mediaPickerTarget !== null}
-        animationType="slide"
-        transparent
-        statusBarTranslucent
-        onRequestClose={() => setMediaPickerTarget(null)}
-      >
-        <View style={styles.mediaModalBackdrop}>
-          <TouchableOpacity
-            style={StyleSheet.absoluteFill}
-            activeOpacity={1}
-            onPress={() => setMediaPickerTarget(null)}
-          />
-          <View
-            style={[
-              styles.mediaModalSheet,
-              {
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      {historyTab === 'communities' && !isBlockedRelationship ? (
+        <FlatList
+          data={communityActivities}
+          keyExtractor={(item) => item.id}
+          ListHeaderComponent={profileHeaderElement}
+          style={{ flex: 1 }}
+          contentContainerStyle={styles.container}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={8}
+          maxToRenderPerBatch={6}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS !== 'web'}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          }
+          ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
+          renderItem={({ item }) => (
+            <TouchableOpacity
+              onPress={() =>
+                router.push({
+                  pathname: '/community/[albumId]' as any,
+                  params: {
+                    albumId: item.albumId,
+                    title: item.albumTitle,
+                    artist: item.artistName,
+                    cover: item.albumCover,
+                  },
+                })
+              }
+              activeOpacity={0.85}
+              style={{
+                marginHorizontal: 14,
+                padding: 12,
+                borderRadius: 16,
+                borderWidth: 1,
                 backgroundColor: colors.card,
                 borderColor: colors.border,
-                paddingBottom: insets.bottom > 0 ? insets.bottom + 14 : 22,
+                gap: 8,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <CoverImage
+                  uri={item.albumCover}
+                  style={{ width: 44, height: 44, borderRadius: 10 }}
+                  quality="low"
+                  albumTitle={item.albumTitle}
+                  albumArtist={item.artistName}
+                />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text
+                    style={{ fontSize: 13.5, fontWeight: '800', color: colors.foreground }}
+                    numberOfLines={1}
+                  >
+                    {item.albumTitle}
+                  </Text>
+                  <Text
+                    style={{ fontSize: 11.5, color: colors.mutedForeground }}
+                    numberOfLines={1}
+                  >
+                    {item.artistName}
+                  </Text>
+                </View>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    paddingHorizontal: 8,
+                    paddingVertical: 4,
+                    borderRadius: 999,
+                    backgroundColor: `${colors.primary}18`,
+                  }}
+                >
+                  {item.isReply ? (
+                    <CornerDownRight size={11} color={colors.primary} />
+                  ) : (
+                    <MessageSquare size={11} color={colors.primary} />
+                  )}
+                  <Text style={{ fontSize: 10, fontWeight: '800', color: colors.primary }}>
+                    {item.isReply ? 'Resposta' : 'Comentário'}
+                  </Text>
+                </View>
+              </View>
+
+              <Text
+                style={{
+                  fontSize: 13,
+                  lineHeight: 18.5,
+                  color: colors.foreground,
+                  fontStyle: 'italic',
+                }}
+              >
+                &ldquo;{item.content}&rdquo;
+              </Text>
+
+              <Text style={{ fontSize: 10.5, color: colors.mutedForeground }}>
+                Na comunidade de {item.albumTitle} • {item.timeAgo}
+              </Text>
+            </TouchableOpacity>
+          )}
+          ListEmptyComponent={
+            <View
+              style={{
+                marginHorizontal: 14,
+                paddingVertical: 32,
+                paddingHorizontal: 20,
+                borderRadius: 16,
+                borderWidth: 1,
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              <MessageSquare size={30} color={colors.mutedForeground} />
+              <Text
+                style={{
+                  fontSize: 14,
+                  fontWeight: '800',
+                  color: colors.foreground,
+                  textAlign: 'center',
+                }}
+              >
+                Nenhuma atividade em comunidades
+              </Text>
+              <Text
+                style={{
+                  fontSize: 12,
+                  color: colors.mutedForeground,
+                  textAlign: 'center',
+                  lineHeight: 18,
+                }}
+              >
+                Comentários e respostas feitos em comunidades de álbuns aparecerão aqui.
+              </Text>
+            </View>
+          }
+        />
+      ) : (
+      <FlatList
+        data={displayedHistoryPosts}
+        keyExtractor={historyKeyExtractor}
+        renderItem={renderHistoryItem}
+        ItemSeparatorComponent={renderHistorySeparator}
+        ListHeaderComponent={profileHeaderElement}
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.container}
+        showsVerticalScrollIndicator={false}
+        onEndReached={handleLoadMoreHistory}
+        onEndReachedThreshold={0.6}
+        initialNumToRender={5}
+        maxToRenderPerBatch={4}
+        updateCellsBatchingPeriod={50}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS !== 'web'}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }
+      />
+      )}
+
+      {/* Modal de Opções do Perfil Visitado (Amigo, Bloquear, Denunciar, Compartilhar) */}
+      <SmoothModal
+        visible={isUserOptionsOpen}
+        onClose={() => setIsUserOptionsOpen(false)}
+        variant="sheet"
+      >
+        <View
+          style={[
+            styles.mediaModalSheet,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              paddingBottom: insets.bottom > 0 ? insets.bottom + 14 : 22,
+            },
+          ]}
+        >
+          <View style={styles.mediaModalHandle} />
+          <View style={styles.mediaModalHeader}>
+            <Text style={[styles.mediaModalTitle, { color: colors.foreground }]}>
+              Opções para @{displayProfile.username}
+            </Text>
+            <TouchableOpacity
+              onPress={() => setIsUserOptionsOpen(false)}
+              style={[styles.mediaModalCloseBtn, { backgroundColor: colors.secondary }]}
+            >
+              <X size={16} color={colors.foreground} />
+            </TouchableOpacity>
+          </View>
+
+          <TouchableOpacity
+            onPress={() => {
+              setIsUserOptionsOpen(false);
+              handleShareProfile();
+            }}
+            style={[
+              styles.mediaOptionRow,
+              { backgroundColor: colors.secondary, borderColor: colors.border },
+            ]}
+            activeOpacity={0.8}
+          >
+            <View style={[styles.mediaOptionIcon, { backgroundColor: `${colors.primary}22` }]}>
+              <Share2 size={17} color={colors.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.mediaOptionTitle, { color: colors.foreground }]}>
+                Compartilhar perfil
+              </Text>
+              <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
+                Enviar link de @{displayProfile.username}
+              </Text>
+            </View>
+          </TouchableOpacity>
+
+          {relationshipStatus !== 'blocked_by_me' &&
+            relationshipStatus !== 'blocked_by_them' && (
+              <TouchableOpacity
+                onPress={() => {
+                  setIsUserOptionsOpen(false);
+                  handleFriendPrimaryAction();
+                }}
+                style={[
+                  styles.mediaOptionRow,
+                  { backgroundColor: colors.secondary, borderColor: colors.border },
+                ]}
+                activeOpacity={0.8}
+              >
+                <View
+                  style={[
+                    styles.mediaOptionIcon,
+                    {
+                      backgroundColor:
+                        relationshipStatus === 'friends'
+                          ? `${colors.destructive}18`
+                          : `${colors.emerald}20`,
+                    },
+                  ]}
+                >
+                  {relationshipStatus === 'friends' ? (
+                    <UserMinus size={17} color={colors.destructive} />
+                  ) : (
+                    <UserPlus size={17} color={colors.emerald} />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.mediaOptionTitle, { color: colors.foreground }]}>
+                    {relationshipStatus === 'friends'
+                      ? 'Desfazer amizade'
+                      : relationshipStatus === 'pending_sent'
+                        ? 'Cancelar solicitação de amizade'
+                        : relationshipStatus === 'pending_received'
+                          ? 'Aceitar solicitação de amizade'
+                          : 'Adicionar amigo'}
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
+                    {relationshipStatus === 'friends'
+                      ? 'Deixar de ver atividades na tela inicial'
+                      : 'Conectar para acompanhar avaliações na tela inicial'}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
+
+          {relationshipStatus !== 'blocked_by_me' &&
+            relationshipStatus !== 'blocked_by_them' && (
+              <TouchableOpacity
+                onPress={handleToggleMuteUser}
+                style={[
+                  styles.mediaOptionRow,
+                  { backgroundColor: colors.secondary, borderColor: colors.border },
+                ]}
+                activeOpacity={0.8}
+              >
+                <View
+                  style={[
+                    styles.mediaOptionIcon,
+                    { backgroundColor: `${colors.primary}18` },
+                  ]}
+                >
+                  {isUserMuted ? (
+                    <Volume2 size={17} color={colors.primary} />
+                  ) : (
+                    <VolumeX size={17} color={colors.mutedForeground} />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.mediaOptionTitle, { color: colors.foreground }]}>
+                    {isUserMuted ? 'Reativar usuário' : 'Silenciar usuário'}
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
+                    {isUserMuted
+                      ? 'Voltar a exibir avaliações desta conta no feed'
+                      : 'Oculta avaliações do seu feed sem desfazer amizade'}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
+
+          <TouchableOpacity
+            onPress={
+              relationshipStatus === 'blocked_by_me'
+                ? handleUnblockUser
+                : handleBlockUser
+            }
+            style={[
+              styles.mediaOptionRow,
+              { backgroundColor: colors.secondary, borderColor: colors.border },
+            ]}
+            activeOpacity={0.8}
+          >
+            <View
+              style={[
+                styles.mediaOptionIcon,
+                { backgroundColor: `${colors.destructive}18` },
+              ]}
+            >
+              {relationshipStatus === 'blocked_by_me' ? (
+                <ShieldOff size={17} color={colors.destructive} />
+              ) : (
+                <Ban size={17} color={colors.destructive} />
+              )}
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.mediaOptionTitle, { color: colors.destructive }]}>
+                {relationshipStatus === 'blocked_by_me'
+                  ? 'Desbloquear usuário'
+                  : 'Bloquear usuário'}
+              </Text>
+              <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
+                {relationshipStatus === 'blocked_by_me'
+                  ? 'Voltar a ver avaliações e permitir conexão'
+                  : 'Oculta avaliações e remove amizade imediatamente'}
+              </Text>
+            </View>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => {
+              setIsUserOptionsOpen(false);
+              setSelectedReportReason(REPORT_REASONS[0]);
+              setIsReportModalOpen(true);
+            }}
+            style={[
+              styles.mediaOptionRow,
+              { backgroundColor: colors.secondary, borderColor: colors.border },
+            ]}
+            activeOpacity={0.8}
+          >
+            <View style={[styles.mediaOptionIcon, { backgroundColor: 'rgba(245, 158, 11, 0.16)' }]}>
+              <Flag size={17} color="#f59e0b" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.mediaOptionTitle, { color: colors.foreground }]}>
+                Denunciar perfil
+              </Text>
+              <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
+                Reportar comportamento abusivo ou spam
+              </Text>
+            </View>
+          </TouchableOpacity>
+        </View>
+      </SmoothModal>
+
+      {/* Modal de Denúncia de Perfil */}
+      <SmoothModal
+        visible={isReportModalOpen}
+        onClose={() => setIsReportModalOpen(false)}
+        variant="sheet"
+      >
+        <View
+          style={[
+            styles.mediaModalSheet,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              paddingBottom: insets.bottom > 0 ? insets.bottom + 14 : 22,
+            },
+          ]}
+        >
+          <View style={styles.mediaModalHandle} />
+          <View style={styles.mediaModalHeader}>
+            <Text style={[styles.mediaModalTitle, { color: colors.foreground }]}>
+              Denunciar @{displayProfile.username}
+            </Text>
+            <TouchableOpacity
+              onPress={() => setIsReportModalOpen(false)}
+              style={[styles.mediaModalCloseBtn, { backgroundColor: colors.secondary }]}
+            >
+              <X size={16} color={colors.foreground} />
+            </TouchableOpacity>
+          </View>
+
+          <Text style={{ fontSize: 12.5, color: colors.mutedForeground, marginBottom: 4 }}>
+            Selecione o motivo da denúncia:
+          </Text>
+
+          {REPORT_REASONS.map((reason) => {
+            const isSelected = selectedReportReason === reason;
+            return (
+              <TouchableOpacity
+                key={reason}
+                onPress={() => setSelectedReportReason(reason)}
+                activeOpacity={0.8}
+                style={[
+                  styles.reportReasonRow,
+                  {
+                    backgroundColor: isSelected
+                      ? `${colors.primary}18`
+                      : colors.secondary,
+                    borderColor: isSelected ? colors.primary : colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 13,
+                    fontWeight: isSelected ? '800' : '600',
+                    color: isSelected ? colors.primary : colors.foreground,
+                    flex: 1,
+                  }}
+                >
+                  {reason}
+                </Text>
+                {isSelected && <Check size={15} color={colors.primary} />}
+              </TouchableOpacity>
+            );
+          })}
+
+          <TouchableOpacity
+            onPress={handleSubmitReport}
+            disabled={isSubmittingReport}
+            activeOpacity={0.85}
+            style={[
+              styles.reportSubmitBtn,
+              {
+                backgroundColor: colors.destructive,
+                opacity: isSubmittingReport ? 0.65 : 1,
               },
             ]}
           >
+            {isSubmittingReport ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <Text style={{ color: '#fff', fontSize: 13.5, fontWeight: '800' }}>
+                Enviar denúncia
+              </Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      </SmoothModal>
+
+      {/* Modal de escolha de foto (Avatar ou Capa) */}
+      <SmoothModal
+        visible={mediaPickerTarget !== null}
+        onClose={() => setMediaPickerTarget(null)}
+        variant="sheet"
+      >
+        <View
+          style={[
+            styles.mediaModalSheet,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              paddingBottom: insets.bottom > 0 ? insets.bottom + 14 : 22,
+            },
+          ]}
+        >
             <View style={styles.mediaModalHandle} />
             <View style={styles.mediaModalHeader}>
               <Text style={[styles.mediaModalTitle, { color: colors.foreground }]}>
@@ -1192,9 +2233,7 @@ export function ProfileView({
               </TouchableOpacity>
             )}
           </View>
-        </View>
-      </Modal>
-    </ScrollView>
+      </SmoothModal>
 
     <FeedCommentsModal
       post={activeCommentPost}
@@ -1204,6 +2243,7 @@ export function ProfileView({
       deletingCommentId={deletingCommentId}
       onClose={() => setActiveCommentPostId(null)}
       onAddComment={handleAddComment}
+      onEditComment={handleEditComment}
       onDeleteComment={handleDeleteComment}
     />
 
@@ -1554,5 +2594,60 @@ const styles = StyleSheet.create({
   mediaOptionTitle: {
     fontSize: 13.5,
     fontWeight: '800',
+  },
+  socialActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 2,
+  },
+  socialPrimaryBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+  },
+  socialPrimaryBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  socialIconOnlyBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  blockedNoticeCard: {
+    marginHorizontal: 14,
+    marginTop: 14,
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingVertical: 28,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    gap: 8,
+  },
+  reportReasonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  reportSubmitBtn: {
+    marginTop: 6,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

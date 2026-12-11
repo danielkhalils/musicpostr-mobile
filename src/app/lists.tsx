@@ -2,9 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Dimensions,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -21,6 +18,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CoverImage } from '@/components/CoverImage';
 import { PageHeader } from '@/components/PageHeader';
+import { SmoothModal } from '@/components/SmoothModal';
 import {
   notifyCatalogUpdated,
   subscribeAlbumsUpdated,
@@ -361,23 +359,18 @@ export default function ListsScreen() {
         )}
       </ScrollView>
 
-      <Modal
+      <SmoothModal
         visible={isModalOpen}
-        animationType="fade"
-        transparent
-        statusBarTranslucent
-        onRequestClose={() => setIsModalOpen(false)}
+        onClose={() => setIsModalOpen(false)}
+        variant="dialog"
+        avoidKeyboard
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalBackdrop}
+        <View
+          style={[
+            styles.modalCard,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
         >
-          <View
-            style={[
-              styles.modalCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
             <View style={styles.modalHeader}>
               <Text
                 style={{
@@ -441,8 +434,7 @@ export default function ListsScreen() {
               </Text>
             </TouchableOpacity>
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      </SmoothModal>
     </View>
   );
 }

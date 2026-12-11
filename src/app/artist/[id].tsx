@@ -8,7 +8,6 @@ import {
   ActivityIndicator,
   StyleSheet,
   Dimensions,
-  Modal,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { safeGoBack } from '@/utils/navigation';
@@ -36,6 +35,7 @@ import { CoverImage } from '@/components/CoverImage';
 import { AwardLogo } from '@/components/AwardLogo';
 import { RecordLabelLogo } from '@/components/RecordLabelLogo';
 import { SuperfanCelebration } from '@/components/SuperfanCelebration';
+import { SmoothModal } from '@/components/SmoothModal';
 import {
   buildDeezerCoverIndex,
   fetchDeezerArtistAlbums,
@@ -105,6 +105,7 @@ export default function ArtistDetailScreen() {
   const [visibleEpsCount, setVisibleEpsCount] = useState(10);
   const [visibleAwardsCount, setVisibleAwardsCount] = useState(10);
   const [isInfoModalOpen, setIsInfoModalOpen] = useState(false);
+  const [isBioExpanded, setIsBioExpanded] = useState(false);
   const [artistAwards, setArtistAwards] = useState<ArtistAwardRecord[]>([]);
 
   useEffect(() => {
@@ -1304,29 +1305,24 @@ export default function ArtistDetailScreen() {
       />
 
       {/* Modal de Informações Detalhadas do Artista */}
-      <Modal
+      <SmoothModal
         visible={isInfoModalOpen}
-        animationType="slide"
-        transparent
-        statusBarTranslucent
-        onRequestClose={() => setIsInfoModalOpen(false)}
+        onClose={() => {
+          setIsInfoModalOpen(false);
+          setIsBioExpanded(false);
+        }}
+        variant="sheet"
       >
-        <View style={styles.modalBackdrop}>
-          <TouchableOpacity
-            style={StyleSheet.absoluteFill}
-            activeOpacity={1}
-            onPress={() => setIsInfoModalOpen(false)}
-          />
-          <View
-            style={[
-              styles.modalContent,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-                paddingBottom: insets.bottom > 0 ? insets.bottom + 12 : 20,
-              },
-            ]}
-          >
+        <View
+          style={[
+            styles.modalContent,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              paddingBottom: insets.bottom > 0 ? insets.bottom + 12 : 20,
+            },
+          ]}
+        >
             <View style={styles.modalDragIndicator} />
 
             <View style={styles.modalHeader}>
@@ -1491,28 +1487,65 @@ export default function ArtistDetailScreen() {
               >
                 Biografia e Trajetória
               </Text>
-              <ScrollView
-                style={{ maxHeight: 170 }}
-                showsVerticalScrollIndicator={false}
-              >
-                {isSyncingBio && !artistInfo.bio ? (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 }}>
-                    <ActivityIndicator size="small" color={colors.primary} />
-                    <Text style={{ fontSize: 12.5, color: colors.mutedForeground }}>
-                      Carregando biografia...
-                    </Text>
-                  </View>
-                ) : (
-                  <Text
-                    style={[
-                      styles.modalBioText,
-                      { color: colors.foreground },
-                    ]}
-                  >
-                    {artistInfo.bio || 'Informações biográficas ainda não disponíveis para este artista.'}
+              {isSyncingBio && !artistInfo.bio ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 }}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={{ fontSize: 12.5, color: colors.mutedForeground }}>
+                    Carregando biografia...
                   </Text>
-                )}
-              </ScrollView>
+                </View>
+              ) : (() => {
+                const bioText =
+                  artistInfo.bio?.trim() ||
+                  'Informações biográficas ainda não disponíveis para este artista.';
+                const canExpand = bioText.length > 160;
+                return (
+                  <View style={{ gap: 6 }}>
+                    {isBioExpanded ? (
+                      <ScrollView
+                        style={{ maxHeight: 200, flexGrow: 0 }}
+                        showsVerticalScrollIndicator={false}
+                      >
+                        <Text
+                          style={[
+                            styles.modalBioText,
+                            { color: colors.foreground },
+                          ]}
+                        >
+                          {bioText}
+                        </Text>
+                      </ScrollView>
+                    ) : (
+                      <Text
+                        style={[
+                          styles.modalBioText,
+                          { color: colors.foreground },
+                        ]}
+                        numberOfLines={4}
+                      >
+                        {bioText}
+                      </Text>
+                    )}
+                    {canExpand && (
+                      <TouchableOpacity
+                        onPress={() => setIsBioExpanded((prev) => !prev)}
+                        activeOpacity={0.75}
+                        style={{ alignSelf: 'flex-start', paddingVertical: 2 }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            fontWeight: '800',
+                            color: colors.primary,
+                          }}
+                        >
+                          {isBioExpanded ? 'Ver menos' : 'Ver mais'}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                );
+              })()}
             </View>
 
             {/* Rodapé com Fonte */}
@@ -1533,8 +1566,7 @@ export default function ArtistDetailScreen() {
               </Text>
             </View>
           </View>
-        </View>
-      </Modal>
+      </SmoothModal>
     </View>
   );
 }
@@ -1862,7 +1894,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0,
     marginBottom: 0,
     padding: 20,
-    maxHeight: '85%',
+    maxHeight: Math.round(Dimensions.get('window').height * 0.82),
     gap: 14,
   },
   modalDragIndicator: {

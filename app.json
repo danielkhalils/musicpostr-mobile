@@ -47,6 +47,13 @@
         }
       ],
       "expo-sharing",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "O Musicpostr precisa acessar sua galeria para salvar os cards gerados.",
+          "savePhotosPermission": "O Musicpostr precisa de permissão para salvar imagens na sua galeria."
+        }
+      ],
       "expo-image"
     ],
     "experiments": {

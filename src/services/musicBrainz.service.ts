@@ -63,6 +63,7 @@ export interface CatalogAlbum {
     id: string;
     name: string;
   };
+  artistCountry?: string;
   communityRating: number;
   totalReviews: number;
   listenersCount: number;
@@ -115,6 +116,8 @@ export interface FeedPostItem {
   comments: {
     id: string;
     userId?: string;
+    parentCommentId?: string;
+    isEdited?: boolean;
     author: string;
     avatar: string;
     text: string;
@@ -130,7 +133,11 @@ export interface MyReviewRecord {
   coverUrl: string;
   rating: number;
   comment: string;
+  favoriteTrack?: string;
   date: string;
+  isEdited?: boolean;
+  likesCount?: number;
+  commentsCount?: number;
 }
 
 export interface FavoriteAlbumRecord {
@@ -392,53 +399,1004 @@ export function mapReleaseGroupToCatalogAlbum(rg: any): CatalogAlbum {
 
 const apiAlbumCache = new Map<string, CatalogAlbum>();
 
-export async function fetchPopularAlbumsFromApi(limit = 25): Promise<CatalogAlbum[]> {
-  try {
-    const res = await fetch(`https://api.deezer.com/chart/0/albums?limit=${limit}`);
-    if (!res.ok) return [];
-    const json = await res.json();
-    const list: any[] = Array.isArray(json?.data) ? json.data : [];
+function mapDeezerAlbumItem(
+  item: any,
+  genreName: string,
+  rankIndex: number,
+  total: number
+): CatalogAlbum {
+  return {
+    id: `dz-album-${item.id}`,
+    title: String(item.title),
+    cover_xl: item.cover_xl || item.cover_big || item.cover_medium || '',
+    cover_big: item.cover_big || item.cover_medium || item.cover_xl || '',
+    cover_medium: item.cover_medium || item.cover_big || item.cover_xl || '',
+    cover_small: item.cover_small || item.cover_medium || '',
+    artist: {
+      id: item.artist?.id ? `dz-artist-${item.artist.id}` : '',
+      name: item.artist?.name || 'Artista',
+    },
+    release_date: item.release_date || '',
+    record_type: item.record_type === 'ep' ? 'ep' : 'album',
+    genreName,
+    label: 'Oficial',
+    communityRating: 0,
+    totalReviews: 0,
+    listenersCount: Number(
+      item.fans || (item.position ? (total + 1 - item.position) * 1000 : (total - rankIndex) * 500)
+    ),
+    listenedByMe: false,
+    isFavorite: false,
+    tracks: { data: [] },
+    reviews: [],
+  };
+}
 
-    const mapped: CatalogAlbum[] = list
-      .filter((item) => item && item.id && item.title)
-      .map((item) => ({
-        id: `dz-album-${item.id}`,
-        title: String(item.title),
-        cover_xl: item.cover_xl || item.cover_big || item.cover_medium || '',
-        cover_big: item.cover_big || item.cover_medium || item.cover_xl || '',
-        cover_medium: item.cover_medium || item.cover_big || item.cover_xl || '',
-        cover_small: item.cover_small || item.cover_medium || '',
+const DEEZER_GENRE_ID_MAP: Record<string, number> = {
+  pop: 132,
+  rock: 152,
+  'hip-hop': 116,
+  'hip hop': 116,
+  rap: 116,
+  trap: 116,
+  'r&b': 165,
+  rnb: 165,
+  soul: 169,
+  eletronica: 106,
+  electronic: 106,
+  dance: 113,
+  jazz: 129,
+  metal: 464,
+  indie: 85,
+  alternativo: 85,
+  alternative: 85,
+  mpb: 75,
+  brasileira: 75,
+  brasil: 75,
+  samba: 75,
+  pagode: 75,
+  sertanejo: 75,
+  funk: 75,
+  reggae: 144,
+  classica: 98,
+  classical: 98,
+  latina: 197,
+  latin: 197,
+  folk: 466,
+  blues: 153,
+  country: 84,
+  'k-pop': 132,
+  kpop: 132,
+};
+
+const ITUNES_GENRE_ID_MAP: Record<string, number> = {
+  pop: 14,
+  rock: 21,
+  'hip-hop': 18,
+  'hip hop': 18,
+  rap: 18,
+  trap: 18,
+  'r&b': 15,
+  rnb: 15,
+  soul: 15,
+  eletronica: 7,
+  electronic: 7,
+  dance: 17,
+  jazz: 11,
+  metal: 1153,
+  punk: 1006,
+  indie: 20,
+  alternativo: 20,
+  alternative: 20,
+  mpb: 1122,
+  brasileira: 1122,
+  brasil: 1122,
+  samba: 1122,
+  pagode: 1122,
+  'bossa nova': 1122,
+  sertanejo: 1122,
+  funk: 1122,
+  reggae: 24,
+  classica: 5,
+  classical: 5,
+  latina: 12,
+  latin: 12,
+  folk: 10,
+  blues: 2,
+  country: 6,
+  'k-pop': 51,
+  kpop: 51,
+};
+
+const STRICTLY_BRAZILIAN_GENRES = new Set([
+  'mpb',
+  'brasileira',
+  'brasil',
+  'samba',
+  'pagode',
+  'bossa nova',
+  'sertanejo',
+  'funk',
+  'forro',
+  'axe',
+  'piseiro',
+  'arrocha',
+]);
+
+function normalizeGenreLookupKey(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+export type RankingRegionScope = 'international' | 'local';
+
+const LOCAL_BR_KEYWORDS = [
+  'mpb',
+  'brasil',
+  'brasileir',
+  'sertanejo',
+  'pagode',
+  'samba',
+  'bossa',
+  'forro',
+  'axe',
+  'funk',
+  'piseiro',
+  'arrocha',
+  'nacional',
+  'baile funk',
+  'som livre',
+  'deckdisc',
+  'kondzilla',
+  'biscoito fino',
+  '30praum',
+  'mainstreet',
+  'lab fantasma',
+  'gr6',
+  'love funk',
+];
+
+const KNOWN_BRAZILIAN_ARTISTS = [
+  'anitta',
+  'luisa sonza',
+  'pabllo vittar',
+  'jao',
+  'iza',
+  'liniker',
+  'ludmilla',
+  'gloria groove',
+  'matue',
+  'teto',
+  'wiu',
+  'veigh',
+  'bk',
+  'djonga',
+  'emicida',
+  'criolo',
+  'racionais',
+  'filipe ret',
+  'l7nnon',
+  'orochi',
+  'baco exu do blues',
+  'caetano veloso',
+  'gilberto gil',
+  'chico buarque',
+  'gal costa',
+  'elis regina',
+  'tim maia',
+  'jorge ben',
+  'djavan',
+  'marisa monte',
+  'milton nascimento',
+  'rita lee',
+  'legiao urbana',
+  'charlie brown',
+  'pitty',
+  'los hermanos',
+  'titas',
+  'paralamas',
+  'skank',
+  'jota quest',
+  'sepultura',
+  'angra',
+  'henrique & juliano',
+  'henrique e juliano',
+  'jorge & mateus',
+  'jorge e mateus',
+  'gusttavo lima',
+  'marilia mendonca',
+  'ana castela',
+  'ze neto',
+  'maiara',
+  'luan santana',
+  'chitaozinho',
+  'menos e mais',
+  'thiaguinho',
+  'pericles',
+  'ferrugem',
+  'sorriso maroto',
+  'zeca pagodinho',
+  'alcione',
+  'exaltasamba',
+  'seu jorge',
+  'marina sena',
+  'duda beat',
+  'rubel',
+  'lagum',
+  'melim',
+  'anavitoria',
+  'vitor kley',
+  'nando reis',
+  'alceu valenca',
+  'elba ramalho',
+  'ivete sangalo',
+  'claudia leitte',
+  'wesley safadao',
+  'joao gomes',
+  'nattan',
+  'ze vaqueiro',
+  'mc hariel',
+  'mc ryan',
+  'mc ig',
+  'mc daniel',
+  'mc kevin',
+  'mc cabelinho',
+  'pedro sampaio',
+  'alok',
+  'vintage culture',
+  'belchior',
+  'raul seixas',
+  'cazuza',
+  'cassia eller',
+  'lulu santos',
+  'roberto carlos',
+  'baianasystem',
+  'planet hemp',
+  'o rappa',
+  'natiruts',
+  'maneva',
+  'armandinho',
+  'nx zero',
+  'fresno',
+  'cpm 22',
+  'raimundos',
+  'turma do pagode',
+  'dilsinho',
+  'mumuzinho',
+  'pixote',
+  'simone mendes',
+  'carol biazin',
+  'urias',
+  'duquesa',
+  'ajuliacosta',
+  'kayblack',
+  'tz da coronel',
+  'poze do rodo',
+  'oruam',
+  'xama',
+  'don l',
+  'rashid',
+  'projota',
+  'hungria',
+  'tribo da periferia',
+  'sabotage',
+  'ze ramalho',
+  'luiz gonzaga',
+  'tom jobim',
+  'vinicius de moraes',
+  'joao gilberto',
+  'cartola',
+  'maria bethania',
+  'ney matogrosso',
+  'novos baianos',
+  'secos & molhados',
+  'os mutantes',
+  'terno rei',
+  'o terno',
+  'tim bernardes',
+  'jovem dionisio',
+  'dennis dj',
+  'mc livinho',
+  'mc pedrinho',
+  'mc paiva',
+  'mc ph',
+  'kevinho',
+  'chico science',
+  'nacao zumbi',
+  'maria gadu',
+  'ana carolina',
+  'vanessa da mata',
+  'delacruz',
+  'luccas carlos',
+  'engenheiros do hawaii',
+  'barao vermelho',
+  'kid abelha',
+  'capital inicial',
+  'bruno & marrone',
+  'matheus & kauan',
+  'hugo & guilherme',
+  'murilo huff',
+  'lauana prado',
+  'gustavo mioto',
+  'mari fernandez',
+  'xand aviao',
+  'calcinha preta',
+  'leo santana',
+  'daniela mercury',
+];
+
+export function isLocalBrazilianAlbum(album: CatalogAlbum): boolean {
+  const country = normalizeGenreLookupKey(album.artistCountry || '');
+  if (country === 'br' || country === 'brasil' || country === 'brazil') {
+    return true;
+  }
+
+  const genre = normalizeGenreLookupKey(album.genreName || '');
+  const label = normalizeGenreLookupKey(album.label || '');
+  if (LOCAL_BR_KEYWORDS.some((kw) => genre.includes(kw) || label.includes(kw))) {
+    return true;
+  }
+
+  const artistName = normalizeGenreLookupKey(album.artist?.name || '');
+  if (
+    artistName &&
+    KNOWN_BRAZILIAN_ARTISTS.some(
+      (brArtist) =>
+        artistName === brArtist ||
+        artistName.startsWith(`${brArtist} `) ||
+        artistName.includes(` ${brArtist}`) ||
+        artistName.includes(`${brArtist},`) ||
+        artistName.includes(`${brArtist} &`)
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+const RANKING_CACHE_TTL_MS = 1000 * 60 * 5; // 5 minutos
+const rankingMemoryCache = new Map<string, { data: CatalogAlbum[]; cachedAt: number }>();
+
+function getRankingCache(key: string): CatalogAlbum[] | null {
+  const entry = rankingMemoryCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.cachedAt > RANKING_CACHE_TTL_MS) {
+    rankingMemoryCache.delete(key);
+    return null;
+  }
+  return entry.data;
+}
+
+function setRankingCache(key: string, data: CatalogAlbum[]): void {
+  if (data.length === 0) return;
+  rankingMemoryCache.set(key, { data, cachedAt: Date.now() });
+}
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = 5500): Promise<any | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function upgradeItunesArtworkUrl(rawUrl: string | undefined, size: number): string {
+  if (!rawUrl) return '';
+  const suffix = size <= 400 ? `${size}x${size}bb-80` : `${size}x${size}bb`;
+  return rawUrl.replace(/\/\d+x\d+bb(?:-\d+)?(\.[a-z0-9]+)$/i, `/${suffix}$1`);
+}
+
+function cleanCopyrightLabel(raw?: string): string {
+  if (!raw) return 'Oficial';
+  const cleaned = raw
+    .replace(/^[℗©(P)(C)\s0-9-]+/i, '')
+    .split(/\s*[,;|]\s*|\s+under\s+exclusive\s+license\s+/i)[0]
+    .trim();
+  return cleaned || 'Oficial';
+}
+
+function isBlockedCompilationArtist(artistName: string): boolean {
+  const norm = normalizeGenreLookupKey(artistName);
+  return (
+    !norm ||
+    norm === 'various artists' ||
+    norm === 'varios artistas' ||
+    norm === 'unknown' ||
+    norm === '[unknown]'
+  );
+}
+
+function buildAlbumDedupKey(title: string, artistName: string): string {
+  return `${normalizeGenreLookupKey(title)}::${normalizeGenreLookupKey(artistName)}`;
+}
+
+async function fetchAppleMostPlayedAlbums(
+  country: 'us' | 'br',
+  limit = 50,
+  forceRefresh = false
+): Promise<CatalogAlbum[]> {
+  const safeLimit = Math.min(Math.max(limit, 10), 100);
+  const cacheKey = `apple_mp_${country}_${safeLimit}`;
+  if (!forceRefresh) {
+    const cached = getRankingCache(cacheKey);
+    if (cached) return cached;
+  }
+
+  const endpoints = [
+    `https://rss.marketingtools.apple.com/api/v2/${country}/music/most-played/${safeLimit}/albums.json`,
+    `https://rss.applemarketingtools.com/api/v2/${country}/music/most-played/${safeLimit}/albums.json`,
+  ];
+
+  for (const url of endpoints) {
+    const json = await fetchJsonWithTimeout(url, 5500);
+    const results: any[] = Array.isArray(json?.feed?.results)
+      ? json.feed.results
+      : [];
+    if (results.length === 0) continue;
+
+    const mapped: CatalogAlbum[] = [];
+    for (let idx = 0; idx < results.length; idx++) {
+      const item = results[idx];
+      if (!item?.id || !item?.name) continue;
+      const artistName = String(item.artistName || 'Artista').trim();
+      if (isBlockedCompilationArtist(artistName)) continue;
+
+      const rawGenres: any[] = Array.isArray(item.genres) ? item.genres : [];
+      const pickedGenre =
+        rawGenres.find((g) => {
+          const n = normalizeGenreLookupKey(String(g?.name || ''));
+          return n && n !== 'music' && n !== 'musica';
+        })?.name ||
+        rawGenres[0]?.name ||
+        (country === 'br' ? 'Brasil' : 'Popular');
+
+      const coverSmall = String(item.artworkUrl100 || '');
+      const coverMedium = upgradeItunesArtworkUrl(coverSmall, 200) || coverSmall;
+      const coverBig = upgradeItunesArtworkUrl(coverSmall, 400) || coverMedium;
+
+      const alb: CatalogAlbum = {
+        id: `it-album-${item.id}`,
+        title: String(item.name).trim(),
+        cover_xl: coverBig,
+        cover_big: coverBig,
+        cover_medium: coverMedium,
+        cover_small: coverSmall,
         artist: {
-          id: item.artist?.id ? `dz-artist-${item.artist.id}` : '',
-          name: item.artist?.name || 'Artista',
+          id: `dz-name-${encodeURIComponent(artistName)}`,
+          name: artistName,
         },
-        release_date: item.release_date || '',
-        record_type: item.record_type === 'ep' ? 'ep' : 'album',
-        genreName: 'Popular',
+        artistCountry: country === 'br' ? 'BR' : 'US',
+        release_date: String(item.releaseDate || '').slice(0, 10),
+        record_type: 'album',
+        genreName: String(pickedGenre),
         label: 'Oficial',
         communityRating: 0,
         totalReviews: 0,
-        listenersCount: Number(item.position ? (limit + 1 - item.position) * 1000 : 0),
+        listenersCount: Math.max(1000, (results.length - idx) * 2500),
         listenedByMe: false,
         isFavorite: false,
         tracks: { data: [] },
         reviews: [],
-      }));
+      };
+      apiAlbumCache.set(alb.id, alb);
+      mapped.push(alb);
+    }
+    if (mapped.length > 0) {
+      setRankingCache(cacheKey, mapped);
+      return mapped;
+    }
+  }
+  return [];
+}
+
+async function fetchItunesRssTopAlbums(
+  country: 'us' | 'br',
+  limit = 50,
+  genreId?: number,
+  forceRefresh = false
+): Promise<CatalogAlbum[]> {
+  const safeLimit = Math.min(Math.max(limit, 10), 100);
+  const cacheKey = `itunes_rss_${country}_${safeLimit}_${genreId || 'all'}`;
+  if (!forceRefresh) {
+    const cached = getRankingCache(cacheKey);
+    if (cached) return cached;
+  }
+
+  const genreSegment = genreId ? `/genre=${genreId}` : '';
+  const json = await fetchJsonWithTimeout(
+    `https://itunes.apple.com/${country}/rss/topalbums/limit=${safeLimit}${genreSegment}/json`,
+    5500
+  );
+  if (!json) return [];
+
+  const rawEntries = json?.feed?.entry;
+  const entries: any[] = Array.isArray(rawEntries)
+    ? rawEntries
+    : rawEntries
+      ? [rawEntries]
+      : [];
+
+  const mapped: CatalogAlbum[] = [];
+  for (let idx = 0; idx < entries.length; idx++) {
+    const entry = entries[idx];
+    const albumId = entry?.id?.attributes?.['im:id'];
+    const title = entry?.['im:name']?.label;
+    if (!albumId || !title) continue;
+
+    const artistName = String(entry?.['im:artist']?.label || 'Artista').trim();
+    if (isBlockedCompilationArtist(artistName)) continue;
+
+    const imgs: any[] = Array.isArray(entry?.['im:image'])
+      ? entry['im:image']
+      : [];
+    const largestImg = String(imgs[imgs.length - 1]?.label || '');
+    const coverSmall = String(imgs[0]?.label || largestImg);
+    const coverMedium = upgradeItunesArtworkUrl(largestImg, 200) || largestImg;
+    const coverBig = upgradeItunesArtworkUrl(largestImg, 400) || coverMedium;
+
+    const genreLabel =
+      entry?.category?.attributes?.label ||
+      (country === 'br' ? 'Brasil' : 'Popular');
+    const releaseDate = String(entry?.['im:releaseDate']?.label || '').slice(0, 10);
+    const label = cleanCopyrightLabel(entry?.rights?.label);
+
+    const alb: CatalogAlbum = {
+      id: `it-album-${albumId}`,
+      title: String(title).trim(),
+      cover_xl: coverBig,
+      cover_big: coverBig,
+      cover_medium: coverMedium,
+      cover_small: coverSmall,
+      artist: {
+        id: `dz-name-${encodeURIComponent(artistName)}`,
+        name: artistName,
+      },
+      artistCountry: country === 'br' ? 'BR' : 'US',
+      release_date: releaseDate,
+      record_type: 'album',
+      genreName: String(genreLabel),
+      label,
+      communityRating: 0,
+      totalReviews: 0,
+      listenersCount: Math.max(1000, (entries.length - idx) * 2000),
+      listenedByMe: false,
+      isFavorite: false,
+      tracks: { data: [] },
+      reviews: [],
+    };
+    apiAlbumCache.set(alb.id, alb);
+    mapped.push(alb);
+  }
+  if (mapped.length > 0) {
+    setRankingCache(cacheKey, mapped);
+  }
+  return mapped;
+}
+
+async function fetchItunesSearchAlbums(
+  term: string,
+  country: 'us' | 'br',
+  limit = 50,
+  fallbackGenre?: string
+): Promise<CatalogAlbum[]> {
+  const q = term.trim();
+  if (!q) return [];
+  const safeLimit = Math.min(Math.max(limit, 5), 50);
+  const json = await fetchJsonWithTimeout(
+    `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&country=${country}&media=music&entity=album&limit=${safeLimit}`,
+    5500
+  );
+  if (!json) return [];
+
+  const results: any[] = Array.isArray(json?.results) ? json.results : [];
+  const mapped: CatalogAlbum[] = [];
+  for (let idx = 0; idx < results.length; idx++) {
+    const item = results[idx];
+    if (!item?.collectionId || !item?.collectionName) continue;
+    const artistName = String(item.artistName || 'Artista').trim();
+    if (isBlockedCompilationArtist(artistName)) continue;
+
+    const coverSmall = String(item.artworkUrl100 || item.artworkUrl60 || '');
+    const coverMedium = upgradeItunesArtworkUrl(coverSmall, 200) || coverSmall;
+    const coverBig = upgradeItunesArtworkUrl(coverSmall, 400) || coverMedium;
+    const trackCount = Number(item.trackCount || 0);
+
+    const alb: CatalogAlbum = {
+      id: `it-album-${item.collectionId}`,
+      title: String(item.collectionName).trim(),
+      cover_xl: coverBig,
+      cover_big: coverBig,
+      cover_medium: coverMedium,
+      cover_small: coverSmall,
+      artist: {
+        id: `dz-name-${encodeURIComponent(artistName)}`,
+        name: artistName,
+      },
+      artistCountry: country === 'br' ? 'BR' : 'US',
+      release_date: String(item.releaseDate || '').slice(0, 10),
+      record_type: trackCount > 0 && trackCount <= 5 ? 'ep' : 'album',
+      genreName: String(item.primaryGenreName || fallbackGenre || (country === 'br' ? 'Brasil' : 'Música')),
+      label: cleanCopyrightLabel(item.copyright),
+      communityRating: 0,
+      totalReviews: 0,
+      listenersCount: Math.max(500, (results.length - idx) * 1200),
+      listenedByMe: false,
+      isFavorite: false,
+      tracks: { data: [] },
+      reviews: [],
+    };
+    apiAlbumCache.set(alb.id, alb);
+    mapped.push(alb);
+  }
+  return mapped;
+}
+
+export async function searchAlbumsForRankingFromApi(
+  query: string,
+  region: RankingRegionScope = 'international',
+  limit = 30
+): Promise<CatalogAlbum[]> {
+  const q = query.trim();
+  if (!q) return [];
+  const country: 'us' | 'br' = region === 'local' ? 'br' : 'us';
+
+  const itunesResults = await fetchItunesSearchAlbums(q, country, limit);
+  if (itunesResults.length > 0) {
+    return itunesResults.slice(0, limit);
+  }
+
+  try {
+    const res = await fetch(
+      `https://api.deezer.com/search/album?q=${encodeURIComponent(q)}&limit=${limit}`
+    );
+    if (!res.ok) return [];
+    const json = await res.json();
+    const list: any[] = Array.isArray(json?.data) ? json.data : [];
+    return list
+      .filter((item) => item && item.id && item.title)
+      .map((item, idx) => {
+        const mapped = mapDeezerAlbumItem(
+          item,
+          region === 'local' ? 'Brasil' : 'Música',
+          idx,
+          limit
+        );
+        apiAlbumCache.set(mapped.id, mapped);
+        return mapped;
+      });
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchPopularAlbumsFromApi(
+  limit = 50,
+  region: RankingRegionScope = 'international',
+  forceRefresh = false
+): Promise<CatalogAlbum[]> {
+  const cacheKey = `popular_${region}_${limit}`;
+  if (!forceRefresh) {
+    const cached = getRankingCache(cacheKey);
+    if (cached) return cached;
+  }
+
+  try {
+    if (region === 'international') {
+      const usMostPlayed = await fetchAppleMostPlayedAlbums('us', limit, forceRefresh);
+      if (usMostPlayed.length > 0) {
+        const result = usMostPlayed.slice(0, limit);
+        setRankingCache(cacheKey, result);
+        return result;
+      }
+      const usRss = await fetchItunesRssTopAlbums('us', limit, undefined, forceRefresh);
+      if (usRss.length > 0) {
+        const result = usRss.slice(0, limit);
+        setRankingCache(cacheKey, result);
+        return result;
+      }
+    } else {
+      const [brMostPlayed, brBrazilianRss, usMostPlayed] = await Promise.all([
+        fetchAppleMostPlayedAlbums('br', limit, forceRefresh),
+        fetchItunesRssTopAlbums('br', limit, 1122, forceRefresh),
+        fetchAppleMostPlayedAlbums('us', 50, false),
+      ]);
+
+      const usKeys = new Set<string>();
+      const usIds = new Set<string>();
+      for (const alb of usMostPlayed) {
+        usIds.add(alb.id);
+        usKeys.add(buildAlbumDedupKey(alb.title, alb.artist.name));
+      }
+
+      const collected: CatalogAlbum[] = [];
+      const seenIds = new Set<string>();
+      const seenKeys = new Set<string>();
+
+      const appendUnique = (items: CatalogAlbum[], excludeUsOverlap: boolean) => {
+        for (const alb of items) {
+          const dedupKey = buildAlbumDedupKey(alb.title, alb.artist.name);
+          if (seenIds.has(alb.id) || seenKeys.has(dedupKey)) continue;
+          if (excludeUsOverlap && (usIds.has(alb.id) || usKeys.has(dedupKey))) continue;
+          seenIds.add(alb.id);
+          seenKeys.add(dedupKey);
+          collected.push({ ...alb, artistCountry: 'BR' });
+          if (collected.length >= limit) break;
+        }
+      };
+
+      appendUnique(brMostPlayed, true);
+      appendUnique(brBrazilianRss, false);
+
+      if (collected.length > 0) {
+        const result = collected.slice(0, limit);
+        setRankingCache(cacheKey, result);
+        return result;
+      }
+    }
+
+    const chartGenreId = region === 'local' ? 75 : 0;
+    const json = await fetchJsonWithTimeout(
+      `https://api.deezer.com/chart/${chartGenreId}/albums?limit=${limit}`,
+      5500
+    );
+    const list: any[] = Array.isArray(json?.data) ? json.data : [];
+
+    const mapped: CatalogAlbum[] = list
+      .filter((item) => item && item.id && item.title)
+      .map((item, idx) =>
+        mapDeezerAlbumItem(
+          item,
+          region === 'local' ? 'Brasil' : 'Popular',
+          idx,
+          limit
+        )
+      );
 
     for (const alb of mapped) {
       apiAlbumCache.set(alb.id, alb);
     }
+    setRankingCache(cacheKey, mapped);
     return mapped;
   } catch {
     return [];
   }
 }
 
-export async function fetchNewReleasesFromMusicBrainz(limit = 12): Promise<CatalogAlbum[]> {
+export async function fetchTopAlbumsByGenreFromApi(
+  genreName: string,
+  limit = 50,
+  region: RankingRegionScope = 'international',
+  forceRefresh = false
+): Promise<CatalogAlbum[]> {
+  const key = normalizeGenreLookupKey(genreName);
+  const cacheKey = `genre_${region}_${key}_${limit}`;
+  if (!forceRefresh) {
+    const cached = getRankingCache(cacheKey);
+    if (cached) return cached;
+  }
+
+  const itunesGenreId = ITUNES_GENRE_ID_MAP[key];
+  const dzGenreId = DEEZER_GENRE_ID_MAP[key];
+  const isStrictlyBrGenre = STRICTLY_BRAZILIAN_GENRES.has(key);
+
+  const collected: CatalogAlbum[] = [];
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+
+  const appendAlbums = (items: CatalogAlbum[], excludeKeys?: Set<string>) => {
+    for (const alb of items) {
+      const dedupKey = buildAlbumDedupKey(alb.title, alb.artist.name);
+      if (seenIds.has(alb.id) || seenKeys.has(dedupKey)) continue;
+      if (excludeKeys && excludeKeys.has(dedupKey)) continue;
+      seenIds.add(alb.id);
+      seenKeys.add(dedupKey);
+      collected.push(alb);
+      if (collected.length >= limit) break;
+    }
+  };
+
+  try {
+    if (region === 'local') {
+      if (isStrictlyBrGenre) {
+        const [brSearch, brBrazilianRss] = await Promise.all([
+          fetchItunesSearchAlbums(genreName, 'br', limit, genreName),
+          fetchItunesRssTopAlbums('br', limit, 1122, forceRefresh),
+        ]);
+        appendAlbums(brSearch);
+        const matchingFromRss = brBrazilianRss.filter((alb) =>
+          normalizeGenreLookupKey(alb.genreName).includes(key)
+        );
+        appendAlbums(matchingFromRss);
+        appendAlbums(brBrazilianRss);
+      } else {
+        const [brSearch, brRss, usRss] = await Promise.all([
+          fetchItunesSearchAlbums(`${genreName} brasil`, 'br', limit, genreName),
+          itunesGenreId
+            ? fetchItunesRssTopAlbums('br', 50, itunesGenreId, forceRefresh)
+            : Promise.resolve([]),
+          itunesGenreId
+            ? fetchItunesRssTopAlbums('us', 50, itunesGenreId, false)
+            : Promise.resolve([]),
+        ]);
+        const usOverlap = new Set(
+          usRss.map((a) => buildAlbumDedupKey(a.title, a.artist.name))
+        );
+        appendAlbums(brSearch);
+        appendAlbums(brRss, usOverlap);
+      }
+    } else {
+      const [usRss, usSearch] = await Promise.all([
+        itunesGenreId && itunesGenreId !== 1122
+          ? fetchItunesRssTopAlbums('us', limit, itunesGenreId, forceRefresh)
+          : Promise.resolve([]),
+        fetchItunesSearchAlbums(genreName, 'us', 35, genreName),
+      ]);
+      appendAlbums(usRss);
+      appendAlbums(usSearch);
+
+      if (collected.length < 15 && dzGenreId) {
+        const chartJson = await fetchJsonWithTimeout(
+          `https://api.deezer.com/chart/${dzGenreId}/albums?limit=${limit}`,
+          5000
+        );
+        if (Array.isArray(chartJson?.data)) {
+          const mapped = chartJson.data
+            .filter((item: any) => item && item.id && item.title)
+            .map((item: any, idx: number) => {
+              const alb = mapDeezerAlbumItem(item, genreName, idx, limit);
+              apiAlbumCache.set(alb.id, alb);
+              return alb;
+            });
+          appendAlbums(mapped);
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  const result = collected.slice(0, limit);
+  setRankingCache(cacheKey, result);
+  return result;
+}
+
+export async function fetchNewAlbumReleasesFromApi(
+  limit = 50,
+  region: RankingRegionScope = 'international',
+  genreName?: string,
+  forceRefresh = false
+): Promise<CatalogAlbum[]> {
+  const cleanGenre = genreName && genreName !== 'Todos' ? genreName.trim() : '';
+  const genreKey = cleanGenre ? normalizeGenreLookupKey(cleanGenre) : '';
+  const cacheKey = `releases_${region}_${genreKey || 'all'}_${limit}`;
+  if (!forceRefresh) {
+    const cached = getRankingCache(cacheKey);
+    if (cached) return cached;
+  }
+
+  const itunesGenreId = genreKey ? ITUNES_GENRE_ID_MAP[genreKey] : undefined;
+  const isStrictlyBrGenre = genreKey ? STRICTLY_BRAZILIAN_GENRES.has(genreKey) : false;
+  const currentYear = new Date().getFullYear();
+  const prevYear = currentYear - 1;
+
+  const collected: CatalogAlbum[] = [];
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+
+  const pushUnique = (items: CatalogAlbum[], excludeKeys?: Set<string>) => {
+    for (const alb of items) {
+      const dedupKey = buildAlbumDedupKey(alb.title, alb.artist.name);
+      if (seenIds.has(alb.id) || seenKeys.has(dedupKey)) continue;
+      if (excludeKeys && excludeKeys.has(dedupKey)) continue;
+      seenIds.add(alb.id);
+      seenKeys.add(dedupKey);
+      collected.push(alb);
+    }
+  };
+
+  try {
+    if (region === 'local') {
+      if (cleanGenre) {
+        const [brYearSearch, brGenreRss, usGenreRss] = await Promise.all([
+          fetchItunesSearchAlbums(
+            isStrictlyBrGenre ? `${cleanGenre} ${currentYear}` : `${cleanGenre} brasil ${currentYear}`,
+            'br',
+            35,
+            cleanGenre
+          ),
+          itunesGenreId
+            ? fetchItunesRssTopAlbums('br', 50, isStrictlyBrGenre ? 1122 : itunesGenreId, forceRefresh)
+            : Promise.resolve([]),
+          !isStrictlyBrGenre && itunesGenreId
+            ? fetchItunesRssTopAlbums('us', 50, itunesGenreId, false)
+            : Promise.resolve([]),
+        ]);
+        const usOverlap = new Set(
+          usGenreRss.map((a) => buildAlbumDedupKey(a.title, a.artist.name))
+        );
+        pushUnique(brYearSearch, usOverlap);
+        pushUnique(brGenreRss, usOverlap);
+      } else {
+        // Reaproveita o cache dos storefronts BR/US + 1 busca leve do ano atual
+        const [brBrazilianRss, brMostPlayed, usMostPlayed, brYearSearch] =
+          await Promise.all([
+            fetchItunesRssTopAlbums('br', 50, 1122, forceRefresh),
+            fetchAppleMostPlayedAlbums('br', 50, forceRefresh),
+            fetchAppleMostPlayedAlbums('us', 50, false),
+            fetchItunesSearchAlbums(`brasil ${currentYear}`, 'br', 30, 'Brasil'),
+          ]);
+
+        const usOverlap = new Set(
+          usMostPlayed.map((a) => buildAlbumDedupKey(a.title, a.artist.name))
+        );
+        pushUnique(brBrazilianRss);
+        pushUnique(brMostPlayed, usOverlap);
+        pushUnique(brYearSearch, usOverlap);
+      }
+    } else {
+      if (cleanGenre) {
+        const [usGenreRss, usYearSearch] = await Promise.all([
+          itunesGenreId && itunesGenreId !== 1122
+            ? fetchItunesRssTopAlbums('us', 50, itunesGenreId, forceRefresh)
+            : Promise.resolve([]),
+          fetchItunesSearchAlbums(`${cleanGenre} ${currentYear}`, 'us', 35, cleanGenre),
+        ]);
+        pushUnique(usGenreRss);
+        pushUnique(usYearSearch);
+      } else {
+        // Reaproveita o cache do storefront US + RSS Top 50 US
+        const [usMostPlayed, usTopRss] = await Promise.all([
+          fetchAppleMostPlayedAlbums('us', 50, forceRefresh),
+          fetchItunesRssTopAlbums('us', 50, undefined, forceRefresh),
+        ]);
+        pushUnique(usMostPlayed);
+        pushUnique(usTopRss);
+      }
+    }
+
+    if (collected.length > 0) {
+      const validDated = collected
+        .filter((alb) => /^\d{4}/.test(alb.release_date || ''))
+        .sort((a, b) => String(b.release_date || '').localeCompare(String(a.release_date || '')));
+      const undated = collected.filter((alb) => !/^\d{4}/.test(alb.release_date || ''));
+
+      const minRecentYear = String(prevYear);
+      const recent = validDated.filter((alb) => alb.release_date >= minRecentYear);
+      const older = validDated.filter((alb) => alb.release_date < minRecentYear);
+
+      const ordered = [...recent, ...older, ...undated].slice(0, limit);
+      setRankingCache(cacheKey, ordered);
+      return ordered;
+    }
+  } catch {
+    // fallback para MusicBrainz
+  }
+
+  return fetchNewReleasesFromMusicBrainz(limit, region);
+}
+
+export async function fetchNewReleasesFromMusicBrainz(
+  limit = 12,
+  region: RankingRegionScope = 'international'
+): Promise<CatalogAlbum[]> {
   const currentYear = new Date().getFullYear();
   const minYear = Math.max(2024, currentYear - 2);
+  const countryClause =
+    region === 'local'
+      ? ' AND country:BR'
+      : ' AND (country:US OR country:GB OR country:XW)';
 
-  const query = `status:official AND primarytype:album AND date:[${minYear}-01-01 TO ${currentYear}-12-31] NOT artist:"Various Artists"`;
+  const query = `status:official AND primarytype:album AND date:[${minYear}-01-01 TO ${currentYear}-12-31]${countryClause} NOT artist:"Various Artists"`;
   const data = await mbFetchJson(
     `release?query=${encodeURIComponent(query)}&limit=24&fmt=json`
   );
@@ -1383,6 +2341,80 @@ export async function fetchArtistBioFromWikipedia(
 export async function fetchAlbumDetailsFromMusicBrainz(
   albumId: string
 ): Promise<CatalogAlbum | null> {
+  // Suporte direto a álbuns vindos da Apple Music / iTunes API (ex.: Rankings Internacionais e Locais)
+  if (albumId.startsWith('it-album-')) {
+    const itId = albumId.replace('it-album-', '');
+    try {
+      const res = await fetch(
+        `https://itunes.apple.com/lookup?id=${encodeURIComponent(itId)}&entity=song`
+      );
+      if (res.ok) {
+        const json = await res.json();
+        const results: any[] = Array.isArray(json?.results) ? json.results : [];
+        const collection = results.find(
+          (r) => r?.wrapperType === 'collection' || r?.collectionType === 'Album'
+        );
+        const tracks = results
+          .filter((r) => r?.wrapperType === 'track' && r?.trackName)
+          .map((t, idx) => ({
+            id: `it-track-${t.trackId || idx + 1}`,
+            title: String(t.trackName),
+            duration: t.trackTimeMillis ? Math.round(Number(t.trackTimeMillis) / 1000) : 0,
+          }));
+
+        if (collection) {
+          const cached = apiAlbumCache.get(albumId);
+          const artistName = String(
+            collection.artistName || cached?.artist?.name || 'Artista'
+          ).trim();
+          const coverSmall = String(collection.artworkUrl100 || cached?.cover_small || '');
+          const coverMedium =
+            upgradeItunesArtworkUrl(coverSmall, 300) || cached?.cover_medium || coverSmall;
+          const coverBig =
+            upgradeItunesArtworkUrl(coverSmall, 600) || cached?.cover_big || coverMedium;
+
+          const albumResult: CatalogAlbum = {
+            id: albumId,
+            title: String(collection.collectionName || cached?.title || 'Álbum'),
+            cover_xl: coverBig,
+            cover_big: coverBig,
+            cover_medium: coverMedium,
+            cover_small: coverSmall,
+            artist: {
+              id: `dz-name-${encodeURIComponent(artistName)}`,
+              name: artistName,
+            },
+            artistCountry: cached?.artistCountry,
+            release_date: String(
+              collection.releaseDate || cached?.release_date || ''
+            ).slice(0, 10),
+            record_type:
+              Number(collection.trackCount || tracks.length) > 0 &&
+              Number(collection.trackCount || tracks.length) <= 5
+                ? 'ep'
+                : 'album',
+            genreName: String(
+              collection.primaryGenreName || cached?.genreName || 'Música'
+            ),
+            label: cleanCopyrightLabel(collection.copyright || cached?.label),
+            communityRating: cached?.communityRating || 0,
+            totalReviews: cached?.totalReviews || 0,
+            listenersCount: cached?.listenersCount || 0,
+            listenedByMe: false,
+            isFavorite: false,
+            tracks: { data: tracks },
+            reviews: [],
+          };
+          apiAlbumCache.set(albumId, albumResult);
+          return albumResult;
+        }
+      }
+    } catch {
+      // fallback para cache em memória
+    }
+    return apiAlbumCache.get(albumId) || null;
+  }
+
   // Suporte direto a álbuns vindos da API do Deezer (ex.: aba Populares do Ranking)
   if (albumId.startsWith('dz-album-')) {
     const dzId = albumId.replace('dz-album-', '');

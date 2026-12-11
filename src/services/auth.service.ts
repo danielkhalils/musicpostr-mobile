@@ -1,3 +1,4 @@
+import { makeRedirectUri } from 'expo-auth-session';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
@@ -36,24 +37,97 @@ export interface AuthCredentials {
 const DEFAULT_AVATAR_URL =
   'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=500';
 
+const PREFERRED_ANDROID_AUTH_BROWSERS = [
+  'com.android.chrome',
+  'com.chrome.beta',
+  'com.chrome.dev',
+  'com.brave.browser',
+  'org.mozilla.firefox',
+];
+
+async function resolveAndroidAuthBrowserPackage(): Promise<string | undefined> {
+  if (Platform.OS !== 'android') return undefined;
+  try {
+    const supported = await WebBrowser.getCustomTabsSupportingBrowsersAsync();
+    const available = new Set([
+      ...(supported.browserPackages || []),
+      ...(supported.servicePackages || []),
+    ]);
+    for (const pkg of PREFERRED_ANDROID_AUTH_BROWSERS) {
+      if (available.has(pkg)) {
+        return pkg;
+      }
+    }
+    return supported.preferredBrowserPackage || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function getAuthRedirectUrl(path = 'auth/callback'): string {
   const cleanPath = path.replace(/^\/+/, '');
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
     return `${window.location.origin}/login`;
   }
 
-  // No Expo Go, força o esquema exp:// com o IP/porta atual do Metro
+  const hostUri =
+    Constants.expoConfig?.hostUri ||
+    (Constants as any).expoGoConfig?.debuggerHost ||
+    (Constants as any).manifest2?.extra?.expoClient?.hostUri ||
+    null;
+
   const isExpoGo =
-    Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
-  if (isExpoGo && Constants.expoConfig?.hostUri) {
-    const url = `exp://${Constants.expoConfig.hostUri}/--/${cleanPath}`;
-    console.log('[OAuth] redirectTo gerado (Expo Go):', url);
-    return url;
+    Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
+    Constants.appOwnership === 'expo' ||
+    Boolean(Constants.expoGoConfig) ||
+    Boolean(Constants.linkingUri?.startsWith('exp://')) ||
+    Boolean(Constants.linkingUri?.startsWith('exps://'));
+
+  if (isExpoGo && hostUri) {
+    const expUrl = `exp://${hostUri}/--/${cleanPath}`;
+    console.log('[OAuth] redirectTo gerado (Expo Go):', expUrl);
+    return expUrl;
   }
 
-  const url = Linking.createURL(cleanPath);
-  console.log('[OAuth] redirectTo gerado:', url);
+  const url = makeRedirectUri({
+    path: cleanPath,
+  });
+  console.log(
+    '[OAuth] redirectTo gerado:',
+    url,
+    '| env:',
+    Constants.executionEnvironment,
+    '| hostUri:',
+    hostUri
+  );
   return url;
+}
+
+async function resolveOAuthRedirectUrl(path = 'auth/callback'): Promise<string> {
+  const cleanPath = path.replace(/^\/+/, '');
+  const initialUrl = getAuthRedirectUrl(cleanPath);
+  if (Platform.OS === 'web') return initialUrl;
+
+  const hostUri =
+    Constants.expoConfig?.hostUri ||
+    (Constants as any).expoGoConfig?.debuggerHost ||
+    (Constants as any).manifest2?.extra?.expoClient?.hostUri ||
+    null;
+
+  if (initialUrl.startsWith('musicpostr://') && hostUri) {
+    try {
+      const canOpenCustom = await Linking.canOpenURL(initialUrl);
+      if (!canOpenCustom) {
+        const expUrl = `exp://${hostUri}/--/${cleanPath}`;
+        console.log('[OAuth] fallback para Expo Go (musicpostr:// não registrado):', expUrl);
+        return expUrl;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return initialUrl;
 }
 
 function safeDecodeURIComponent(value: string): string {
@@ -267,7 +341,7 @@ export async function signInWithOAuthProvider(
   ensureSupabaseConfigured();
 
   const providerLabel = 'Google';
-  const redirectTo = getAuthRedirectUrl('auth/callback');
+  const redirectTo = await resolveOAuthRedirectUrl('auth/callback');
 
   let linkingSub: { remove: () => void } | null = null;
 
@@ -315,20 +389,26 @@ export async function signInWithOAuthProvider(
       };
     }
 
-    // No Android, o redirecionamento para `musicpostr://auth/callback#access_token=...`
-    // frequentemente chega via Intent do sistema (Linking) e fecha o Custom Tab com `type: 'dismiss'`.
+    // Captura a URL caso o Android entregue o deep link via Linking
     linkingSub = Linking.addEventListener('url', (event) => {
       if (event?.url && hasOAuthPayloadInUrl(event.url)) {
         lastCapturedOAuthUrl = event.url;
-        try {
-          WebBrowser.dismissAuthSession();
-        } catch {
-          // ignore
-        }
       }
     });
 
-    const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+    const androidBrowserPackage = await resolveAndroidAuthBrowserPackage();
+    console.log('[OAuth] Android browserPackage:', androidBrowserPackage || 'default');
+
+    const result = await WebBrowser.openAuthSessionAsync(
+      data.url,
+      redirectTo,
+      Platform.OS === 'android'
+        ? {
+            createTask: false,
+            ...(androidBrowserPackage ? { browserPackage: androidBrowserPackage } : {}),
+          }
+        : undefined
+    );
 
     const candidateUrl =
       (result.type === 'success' && result.url ? result.url : null) ||
@@ -381,7 +461,7 @@ function formatOAuthError(providerLabel: string, rawMessage: string): string {
     return `O login com ${providerLabel} precisa estar habilitado no painel do Supabase (Authentication → Providers → ${providerLabel}).`;
   }
   if (lower.includes('redirect') || lower.includes('url')) {
-    return `URL de redirecionamento não autorizada para ${providerLabel}. Adicione "musicpostr://auth/callback" em Authentication → URL Configuration no Supabase.`;
+    return `URL de redirecionamento não autorizada para ${providerLabel}. Adicione "exp://**" (Expo Go) e "musicpostr://**" em Authentication → URL Configuration no Supabase.`;
   }
   return `Não foi possível autenticar com ${providerLabel}: ${rawMessage}`;
 }

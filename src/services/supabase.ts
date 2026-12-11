@@ -24,6 +24,7 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     autoRefreshToken: isSupabaseConfigured && !isWebSSR,
     persistSession: isSupabaseConfigured && !isWebSSR,
     detectSessionInUrl: Platform.OS === 'web' && !isWebSSR,
+    flowType: 'pkce',
   },
 });
 

@@ -2,17 +2,15 @@ import React, { useEffect, useState } from 'react';
 import {
   Dimensions,
   Keyboard,
-  KeyboardAvoidingView,
   LayoutChangeEvent,
-  Modal,
   Platform,
   StyleSheet,
-  TouchableOpacity,
   View,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SmoothModal } from './SmoothModal';
 
 interface KeyboardAwareSheetModalProps {
   visible: boolean;
@@ -102,21 +100,19 @@ export function KeyboardAwareSheetModal({
     onClose();
   };
 
-  const sheetBody = (
-    <View
-      style={[
-        styles.overlay,
+  return (
+    <SmoothModal
+      visible={visible}
+      onClose={handleDismiss}
+      variant="sheet"
+      avoidKeyboard={Platform.OS === 'ios'}
+      onOverlayLayout={handleOverlayLayout}
+      overlayStyle={
         Platform.OS === 'android' && androidKeyboardPadding > 0
           ? { paddingBottom: androidKeyboardPadding }
-          : null,
-      ]}
-      onLayout={handleOverlayLayout}
+          : undefined
+      }
     >
-      <TouchableOpacity
-        style={StyleSheet.absoluteFill}
-        activeOpacity={1}
-        onPress={handleDismiss}
-      />
       <View
         style={[
           styles.sheetContent,
@@ -136,34 +132,11 @@ export function KeyboardAwareSheetModal({
         <View style={styles.dragIndicator} />
         {children({ isKeyboardVisible, maxSheetHeight })}
       </View>
-    </View>
-  );
-
-  return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent
-      statusBarTranslucent
-      onRequestClose={handleDismiss}
-    >
-      {Platform.OS === 'ios' ? (
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-          {sheetBody}
-        </KeyboardAvoidingView>
-      ) : (
-        sheetBody
-      )}
-    </Modal>
+    </SmoothModal>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
-    justifyContent: 'flex-end',
-  },
   sheetContent: {
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,

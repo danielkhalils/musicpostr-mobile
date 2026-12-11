@@ -80,6 +80,8 @@ function RootNavigator() {
         <Stack.Protected guard={isAuthenticated} redirectTo="/login">
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="album/[id]" options={{ headerShown: false }} />
+          <Stack.Screen name="album-reviews/[id]" options={{ headerShown: false }} />
+          <Stack.Screen name="community/[albumId]" options={{ headerShown: false }} />
           <Stack.Screen name="artist/[id]" options={{ headerShown: false }} />
           <Stack.Screen name="label/[id]" options={{ headerShown: false }} />
           <Stack.Screen name="list/[id]" options={{ headerShown: false }} />

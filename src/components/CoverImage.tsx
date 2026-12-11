@@ -186,9 +186,9 @@ export function CoverImage({
       style={style}
       contentFit={contentFit}
       cachePolicy="memory-disk"
-      allowDownscaling={quality === 'low'}
+      allowDownscaling
       recyclingKey={activeUri}
-      transition={140}
+      transition={80}
       placeholder={{ blurhash: 'L15#?{of00ay00ay00ay00ay00ay' }}
       onError={() => {
         if (stage === 'primary' && !artistName && fallbackType !== 'artist') {

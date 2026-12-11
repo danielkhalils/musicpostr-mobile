@@ -1,29 +1,25 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
   Platform,
   View,
   Text,
-  ScrollView,
-  TouchableOpacity,
   StyleSheet,
 } from 'react-native';
 import { router } from 'expo-router';
 import { safeGoBack } from '@/utils/navigation';
-import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
-import {
-  Trash2,
-  Music,
-} from 'lucide-react-native';
+import { INFINITE_PAGE_SIZE } from '@/utils/pagination';
+import { Music } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useAuth } from '@/context/AuthContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PageHeader } from '@/components/PageHeader';
-import { CoverImage } from '@/components/CoverImage';
-import { FeedStyleActivityCard } from '@/components/FeedStyleActivityCard';
+import { FeedPostCard } from '@/components/FeedPostCard';
 import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
 import {
+  type FeedPostItem,
   type MyReviewRecord,
   subscribeAlbumsUpdated,
 } from '@/services/musicBrainz.service';
@@ -66,244 +62,177 @@ export default function MyReviewsScreen() {
     };
   }, [user]);
 
-  const executeDelete = async (id: string) => {
-    if (deletingReviewId) return;
-    setDeletingReviewId(id);
-    try {
-      const ok = user ? await deleteReviewFromSupabase(id, user.id) : true;
-      if (ok) {
-        setReviews((prev) => prev.filter((r) => r.id !== id));
-      } else {
-        Alert.alert(
-          'Erro ao excluir',
-          'Não foi possível excluir esta avaliação. Tente novamente.'
-        );
+  const executeDelete = useCallback(
+    async (id: string) => {
+      if (deletingReviewId) return;
+      setDeletingReviewId(id);
+      try {
+        const ok = user ? await deleteReviewFromSupabase(id, user.id) : true;
+        if (ok) {
+          setReviews((prev) => prev.filter((r) => r.id !== id));
+        } else {
+          Alert.alert(
+            'Erro ao excluir',
+            'Não foi possível excluir esta avaliação. Tente novamente.'
+          );
+        }
+      } finally {
+        setDeletingReviewId(null);
       }
-    } finally {
-      setDeletingReviewId(null);
-    }
-  };
+    },
+    [deletingReviewId, user]
+  );
 
-  const handleDelete = (id: string, albumTitle?: string) => {
-    if (deletingReviewId) return;
-    const message = albumTitle
-      ? `Tem certeza que deseja excluir sua avaliação de "${albumTitle}"? Ela também será removida da timeline.`
-      : 'Tem certeza que deseja excluir esta avaliação? Ela também será removida da timeline.';
+  const handleDelete = useCallback(
+    (id: string, albumTitle?: string) => {
+      if (deletingReviewId) return;
+      const message = albumTitle
+        ? `Tem certeza que deseja excluir sua avaliação de "${albumTitle}"? Ela também será removida da timeline.`
+        : 'Tem certeza que deseja excluir esta avaliação? Ela também será removida da timeline.';
 
-    if (Platform.OS === 'web') {
-      const confirmed = typeof window !== 'undefined' && window.confirm(message);
-      if (confirmed) {
-        executeDelete(id);
+      if (Platform.OS === 'web') {
+        const confirmed = typeof window !== 'undefined' && window.confirm(message);
+        if (confirmed) {
+          executeDelete(id);
+        }
+        return;
       }
-      return;
-    }
 
-    Alert.alert('Excluir avaliação', message, [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Excluir',
-        style: 'destructive',
-        onPress: () => executeDelete(id),
-      },
-    ]);
-  };
+      Alert.alert('Excluir avaliação', message, [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Excluir',
+          style: 'destructive',
+          onPress: () => executeDelete(id),
+        },
+      ]);
+    },
+    [deletingReviewId, executeDelete]
+  );
+
+  const handleLoadMore = useCallback(() => {
+    setVisibleCount((prev) =>
+      prev < reviews.length
+        ? Math.min(reviews.length, prev + INFINITE_PAGE_SIZE)
+        : prev
+    );
+  }, [reviews.length]);
+
+  const mappedReviews = useMemo(
+    () =>
+      reviews.slice(0, visibleCount).map((rev) => ({
+        rev,
+        postItem: {
+          id: rev.id,
+          userId: user?.id,
+          activityType: 'review' as const,
+          friendName: authProfile?.full_name || authProfile?.username || 'Você',
+          friendUsername: authProfile?.username || 'user',
+          friendAvatar: authProfile?.avatar_url || '',
+          albumTitle: rev.albumTitle,
+          artistName: rev.artistName,
+          albumCover: rev.coverUrl,
+          albumId: rev.albumId,
+          rating: rev.rating,
+          comment: rev.comment,
+          favoriteTrack: rev.favoriteTrack,
+          timeAgo: rev.date,
+          likesCount: rev.likesCount ?? 0,
+          isLiked: false,
+          isEdited: rev.isEdited,
+          comments: [],
+        } as FeedPostItem,
+      })),
+    [reviews, visibleCount, user?.id, authProfile?.full_name, authProfile?.username, authProfile?.avatar_url]
+  );
+
+  const renderMyReviewItem = useCallback(
+    ({ item }: { item: { rev: MyReviewRecord; postItem: FeedPostItem } }) => {
+      const { rev, postItem } = item;
+      return (
+        <View style={cardMode === 'social' ? { marginHorizontal: -14 } : undefined}>
+          <FeedPostCard
+            item={postItem}
+            cardMode={cardMode}
+            variant={cardMode === 'social' ? 'flat' : 'card'}
+            commentsCount={rev.commentsCount ?? 0}
+            onPressTarget={() => router.push(`/album/${rev.albumId}` as any)}
+            onPressComment={() => router.push(`/album/${rev.albumId}` as any)}
+            onDelete={() => handleDelete(rev.id, rev.albumTitle)}
+            isDeleting={deletingReviewId === rev.id}
+          />
+        </View>
+      );
+    },
+    [cardMode, deletingReviewId, handleDelete]
+  );
+
+  const renderSeparator = useCallback(
+    () =>
+      cardMode === 'social' ? (
+        <View
+          style={{
+            height: StyleSheet.hairlineWidth,
+            width: '100%',
+            backgroundColor: colors.border,
+          }}
+        />
+      ) : (
+        <View style={{ height: 12 }} />
+      ),
+    [cardMode, colors.border]
+  );
+
+  const keyExtractor = useCallback(
+    (item: { rev: MyReviewRecord; postItem: FeedPostItem }) => item.rev.id,
+    []
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <ScrollView
+      <FlatList
+        data={isLoading && reviews.length === 0 ? [] : mappedReviews}
+        keyExtractor={keyExtractor}
+        renderItem={renderMyReviewItem}
+        ItemSeparatorComponent={renderSeparator}
         style={{ flex: 1 }}
         contentContainerStyle={[
           styles.container,
           { paddingTop: Math.max(insets.top, 16) },
         ]}
         showsVerticalScrollIndicator={false}
-        scrollEventThrottle={32}
-        onScroll={(e) => {
-          if (visibleCount < reviews.length && isNearScrollBottom(e)) {
-            setVisibleCount((prev) => Math.min(reviews.length, prev + INFINITE_PAGE_SIZE));
-          }
-        }}
-      >
-        <PageHeader
-          title="Minhas Avaliações"
-          subtitle="Gerencie, visualize ou remova as notas e opiniões que você compartilhou na comunidade."
-          onBack={() => safeGoBack('/(tabs)/profile')}
-          backLabel="Voltar ao Perfil"
-        />
-
-        {isLoading && reviews.length === 0 ? (
-          <View style={{ flex: 1, minHeight: 420, alignItems: 'center', justifyContent: 'center' }}>
-            <ActivityIndicator size="large" color={colors.primary} />
+        onEndReached={handleLoadMore}
+        onEndReachedThreshold={0.6}
+        initialNumToRender={5}
+        maxToRenderPerBatch={4}
+        updateCellsBatchingPeriod={50}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS !== 'web'}
+        ListHeaderComponent={
+          <View style={{ marginBottom: 14 }}>
+            <PageHeader
+              title="Minhas Avaliações"
+              subtitle="Gerencie, visualize ou remova as notas e opiniões que você compartilhou na comunidade."
+              onBack={() => safeGoBack('/(tabs)/profile')}
+              backLabel="Voltar ao Perfil"
+            />
           </View>
-        ) : reviews.length === 0 ? (
-          <View style={styles.emptyBox}>
-            <Music size={42} color={colors.mutedForeground} />
-            <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-              Você ainda não publicou nenhuma avaliação.
-            </Text>
-          </View>
-        ) : (
-          <View
-            style={
-              cardMode === 'social'
-                ? { gap: 0, marginHorizontal: -14 }
-                : { gap: 12 }
-            }
-          >
-            {reviews.slice(0, visibleCount).map((rev, index, list) =>
-              cardMode !== 'compact' ? (
-                <React.Fragment key={rev.id}>
-                  <FeedStyleActivityCard
-                    activityType="review"
-                    variant={cardMode === 'social' ? 'flat' : 'card'}
-                    authorName={authProfile?.full_name || authProfile?.username || 'Você'}
-                    authorUsername={authProfile?.username || 'user'}
-                    authorAvatar={authProfile?.avatar_url || ''}
-                    timeAgo={rev.date}
-                    title={rev.albumTitle}
-                    subtitle={rev.artistName}
-                    coverUrl={rev.coverUrl}
-                    rating={rev.rating}
-                    comment={rev.comment}
-                    onPressTarget={() => router.push(`/album/${rev.albumId}` as any)}
-                    onDelete={() => handleDelete(rev.id, rev.albumTitle)}
-                    isDeleting={deletingReviewId === rev.id}
-                  />
-                  {cardMode === 'social' && index < list.length - 1 && (
-                    <View
-                      style={{
-                        height: StyleSheet.hairlineWidth,
-                        width: '100%',
-                        backgroundColor: colors.border,
-                      }}
-                    />
-                  )}
-                </React.Fragment>
-              ) : (
-              <View
-                key={rev.id}
-                style={[
-                  styles.reviewCard,
-                  {
-                    backgroundColor: colors.card,
-                    borderColor: colors.border,
-                  },
-                ]}
-              >
-                <View style={styles.topRow}>
-                  <CoverImage uri={rev.coverUrl} albumTitle={rev.albumTitle} albumArtist={rev.artistName} style={styles.thumb} quality="medium" />
-                  <View style={{ flex: 1, gap: 3 }}>
-                    <View style={styles.titleScoreRow}>
-                      <View style={{ flex: 1 }}>
-                        <Text
-                          style={[
-                            styles.albumTitle,
-                            { color: colors.foreground },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {rev.albumTitle}
-                        </Text>
-                        <Text
-                          style={{
-                            fontSize: 12,
-                            color: colors.mutedForeground,
-                          }}
-                          numberOfLines={1}
-                        >
-                          {rev.artistName}
-                        </Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.scoreBadge,
-                          {
-                            backgroundColor: `${colors.primary}18`,
-                            borderColor: `${colors.primary}40`,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={{
-                            fontSize: 12,
-                            fontWeight: '900',
-                            color: colors.primary,
-                          }}
-                        >
-                          {rev.rating}/10
-                        </Text>
-                      </View>
-                    </View>
-                    <Text
-                      style={{
-                        fontSize: 10.5,
-                        color: colors.mutedForeground,
-                      }}
-                    >
-                      {rev.date}
-                    </Text>
-                  </View>
-                </View>
-
-                <Text
-                  style={[
-                    styles.commentText,
-                    { color: colors.foreground },
-                  ]}
-                >
-                  {rev.comment}
-                </Text>
-
-                <View
-                  style={[
-                    styles.footerRow,
-                    { borderTopColor: colors.border },
-                  ]}
-                >
-                  <TouchableOpacity
-                    onPress={() => router.push(`/album/${rev.albumId}` as any)}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: '800',
-                        color: colors.primary,
-                      }}
-                    >
-                      Ver Álbum →
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    onPress={() => handleDelete(rev.id, rev.albumTitle)}
-                    disabled={deletingReviewId === rev.id}
-                    style={[
-                      styles.deleteBtn,
-                      { opacity: deletingReviewId === rev.id ? 0.6 : 1 },
-                    ]}
-                  >
-                    {deletingReviewId === rev.id ? (
-                      <ActivityIndicator size="small" color={colors.destructive} />
-                    ) : (
-                      <Trash2 size={14} color={colors.destructive} />
-                    )}
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: '700',
-                        color: colors.destructive,
-                      }}
-                    >
-                      {deletingReviewId === rev.id ? 'Excluindo...' : 'Excluir'}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-              )
-            )}
-          </View>
-        )}
-      </ScrollView>
+        }
+        ListEmptyComponent={
+          isLoading ? (
+            <View style={{ flex: 1, minHeight: 420, alignItems: 'center', justifyContent: 'center' }}>
+              <ActivityIndicator size="large" color={colors.primary} />
+            </View>
+          ) : (
+            <View style={styles.emptyBox}>
+              <Music size={42} color={colors.mutedForeground} />
+              <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+                Você ainda não publicou nenhuma avaliação.
+              </Text>
+            </View>
+          )
+        }
+      />
     </View>
   );
 }

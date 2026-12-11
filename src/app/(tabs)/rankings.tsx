@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   ActivityIndicator,
   RefreshControl,
   View,
   Text,
+  TextInput,
   ScrollView,
   TouchableOpacity,
   StyleSheet,
@@ -13,15 +14,25 @@ import {
   Flame,
   TrendingUp,
   Award,
+  Trophy,
+  Globe,
+  MapPin,
   Headphones,
+  Calendar,
+  Search,
+  X,
+  ChevronDown,
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
 import { formatRating } from '@/utils/rating';
-import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
 import {
   type CatalogAlbum,
+  type RankingRegionScope,
+  isLocalBrazilianAlbum,
   fetchPopularAlbumsFromApi,
-  fetchNewReleasesFromMusicBrainz,
+  fetchTopAlbumsByGenreFromApi,
+  fetchNewAlbumReleasesFromApi,
+  searchAlbumsForRankingFromApi,
   subscribeAlbumsUpdated,
 } from '@/services/musicBrainz.service';
 import {
@@ -38,20 +49,72 @@ interface RankingAlbum extends CatalogAlbum {
 
 type RankingFilterMode = 'top-rated' | 'popular' | 'releases';
 
+const RANKING_PAGE_SIZE = 10;
+const SCREEN_CACHE_TTL_MS = 1000 * 60 * 5; // 5 minutos
+
+// Gêneros ocultos em países/regiões onde o gênero não faz sentido como cena local
+const HIDDEN_GENRES_BY_REGION: Record<RankingRegionScope, Set<string>> = {
+  international: new Set(),
+  local: new Set(['k-pop', 'kpop']),
+};
+
+function normalizeText(val: string): string {
+  return val
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function formatReleaseDateShort(raw?: string): string {
+  if (!raw) return '';
+  const match = String(raw).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (match) {
+    return `${match[3]}/${match[2]}/${match[1]}`;
+  }
+  const yearMatch = String(raw).match(/^(\d{4})/);
+  return yearMatch ? yearMatch[1] : '';
+}
+
 export default function RankingsScreen() {
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ filter?: string }>();
 
   const [filterMode, setFilterMode] = useState<RankingFilterMode>('top-rated');
+  const [regionScope, setRegionScope] = useState<RankingRegionScope>('international');
   const [rankings, setRankings] = useState<RankingAlbum[]>([]);
+  const [allRatedCache, setAllRatedCache] = useState<CatalogAlbum[]>([]);
   const [genresList, setGenresList] = useState<{ name: string; emoji: string }[]>([
     { name: 'Todos', emoji: '🌟' },
   ]);
   const [activeGenre, setActiveGenre] = useState<string>('Todos');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [apiSearchResults, setApiSearchResults] = useState<CatalogAlbum[]>([]);
+  const [isSearchingApi, setIsSearchingApi] = useState<boolean>(false);
   const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
-  const [visibleCount, setVisibleCount] = useState<number>(INFINITE_PAGE_SIZE);
+  const [isLoadingList, setIsLoadingList] = useState<boolean>(true);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState<boolean>(false);
+  const [visibleCount, setVisibleCount] = useState<number>(RANKING_PAGE_SIZE);
+
+  const loadRequestIdRef = useRef<number>(0);
+  const searchRequestIdRef = useRef<number>(0);
+  const screenCacheRef = useRef<
+    Map<string, { items: RankingAlbum[]; cachedAt: number }>
+  >(new Map());
+
+  const visibleGenres = useMemo(() => {
+    const hidden = HIDDEN_GENRES_BY_REGION[regionScope];
+    if (!hidden || hidden.size === 0) return genresList;
+    return genresList.filter((g) => !hidden.has(normalizeText(g.name)));
+  }, [genresList, regionScope]);
+
+  useEffect(() => {
+    const hidden = HIDDEN_GENRES_BY_REGION[regionScope];
+    if (hidden?.has(normalizeText(activeGenre))) {
+      setActiveGenre('Todos');
+    }
+  }, [regionScope, activeGenre]);
 
   useEffect(() => {
     if (
@@ -74,62 +137,212 @@ export default function RankingsScreen() {
     };
   }, []);
 
-  const loadRankings = useCallback(async () => {
-    try {
-      if (filterMode === 'releases') {
-        const mbFresh = await fetchNewReleasesFromMusicBrainz(25).catch(() => []);
-        setRankings(mbFresh.map((item, idx) => ({ ...item, rank: idx + 1 })));
-      } else if (filterMode === 'popular') {
-        const popular = await fetchPopularAlbumsFromApi(25).catch(() => []);
-        setRankings(popular.map((item, idx) => ({ ...item, rank: idx + 1 })));
-      } else {
-        const topRated = await getTopRatedAlbumsFromSupabase(30);
-        setRankings(topRated.map((item, idx) => ({ ...item, rank: idx + 1 })));
+  const loadRankings = useCallback(
+    async (forceRefresh = false) => {
+      const reqId = ++loadRequestIdRef.current;
+      const cacheKey = `${filterMode}::${regionScope}::${activeGenre}`;
+
+      if (!forceRefresh) {
+        const cached = screenCacheRef.current.get(cacheKey);
+        if (cached && Date.now() - cached.cachedAt < SCREEN_CACHE_TTL_MS) {
+          setRankings(cached.items);
+          setIsLoadingList(false);
+          setHasLoadedOnce(true);
+          return;
+        }
       }
-    } finally {
-      setIsInitialLoading(false);
-    }
-  }, [filterMode]);
+
+      setIsLoadingList(true);
+      try {
+        const matchesGenre = (album: CatalogAlbum, genre: string) => {
+          if (genre === 'Todos') return true;
+          const target = normalizeText(genre);
+          const candidate = normalizeText(album.genreName || '');
+          if (!candidate) return false;
+          return (
+            candidate === target ||
+            candidate.includes(target) ||
+            target.includes(candidate)
+          );
+        };
+
+        const matchesRegion = (album: CatalogAlbum) => {
+          const isLocal = isLocalBrazilianAlbum(album);
+          return regionScope === 'local' ? isLocal : !isLocal;
+        };
+
+        let items: CatalogAlbum[] = [];
+
+        if (filterMode === 'top-rated') {
+          const allTopRated = await getTopRatedAlbumsFromSupabase(200);
+          if (reqId !== loadRequestIdRef.current) return;
+          setAllRatedCache(allTopRated);
+          items = allTopRated.filter(
+            (item) => matchesRegion(item) && matchesGenre(item, activeGenre)
+          );
+        } else if (filterMode === 'releases') {
+          items = await fetchNewAlbumReleasesFromApi(
+            50,
+            regionScope,
+            activeGenre !== 'Todos' ? activeGenre : undefined,
+            forceRefresh
+          ).catch(() => []);
+        } else {
+          items =
+            activeGenre !== 'Todos'
+              ? await fetchTopAlbumsByGenreFromApi(
+                  activeGenre,
+                  50,
+                  regionScope,
+                  forceRefresh
+                ).catch(() => [])
+              : await fetchPopularAlbumsFromApi(
+                  50,
+                  regionScope,
+                  forceRefresh
+                ).catch(() => []);
+        }
+
+        if (reqId !== loadRequestIdRef.current) return;
+        const rankedItems = items.map((item, idx) => ({ ...item, rank: idx + 1 }));
+        screenCacheRef.current.set(cacheKey, {
+          items: rankedItems,
+          cachedAt: Date.now(),
+        });
+        setRankings(rankedItems);
+      } finally {
+        if (reqId === loadRequestIdRef.current) {
+          setIsLoadingList(false);
+          setHasLoadedOnce(true);
+        }
+      }
+    },
+    [filterMode, activeGenre, regionScope]
+  );
 
   useEffect(() => {
-    setIsInitialLoading(true);
-    loadRankings();
+    loadRankings(false);
 
     const unsubscribe = subscribeAlbumsUpdated(() => {
+      // Invalida o cache de Mais Bem Avaliados quando uma nova avaliação é feita
+      for (const key of Array.from(screenCacheRef.current.keys())) {
+        if (key.startsWith('top-rated::')) {
+          screenCacheRef.current.delete(key);
+        }
+      }
       if (filterMode === 'top-rated') {
-        loadRankings();
+        loadRankings(true);
       }
     });
 
     return () => {
       unsubscribe();
     };
-  }, [filterMode, loadRankings]);
+  }, [filterMode, activeGenre, regionScope, loadRankings]);
+
+  // Busca remota em tempo real (com debounce) para garantir busca 100% funcional
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2) {
+      searchRequestIdRef.current += 1;
+      setApiSearchResults([]);
+      setIsSearchingApi(false);
+      return;
+    }
+
+    const reqId = ++searchRequestIdRef.current;
+    setIsSearchingApi(true);
+
+    const timer = setTimeout(async () => {
+      try {
+        const results = await searchAlbumsForRankingFromApi(
+          trimmed,
+          regionScope,
+          30
+        ).catch(() => []);
+        if (reqId !== searchRequestIdRef.current) return;
+        const ordered =
+          filterMode === 'releases'
+            ? [...results].sort((a, b) =>
+                String(b.release_date || '').localeCompare(String(a.release_date || ''))
+              )
+            : results;
+        setApiSearchResults(ordered);
+      } finally {
+        if (reqId === searchRequestIdRef.current) {
+          setIsSearchingApi(false);
+        }
+      }
+    }, 350);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [searchQuery, regionScope, filterMode]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await loadRankings();
+      await loadRankings(true);
     } finally {
       setRefreshing(false);
     }
   }, [loadRankings]);
 
-  const filteredRankings =
-    activeGenre === 'Todos'
-      ? rankings
-      : rankings.filter(
-          (r) =>
-            (r.genreName ?? '').toLowerCase() === activeGenre.toLowerCase()
-        );
+  const filteredRankings = useMemo(() => {
+    const q = normalizeText(searchQuery);
+    if (!q) {
+      return rankings.map((item, idx) => ({ ...item, rank: idx + 1 }));
+    }
+
+    const matchesQuery = (r: CatalogAlbum) =>
+      normalizeText(r.title).includes(q) ||
+      normalizeText(r.artist.name).includes(q) ||
+      normalizeText(r.genreName || '').includes(q);
+
+    const localMatches = rankings.filter(matchesQuery);
+    const merged: CatalogAlbum[] = [];
+    const seenIds = new Set<string>();
+    const seenKeys = new Set<string>();
+
+    const pushIfNew = (item: CatalogAlbum) => {
+      const dedupKey = `${normalizeText(item.title)}::${normalizeText(item.artist.name)}`;
+      if (seenIds.has(item.id) || seenKeys.has(dedupKey)) return;
+      seenIds.add(item.id);
+      seenKeys.add(dedupKey);
+      merged.push(item);
+    };
+
+    for (const item of localMatches) pushIfNew(item);
+
+    // Em "Mais Bem Avaliados", também inclui outros álbuns avaliados no app que correspondam à busca
+    if (filterMode === 'top-rated') {
+      for (const item of allRatedCache) {
+        if (matchesQuery(item)) pushIfNew(item);
+      }
+    }
+
+    // Complementa com resultados ao vivo da API de música (para busca 100% funcional)
+    if (filterMode !== 'top-rated' || merged.length === 0) {
+      for (const item of apiSearchResults) {
+        pushIfNew(item);
+      }
+    }
+
+    return merged.map((item, idx) => ({ ...item, rank: idx + 1 }));
+  }, [rankings, searchQuery, filterMode, allRatedCache, apiSearchResults]);
 
   useEffect(() => {
-    setVisibleCount(INFINITE_PAGE_SIZE);
-  }, [filterMode, activeGenre]);
+    setVisibleCount(RANKING_PAGE_SIZE);
+  }, [filterMode, activeGenre, regionScope, searchQuery]);
 
-  const displayedRankings = filteredRankings.slice(0, visibleCount);
+  // Mantém a seção Top 3 sempre ativa quando há álbuns (inclusive em Locais), e lista abaixo a partir do #4
+  const showPodium = !isLoadingList && filteredRankings.length > 0;
+  const podiumItems = showPodium ? filteredRankings.slice(0, 3) : [];
+  const remainingRankings = showPodium ? filteredRankings.slice(3) : filteredRankings;
+  const displayedRankings = remainingRankings.slice(0, visibleCount);
 
-  if (isInitialLoading && rankings.length === 0) {
+  if (!hasLoadedOnce && isLoadingList && rankings.length === 0) {
     return (
       <View
         style={{
@@ -152,14 +365,7 @@ export default function RankingsScreen() {
         { paddingTop: Math.max(insets.top, 16) },
       ]}
       showsVerticalScrollIndicator={false}
-      onScroll={(e) => {
-        if (visibleCount < filteredRankings.length && isNearScrollBottom(e)) {
-          setVisibleCount((prev) =>
-            Math.min(filteredRankings.length, prev + INFINITE_PAGE_SIZE)
-          );
-        }
-      }}
-      scrollEventThrottle={100}
+      keyboardShouldPersistTaps="handled"
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -171,6 +377,32 @@ export default function RankingsScreen() {
     >
       {/* Título Principal da Página */}
       <PageHeader title="Rankings" />
+
+      {/* Barra de Pesquisa */}
+      <View
+        style={[
+          styles.searchBar,
+          { backgroundColor: colors.card, borderColor: colors.border },
+        ]}
+      >
+        <Search size={16} color={colors.mutedForeground} />
+        <TextInput
+          placeholder="Buscar álbum, artista ou gênero..."
+          placeholderTextColor={colors.mutedForeground}
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          style={[styles.searchInput, { color: colors.foreground }]}
+          returnKeyType="search"
+        />
+        {isSearchingApi && (
+          <ActivityIndicator size="small" color={colors.primary} />
+        )}
+        {Boolean(searchQuery) && (
+          <TouchableOpacity onPress={() => setSearchQuery('')}>
+            <X size={16} color={colors.mutedForeground} />
+          </TouchableOpacity>
+        )}
+      </View>
       {/* Filtros de Ranking no Topo */}
       <View style={styles.filterBarContainer}>
         <ScrollView
@@ -271,13 +503,100 @@ export default function RankingsScreen() {
         </ScrollView>
       </View>
 
-      {/* Top 3 Pódio */}
-      {rankings.length >= 3 && (
+      {/* Filtro Discreto: Internacionais / Locais (Brasil) */}
+      <View style={styles.regionRowDiscreet}>
+        <TouchableOpacity
+          onPress={() => setRegionScope('international')}
+          activeOpacity={0.8}
+          style={[
+            styles.regionChipDiscreet,
+            {
+              backgroundColor:
+                regionScope === 'international'
+                  ? `${colors.primary}18`
+                  : 'transparent',
+              borderColor:
+                regionScope === 'international'
+                  ? `${colors.primary}55`
+                  : colors.border,
+            },
+          ]}
+        >
+          <Globe
+            size={11}
+            color={
+              regionScope === 'international'
+                ? colors.primary
+                : colors.mutedForeground
+            }
+          />
+          <Text
+            style={[
+              styles.regionChipTextDiscreet,
+              {
+                color:
+                  regionScope === 'international'
+                    ? colors.primary
+                    : colors.mutedForeground,
+              },
+            ]}
+          >
+            Internacionais
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => setRegionScope('local')}
+          activeOpacity={0.8}
+          style={[
+            styles.regionChipDiscreet,
+            {
+              backgroundColor:
+                regionScope === 'local' ? `${colors.primary}18` : 'transparent',
+              borderColor:
+                regionScope === 'local' ? `${colors.primary}55` : colors.border,
+            },
+          ]}
+        >
+          <MapPin
+            size={11}
+            color={
+              regionScope === 'local' ? colors.primary : colors.mutedForeground
+            }
+          />
+          <Text
+            style={[
+              styles.regionChipTextDiscreet,
+              {
+                color:
+                  regionScope === 'local'
+                    ? colors.primary
+                    : colors.mutedForeground,
+              },
+            ]}
+          >
+            Locais (Brasil)
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Top 3 em Destaque com Troféus Ouro, Prata e Bronze */}
+      {showPodium && (
         <View style={styles.sectionBlock}>
           <View style={styles.sectionHeadingRow}>
-            <Flame size={18} color="#f97316" />
+            <Trophy size={18} color="#f59e0b" />
             <Text style={[styles.sectionHeading, { color: colors.foreground }]}>
-              Top 3 em Destaque
+              {searchQuery.trim()
+                ? 'Top 3 da Busca'
+                : `${
+                    activeGenre !== 'Todos'
+                      ? `Top 3 • ${activeGenre}`
+                      : filterMode === 'popular'
+                        ? 'Top 3 Populares'
+                        : filterMode === 'releases'
+                          ? 'Top 3 Novos Lançamentos'
+                          : 'Top 3 Mais Bem Avaliados'
+                  }${regionScope === 'local' ? ' • Brasil' : ''}`}
             </Text>
           </View>
 
@@ -286,8 +605,13 @@ export default function RankingsScreen() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{ gap: 12 }}
           >
-            {rankings.slice(0, 3).map((album, idx) => {
-              const badgeColors = ['#f59e0b', '#94a3b8', '#d97706'];
+            {podiumItems.map((album, idx) => {
+              const trophyMeta = [
+                { bg: '#f59e0b', border: '#f59e0b99', label: '#1', iconColor: '#fff', textColor: '#fff' },
+                { bg: '#94a3b8', border: '#94a3b899', label: '#2', iconColor: '#fff', textColor: '#fff' },
+                { bg: '#cd7f32', border: '#cd7f3299', label: '#3', iconColor: '#fff', textColor: '#fff' },
+              ][idx];
+              const releaseShort = formatReleaseDateShort(album.release_date);
               return (
                 <TouchableOpacity
                   key={album.id}
@@ -295,8 +619,7 @@ export default function RankingsScreen() {
                     styles.podiumCard,
                     {
                       backgroundColor: colors.card,
-                      borderColor:
-                        idx === 0 ? `${colors.amber}80` : colors.border,
+                      borderColor: trophyMeta.border,
                     },
                   ]}
                   onPress={() => router.push(`/album/${album.id}` as any)}
@@ -305,14 +628,25 @@ export default function RankingsScreen() {
                   <View
                     style={[
                       styles.podiumBadge,
-                      { backgroundColor: badgeColors[idx] || colors.primary },
+                      { backgroundColor: trophyMeta.bg },
                     ]}
                   >
-                    <Text style={styles.podiumBadgeText}>#{idx + 1}</Text>
+                    <Trophy size={11} color={trophyMeta.iconColor} />
+                    <Text
+                      style={[
+                        styles.podiumBadgeText,
+                        { color: trophyMeta.textColor },
+                      ]}
+                    >
+                      {trophyMeta.label}
+                    </Text>
                   </View>
                   <CoverImage
-                    uri={album.cover_medium || album.cover_big}
+                    uri={album.cover_big || album.cover_medium}
                     style={styles.podiumCover}
+                    quality="medium"
+                    albumTitle={album.title}
+                    albumArtist={album.artist.name}
                   />
                   <Text
                     style={[styles.podiumTitle, { color: colors.foreground }]}
@@ -330,12 +664,25 @@ export default function RankingsScreen() {
                     {album.artist.name}
                   </Text>
                   <View style={styles.podiumScoreRow}>
-                    <Award size={14} color={colors.primary} />
-                    <Text
-                      style={[styles.podiumScoreText, { color: colors.primary }]}
-                    >
-                      {formatRating(album.communityRating)} / 10
-                    </Text>
+                    {filterMode === 'releases' && releaseShort ? (
+                      <>
+                        <Calendar size={12} color={colors.primary} />
+                        <Text
+                          style={[styles.podiumScoreText, { color: colors.primary }]}
+                        >
+                          {releaseShort}
+                        </Text>
+                      </>
+                    ) : (
+                      <>
+                        <Award size={14} color={colors.primary} />
+                        <Text
+                          style={[styles.podiumScoreText, { color: colors.primary }]}
+                        >
+                          {formatRating(album.communityRating)} / 10
+                        </Text>
+                      </>
+                    )}
                   </View>
                 </TouchableOpacity>
               );
@@ -359,7 +706,7 @@ export default function RankingsScreen() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{ gap: 8 }}
         >
-          {genresList.map((item) => {
+          {visibleGenres.map((item) => {
             const active = activeGenre === item.name;
             return (
               <TouchableOpacity
@@ -390,6 +737,23 @@ export default function RankingsScreen() {
       </View>
 
       {/* Lista / Tabela de Rankings */}
+      {isLoadingList || (isSearchingApi && filteredRankings.length === 0) ? (
+        <View style={{ paddingVertical: 32, alignItems: 'center' }}>
+          <ActivityIndicator size="large" color={colors.primary} />
+        </View>
+      ) : filteredRankings.length === 0 ? (
+        <View
+          style={[
+            styles.emptyBox,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
+          <Text style={{ color: colors.mutedForeground, fontSize: 13, textAlign: 'center' }}>
+            Nenhum álbum encontrado para esse filtro ou busca.
+          </Text>
+        </View>
+      ) : displayedRankings.length === 0 ? null : (
+      <>
       <View
         style={[
           styles.tableContainer,
@@ -404,7 +768,7 @@ export default function RankingsScreen() {
             key={item.id}
             style={[
               styles.rankingRow,
-              index < filteredRankings.length - 1 && {
+              index < displayedRankings.length - 1 && {
                 borderBottomWidth: 1,
                 borderBottomColor: colors.border,
               },
@@ -430,6 +794,9 @@ export default function RankingsScreen() {
             <CoverImage
               uri={item.cover_medium || item.cover_big}
               style={styles.rowThumb}
+              quality="low"
+              albumTitle={item.title}
+              albumArtist={item.artist.name}
             />
 
             <View style={styles.rowInfoCol}>
@@ -465,13 +832,26 @@ export default function RankingsScreen() {
                     {item.genreName || 'Geral'}
                   </Text>
                 </View>
-                <Headphones size={10} color={colors.primary} />
-                <Text
-                  style={{ fontSize: 10, color: colors.mutedForeground }}
-                >
-                  {item.listenersCount.toLocaleString('pt-BR')} •{' '}
-                  {item.totalReviews} aval.
-                </Text>
+                {filterMode === 'releases' && formatReleaseDateShort(item.release_date) ? (
+                  <>
+                    <Calendar size={10} color={colors.primary} />
+                    <Text
+                      style={{ fontSize: 10, color: colors.mutedForeground }}
+                    >
+                      {formatReleaseDateShort(item.release_date)}
+                    </Text>
+                  </>
+                ) : (
+                  <>
+                    <Headphones size={10} color={colors.primary} />
+                    <Text
+                      style={{ fontSize: 10, color: colors.mutedForeground }}
+                    >
+                      {item.listenersCount.toLocaleString('pt-BR')} •{' '}
+                      {item.totalReviews} aval.
+                    </Text>
+                  </>
+                )}
               </View>
             </View>
 
@@ -491,6 +871,29 @@ export default function RankingsScreen() {
           </TouchableOpacity>
         ))}
       </View>
+
+      {visibleCount < remainingRankings.length && (
+        <TouchableOpacity
+          onPress={() =>
+            setVisibleCount((prev) =>
+              Math.min(remainingRankings.length, prev + RANKING_PAGE_SIZE)
+            )
+          }
+          activeOpacity={0.85}
+          style={[
+            styles.loadMoreBtn,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
+          <ChevronDown size={15} color={colors.primary} />
+          <Text style={{ fontSize: 13, fontWeight: '800', color: colors.primary }}>
+            Ver mais ({Math.min(RANKING_PAGE_SIZE, remainingRankings.length - visibleCount)} de{' '}
+            {remainingRankings.length - visibleCount} restantes)
+          </Text>
+        </TouchableOpacity>
+      )}
+      </>
+      )}
     </ScrollView>
   );
 }
@@ -512,6 +915,35 @@ const styles = StyleSheet.create({
   },
   filterBarContainer: {
     marginBottom: 4,
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    height: 42,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13.5,
+  },
+  emptyBox: {
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingVertical: 28,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+  },
+  loadMoreBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 44,
+    borderRadius: 14,
+    borderWidth: 1,
   },
   modePill: {
     flexDirection: 'row',
@@ -546,17 +978,39 @@ const styles = StyleSheet.create({
     padding: 10,
     position: 'relative',
   },
+  regionRowDiscreet: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: -8,
+  },
+  regionChipDiscreet: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  regionChipTextDiscreet: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
   podiumBadge: {
     position: 'absolute',
     top: 16,
     left: 16,
     zIndex: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingVertical: 4,
     borderRadius: 999,
   },
   podiumBadgeText: {
-    color: '#000',
+    color: '#fff',
     fontSize: 11,
     fontWeight: '900',
   },

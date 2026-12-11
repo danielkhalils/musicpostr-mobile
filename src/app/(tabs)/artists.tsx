@@ -20,7 +20,13 @@ import {
   Radio,
   Layers,
   Building2,
+  Users,
+  ChevronDown,
 } from 'lucide-react-native';
+import {
+  searchUsersByUsername,
+  type UserSearchResult,
+} from '@/services/profile.service';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -51,6 +57,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type SearchCategory =
   | 'all'
+  | 'user'
   | 'artist'
   | 'track'
   | 'album'
@@ -78,6 +85,8 @@ export default function GlobalSearchScreen() {
   const [artists, setArtists] = useState<CatalogArtist[]>([]);
   const [releases, setReleases] = useState<CatalogAlbum[]>([]);
   const [tracks, setTracks] = useState<CatalogTrack[]>([]);
+  const [matchedUsers, setMatchedUsers] = useState<UserSearchResult[]>([]);
+  const [visibleUsersCount, setVisibleUsersCount] = useState<number>(10);
 
   const [followedIds, setFollowedIds] = useState<string[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -160,11 +169,33 @@ export default function GlobalSearchScreen() {
   useEffect(() => {
     let isMounted = true;
     const trimmed = searchQuery.trim();
+    const isAtUserQuery = trimmed.startsWith('@');
+    const shouldSearchUsers = activeCategory === 'user' || isAtUserQuery;
+
+    if (shouldSearchUsers) {
+      setIsLoading(true);
+      const timer = setTimeout(async () => {
+        try {
+          const results = await searchUsersByUsername(trimmed, 40);
+          if (isMounted) {
+            setMatchedUsers(results);
+            setVisibleUsersCount(10);
+          }
+        } finally {
+          if (isMounted) setIsLoading(false);
+        }
+      }, 200);
+      return () => {
+        isMounted = false;
+        clearTimeout(timer);
+      };
+    }
 
     if (!trimmed) {
       setArtists(initialArtists);
       setReleases(initialReleases);
       setTracks(initialTracks);
+      setMatchedUsers([]);
       setIsLoading(false);
       return;
     }
@@ -242,29 +273,39 @@ export default function GlobalSearchScreen() {
   const filteredAlbums = releases.filter((r) => r.record_type === 'album');
   const filteredEps = releases.filter((r) => r.record_type === 'ep');
 
+  const isAtUserSearch = searchQuery.trim().startsWith('@');
+  const showUsers =
+    (activeCategory === 'user' || isAtUserSearch) && matchedUsers.length > 0;
   const showArtists =
+    !isAtUserSearch &&
     (activeCategory === 'all' ||
       activeCategory === 'artist' ||
       activeCategory === 'genre' ||
       activeCategory === 'label') &&
     artists.length > 0;
   const showTracks =
+    !isAtUserSearch &&
     (activeCategory === 'all' || activeCategory === 'track') &&
     tracks.length > 0;
   const showAlbums =
+    !isAtUserSearch &&
     (activeCategory === 'all' || activeCategory === 'album') &&
     (activeCategory === 'album'
       ? releases.length > 0
       : filteredAlbums.length > 0);
   const showEps =
+    !isAtUserSearch &&
     (activeCategory === 'all' || activeCategory === 'ep') &&
     filteredEps.length > 0;
   const showGenres =
-    activeCategory === 'all' || activeCategory === 'genre';
+    !isAtUserSearch &&
+    (activeCategory === 'all' || activeCategory === 'genre');
   const showLabels =
-    activeCategory === 'all' || activeCategory === 'label';
+    !isAtUserSearch &&
+    (activeCategory === 'all' || activeCategory === 'label');
 
   const hasAnyResult =
+    showUsers ||
     showArtists ||
     showTracks ||
     showAlbums ||
@@ -360,11 +401,14 @@ export default function GlobalSearchScreen() {
         >
           <Search size={18} color={colors.mutedForeground} />
           <TextInput
-            placeholder="Buscar artistas, músicas, álbuns, EPs, gêneros..."
+            placeholder="Buscar artistas, álbuns, músicas ou @usuários..."
             placeholderTextColor={colors.mutedForeground}
             value={searchQuery}
             onChangeText={(text) => {
               setSearchQuery(text);
+              if (text.trim().startsWith('@') && activeCategory !== 'user') {
+                setActiveCategory('user');
+              }
               if (!text) {
                 setSelectedGenre(null);
                 setSelectedLabel(null);
@@ -394,6 +438,7 @@ export default function GlobalSearchScreen() {
           {(
             [
               { key: 'all', label: 'Tudo' },
+              { key: 'user', label: '@ Usuários' },
               { key: 'artist', label: 'Artistas' },
               { key: 'track', label: 'Músicas' },
               { key: 'album', label: 'Álbuns' },
@@ -453,6 +498,108 @@ export default function GlobalSearchScreen() {
         </View>
       ) : (
         <View style={{ gap: 20 }}>
+          {/* 0. Usuários (@username) */}
+          {showUsers && (
+            <View style={styles.sectionBlock}>
+              <View style={styles.sectionHeaderRow}>
+                <Users size={17} color={colors.primary} />
+                <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+                  Usuários ({matchedUsers.length})
+                </Text>
+              </View>
+              <View style={{ gap: 10 }}>
+                {matchedUsers.slice(0, visibleUsersCount).map((u) => (
+                  <TouchableOpacity
+                    key={u.id}
+                    onPress={() => router.push(`/user/${u.username}` as any)}
+                    activeOpacity={0.85}
+                    style={[
+                      styles.userSearchCard,
+                      { backgroundColor: colors.card, borderColor: colors.border },
+                    ]}
+                  >
+                    <CoverImage
+                      uri={u.avatar}
+                      style={styles.userSearchAvatar}
+                      fallbackType="artist"
+                    />
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text
+                        style={{
+                          fontSize: 14,
+                          fontWeight: '800',
+                          color: colors.foreground,
+                        }}
+                        numberOfLines={1}
+                      >
+                        {u.name}
+                      </Text>
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: '700',
+                          color: colors.primary,
+                        }}
+                        numberOfLines={1}
+                      >
+                        @{u.username}
+                      </Text>
+                      {Boolean(u.bio) && (
+                        <Text
+                          style={{ fontSize: 11.5, color: colors.mutedForeground }}
+                          numberOfLines={1}
+                        >
+                          {u.bio}
+                        </Text>
+                      )}
+                    </View>
+                    <View
+                      style={[
+                        styles.userSearchBtn,
+                        { backgroundColor: colors.secondary, borderColor: colors.border },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: '700',
+                          color: colors.foreground,
+                        }}
+                      >
+                        Ver Perfil
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                ))}
+                {visibleUsersCount < matchedUsers.length && (
+                  <TouchableOpacity
+                    onPress={() =>
+                      setVisibleUsersCount((prev) =>
+                        Math.min(matchedUsers.length, prev + 10)
+                      )
+                    }
+                    activeOpacity={0.85}
+                    style={[
+                      styles.loadMoreUsersBtn,
+                      { backgroundColor: colors.card, borderColor: colors.border },
+                    ]}
+                  >
+                    <ChevronDown size={15} color={colors.primary} />
+                    <Text
+                      style={{
+                        fontSize: 12.5,
+                        fontWeight: '800',
+                        color: colors.primary,
+                      }}
+                    >
+                      Ver mais usuários (+{Math.min(10, matchedUsers.length - visibleUsersCount)})
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            </View>
+          )}
+
           {/* 1. Artistas em alta */}
           {showArtists && (
             <View style={styles.sectionBlock}>
@@ -1136,6 +1283,36 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     height: 30,
     borderRadius: 999,
+    borderWidth: 1,
+  },
+  userSearchCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  userSearchAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+  },
+  userSearchBtn: {
+    paddingHorizontal: 10,
+    height: 30,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loadMoreUsersBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 40,
+    borderRadius: 12,
     borderWidth: 1,
   },
 });

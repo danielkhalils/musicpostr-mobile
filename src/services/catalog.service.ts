@@ -16,6 +16,10 @@ import {
 import { fetchLiveRecordLabelDetails } from './recordLabel.service';
 import { Storage } from './storage';
 import { supabase } from './supabase';
+import {
+  getMutedUsernamesFromSettings,
+  getMutedWordsFromSettings,
+} from './settings.service';
 
 const SUPERFAN_STORAGE_PREFIX = 'musicpostr_superfan_artists_v1_';
 const SUPERFAN_FEED_MARKER = '__superfan__';
@@ -92,7 +96,9 @@ export interface CommunityReviewItem {
   albumId: string;
   rating: number;
   comment: string;
+  favoriteTrack?: string;
   timeAgo: string;
+  isEdited?: boolean;
   likesCount: number;
   isLiked: boolean;
   commentsCount: number;
@@ -783,17 +789,125 @@ export async function getPopularAlbumsFromSupabase(limit = 30): Promise<CatalogA
   }
 }
 
-export async function getTopRatedAlbumsFromSupabase(limit = 30): Promise<CatalogAlbum[]> {
+const RANKING_ALBUM_COLUMNS =
+  'id, release_id, title, artist_id, artist_name, cover_medium, cover_big, cover_xl, genre_name, label, release_date, record_type, community_rating, total_reviews, listeners_count';
+
+export async function getTopRatedAlbumsFromSupabase(limit = 200): Promise<CatalogAlbum[]> {
   try {
-    const { data, error } = await supabase
-      .from('albums')
-      .select('*')
-      .gt('total_reviews', 0)
-      .order('community_rating', { ascending: false })
-      .order('total_reviews', { ascending: false })
-      .limit(limit);
-    if (error || !data) return [];
-    return data.map(mapDbAlbumToCatalog);
+    const [albumsRes, reviewsRes] = await Promise.all([
+      supabase
+        .from('albums')
+        .select(RANKING_ALBUM_COLUMNS)
+        .gt('total_reviews', 0)
+        .order('community_rating', { ascending: false })
+        .order('total_reviews', { ascending: false })
+        .limit(limit),
+      supabase
+        .from('album_reviews')
+        .select(`album_id, rating, album:albums(${RANKING_ALBUM_COLUMNS})`)
+        .gt('rating', 0)
+        .limit(500),
+    ]);
+
+    const albumMap = new Map<string, CatalogAlbum>();
+    if (!albumsRes.error && Array.isArray(albumsRes.data)) {
+      for (const row of albumsRes.data) {
+        const mapped = mapDbAlbumToCatalog(row);
+        albumMap.set(mapped.id, mapped);
+      }
+    }
+
+    // Agrega avaliações reais de `album_reviews` para garantir média e contagem exatas
+    const reviewAgg = new Map<string, { sum: number; count: number; albumRow?: any }>();
+    if (!reviewsRes.error && Array.isArray(reviewsRes.data)) {
+      for (const r of reviewsRes.data as any[]) {
+        const albId = String(r.album_id || '');
+        const val = Number(r.rating || 0);
+        if (!albId || !Number.isFinite(val) || val <= 0) continue;
+        const albumRow = Array.isArray(r.album) ? r.album[0] : r.album;
+        const prev = reviewAgg.get(albId) || { sum: 0, count: 0, albumRow };
+        prev.sum += val;
+        prev.count += 1;
+        if (!prev.albumRow && albumRow) prev.albumRow = albumRow;
+        reviewAgg.set(albId, prev);
+      }
+    }
+
+    for (const [albId, agg] of reviewAgg.entries()) {
+      const avg = Number((agg.sum / agg.count).toFixed(1));
+      const existing = albumMap.get(albId);
+      if (existing) {
+        albumMap.set(albId, {
+          ...existing,
+          communityRating: avg,
+          totalReviews: agg.count,
+        });
+      } else if (agg.albumRow) {
+        const mapped = mapDbAlbumToCatalog(agg.albumRow);
+        albumMap.set(albId, {
+          ...mapped,
+          communityRating: avg,
+          totalReviews: agg.count,
+        });
+      }
+    }
+
+    const ratedAlbums = Array.from(albumMap.values())
+      .filter((a) => a.totalReviews > 0 && a.communityRating > 0)
+      .sort((a, b) => {
+        if (b.communityRating !== a.communityRating) {
+          return b.communityRating - a.communityRating;
+        }
+        return b.totalReviews - a.totalReviews;
+      })
+      .slice(0, limit);
+
+    // Enriquecimento com o país do artista salvo na tabela `artists` (para filtro Local vs Internacional)
+    const artistIds = Array.from(
+      new Set(ratedAlbums.map((a) => a.artist?.id).filter(Boolean))
+    );
+    const artistNames = Array.from(
+      new Set(ratedAlbums.map((a) => a.artist?.name).filter(Boolean))
+    );
+    if (artistIds.length > 0 || artistNames.length > 0) {
+      const [byIdRes, byNameRes] = await Promise.all([
+        artistIds.length > 0
+          ? supabase
+              .from('artists')
+              .select('id, name, country')
+              .in('id', artistIds)
+          : Promise.resolve({ data: null, error: null }),
+        artistNames.length > 0
+          ? supabase
+              .from('artists')
+              .select('id, name, country')
+              .in('name', artistNames)
+          : Promise.resolve({ data: null, error: null }),
+      ]);
+
+      const countryById = new Map<string, string>();
+      const countryByName = new Map<string, string>();
+      for (const row of [
+        ...(Array.isArray(byIdRes.data) ? byIdRes.data : []),
+        ...(Array.isArray(byNameRes.data) ? byNameRes.data : []),
+      ] as any[]) {
+        if (!row?.country) continue;
+        if (row.id) countryById.set(String(row.id), String(row.country));
+        if (row.name) {
+          countryByName.set(String(row.name).toLowerCase().trim(), String(row.country));
+        }
+      }
+
+      return ratedAlbums.map((alb) => {
+        const resolvedCountry =
+          countryById.get(alb.artist.id) ||
+          countryByName.get(alb.artist.name.toLowerCase().trim()) ||
+          alb.artistCountry;
+        return resolvedCountry ? { ...alb, artistCountry: resolvedCountry } : alb;
+      });
+    }
+
+    return ratedAlbums;
   } catch {
     return [];
   }
@@ -1384,29 +1498,44 @@ function deduplicateFeedPosts(items: FeedPostItem[]): FeedPostItem[] {
 export async function getFeedPostsFromSupabase(currentUserId?: string): Promise<FeedPostItem[]> {
   if (!currentUserId) return [];
   try {
+    const [friendshipsRes, mutedUsernames, mutedWords] = await Promise.all([
+      supabase
+        .from('friendships')
+        .select('user_id, friend_id')
+        .or(`user_id.eq.${currentUserId},friend_id.eq.${currentUserId}`)
+        .eq('status', 'accepted'),
+      getMutedUsernamesFromSettings(currentUserId),
+      getMutedWordsFromSettings(currentUserId),
+    ]);
+    const friendshipsData = friendshipsRes.data;
+
+    const allowedUserIdsSet = new Set<string>([currentUserId]);
+    if (Array.isArray(friendshipsData)) {
+      for (const row of friendshipsData as { user_id?: string; friend_id?: string }[]) {
+        if (row.user_id && row.user_id !== currentUserId) {
+          allowedUserIdsSet.add(String(row.user_id));
+        }
+        if (row.friend_id && row.friend_id !== currentUserId) {
+          allowedUserIdsSet.add(String(row.friend_id));
+        }
+      }
+    }
+    const allowedUserIds = Array.from(allowedUserIdsSet);
+
     const [postsRes, reviewsRes] = await Promise.all([
       supabase
         .from('feed_posts')
         .select('*')
+        .in('user_id', allowedUserIds)
         .order('created_at', { ascending: false })
         .limit(50),
       supabase
         .from('album_reviews')
         .select(`
-          id,
-          album_id,
-          user_id,
-          user_display_name,
-          username,
-          user_avatar,
-          rating,
-          comment,
-          display_date,
-          is_edited,
-          likes_count,
-          created_at,
+          *,
           album:albums(title, artist_id, artist_name, genre_name, cover_xl, cover_big, cover_medium)
         `)
+        .in('user_id', allowedUserIds)
         .order('created_at', { ascending: false })
         .limit(30),
     ]);
@@ -1437,7 +1566,16 @@ export async function getFeedPostsFromSupabase(currentUserId?: string): Promise<
 
     const commentsByPost = new Map<
       string,
-      { id: string; userId?: string; author: string; avatar: string; text: string; time: string }[]
+      {
+        id: string;
+        userId?: string;
+        parentCommentId?: string;
+        isEdited?: boolean;
+        author: string;
+        avatar: string;
+        text: string;
+        time: string;
+      }[]
     >();
 
     if (!commentsRes.error && commentsRes.data) {
@@ -1446,10 +1584,12 @@ export async function getFeedPostsFromSupabase(currentUserId?: string): Promise<
         list.push({
           id: String(c.id),
           userId: c.user_id ? String(c.user_id) : undefined,
+          parentCommentId: c.parent_comment_id ? String(c.parent_comment_id) : undefined,
+          isEdited: Boolean(c.is_edited),
           author: c.author || 'Usuário',
           avatar: c.avatar || '',
           text: c.text || '',
-          time: formatRelativeTime(c.created_at, c.time_label),
+          time: formatRelativeTime(c.created_at, c.time_label, Boolean(c.is_edited)),
         });
         commentsByPost.set(c.post_id, list);
       }
@@ -1467,6 +1607,16 @@ export async function getFeedPostsFromSupabase(currentUserId?: string): Promise<
     for (const p of posts) {
       if (p.review_id) {
         existingReviewIds.add(String(p.review_id));
+      }
+      const postHandle = String(p.friend_username || '').trim().replace(/^@+/, '').toLowerCase();
+      if (p.user_id !== currentUserId && postHandle && mutedUsernames.has(postHandle)) {
+        continue;
+      }
+      if (p.user_id !== currentUserId && mutedWords.length > 0) {
+        const commentLower = String(p.comment || '').toLowerCase();
+        if (mutedWords.some((word) => commentLower.includes(word))) {
+          continue;
+        }
       }
       const sortTime = p.created_at ? new Date(p.created_at).getTime() || 0 : 0;
       const resolvedType = resolveFeedActivityType(p);
@@ -1740,7 +1890,16 @@ export async function getUserFeedPostsFromSupabase(
 
     const commentsByPost = new Map<
       string,
-      { id: string; userId?: string; author: string; avatar: string; text: string; time: string }[]
+      {
+        id: string;
+        userId?: string;
+        parentCommentId?: string;
+        isEdited?: boolean;
+        author: string;
+        avatar: string;
+        text: string;
+        time: string;
+      }[]
     >();
 
     if (!commentsRes.error && commentsRes.data) {
@@ -1749,10 +1908,12 @@ export async function getUserFeedPostsFromSupabase(
         list.push({
           id: String(c.id),
           userId: c.user_id ? String(c.user_id) : undefined,
+          parentCommentId: c.parent_comment_id ? String(c.parent_comment_id) : undefined,
+          isEdited: Boolean(c.is_edited),
           author: c.author || 'Usuário',
           avatar: c.avatar || '',
           text: c.text || '',
-          time: formatRelativeTime(c.created_at, c.time_label),
+          time: formatRelativeTime(c.created_at, c.time_label, Boolean(c.is_edited)),
         });
         commentsByPost.set(c.post_id, list);
       }
@@ -1958,7 +2119,17 @@ export async function addFeedPostCommentInSupabase(params: {
   author: string;
   avatar: string;
   text: string;
-}): Promise<{ id: string; userId?: string; author: string; avatar: string; text: string; time: string } | null> {
+  parentCommentId?: string;
+}): Promise<{
+  id: string;
+  userId?: string;
+  parentCommentId?: string;
+  isEdited?: boolean;
+  author: string;
+  avatar: string;
+  text: string;
+  time: string;
+} | null> {
   try {
     const { data, error } = await supabase
       .from('feed_post_comments')
@@ -1968,6 +2139,7 @@ export async function addFeedPostCommentInSupabase(params: {
         author: params.author,
         avatar: params.avatar,
         text: params.text,
+        parent_comment_id: params.parentCommentId || null,
         time_label: 'Agora mesmo',
       })
       .select('*')
@@ -1977,6 +2149,8 @@ export async function addFeedPostCommentInSupabase(params: {
     return {
       id: String(data.id),
       userId: data.user_id ? String(data.user_id) : params.userId,
+      parentCommentId: data.parent_comment_id ? String(data.parent_comment_id) : undefined,
+      isEdited: Boolean(data.is_edited),
       author: data.author,
       avatar: data.avatar || '',
       text: data.text,
@@ -1984,6 +2158,28 @@ export async function addFeedPostCommentInSupabase(params: {
     };
   } catch {
     return null;
+  }
+}
+
+export async function updateFeedPostCommentInSupabase(
+  commentId: string,
+  text: string
+): Promise<boolean> {
+  const trimmed = text.trim();
+  if (!commentId || !trimmed) return false;
+  try {
+    const { data, error } = await supabase
+      .from('feed_post_comments')
+      .update({ text: trimmed, is_edited: true })
+      .eq('id', commentId)
+      .select('id');
+    if (error) {
+      console.warn('[CatalogService] Erro ao editar comentário:', error);
+      return false;
+    }
+    return Array.isArray(data) && data.length > 0;
+  } catch {
+    return false;
   }
 }
 
@@ -2018,19 +2214,7 @@ export async function getCommunityReviewsFromSupabase(
     let query = supabase
       .from('album_reviews')
       .select(`
-        id,
-        album_id,
-        user_id,
-        user_display_name,
-        username,
-        user_avatar,
-        rating,
-        comment,
-        display_date,
-        is_edited,
-        likes_count,
-        comments_count,
-        created_at,
+        *,
         album:albums(title, artist_name, cover_xl, cover_big, cover_medium)
       `)
       .order('created_at', { ascending: false })
@@ -2044,21 +2228,61 @@ export async function getCommunityReviewsFromSupabase(
     if (error || !data) return [];
 
     let likedIds = new Set<string>();
+    const blockedUserIds = new Set<string>();
+    const [mutedUsernames, mutedWords] = currentUserId
+      ? await Promise.all([
+          getMutedUsernamesFromSettings(currentUserId),
+          getMutedWordsFromSettings(currentUserId),
+        ])
+      : [new Set<string>(), [] as string[]];
     if (currentUserId && data.length > 0) {
-      const { data: likesData } = await supabase
-        .from('album_review_likes')
-        .select('review_id')
-        .eq('user_id', currentUserId)
-        .in(
-          'review_id',
-          data.map((r: any) => r.id)
-        );
-      if (likesData) {
-        likedIds = new Set(likesData.map((l: any) => String(l.review_id)));
+      const [likesRes, blocksRes] = await Promise.all([
+        supabase
+          .from('album_review_likes')
+          .select('review_id')
+          .eq('user_id', currentUserId)
+          .in(
+            'review_id',
+            data.map((r: any) => r.id)
+          ),
+        supabase
+          .from('friendships')
+          .select('user_id, friend_id')
+          .or(`user_id.eq.${currentUserId},friend_id.eq.${currentUserId}`)
+          .eq('status', 'blocked'),
+      ]);
+
+      if (likesRes.data) {
+        likedIds = new Set(likesRes.data.map((l: any) => String(l.review_id)));
+      }
+      if (Array.isArray(blocksRes.data)) {
+        for (const row of blocksRes.data as { user_id?: string; friend_id?: string }[]) {
+          if (row.user_id && row.user_id !== currentUserId) {
+            blockedUserIds.add(String(row.user_id));
+          }
+          if (row.friend_id && row.friend_id !== currentUserId) {
+            blockedUserIds.add(String(row.friend_id));
+          }
+        }
       }
     }
 
-    return data.map((row: any): CommunityReviewItem => {
+    const visibleRows = data.filter((row: any) => {
+      if (row.user_id && blockedUserIds.has(String(row.user_id))) return false;
+      const handle = String(row.username || '').trim().replace(/^@+/, '').toLowerCase();
+      if (row.user_id !== currentUserId && handle && mutedUsernames.has(handle)) {
+        return false;
+      }
+      if (row.user_id !== currentUserId && mutedWords.length > 0) {
+        const commentLower = String(row.comment || '').toLowerCase();
+        if (mutedWords.some((word) => commentLower.includes(word))) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    return visibleRows.map((row: any): CommunityReviewItem => {
       const album = Array.isArray(row.album) ? row.album[0] : row.album;
       return {
         id: String(row.id),
@@ -2072,7 +2296,9 @@ export async function getCommunityReviewsFromSupabase(
         albumId: String(row.album_id),
         rating: Number(row.rating || 0),
         comment: row.comment || '',
+        favoriteTrack: row.favorite_track || undefined,
         timeAgo: formatRelativeTime(row.created_at, row.display_date, Boolean(row.is_edited)),
+        isEdited: Boolean(row.is_edited),
         likesCount: Number(row.likes_count || 0),
         isLiked: likedIds.has(String(row.id)),
         commentsCount: Number(row.comments_count || 0),
@@ -2921,5 +3147,545 @@ export async function deleteUserListInSupabase(
     return true;
   } catch {
     return false;
+  }
+}
+
+// ============================================================================
+// COMUNIDADES DE ÁLBUNS (1 COMUNIDADE ÚNICA POR ÁLBUM + COMENTÁRIOS)
+// ============================================================================
+
+export interface AlbumCommunitySummary {
+  albumId: string;
+  title: string;
+  artistName: string;
+  cover: string;
+  genreName?: string;
+  releaseDate?: string;
+  commentsCount: number;
+  membersCount: number;
+  lastActivityAt?: string;
+}
+
+export interface AlbumCommunityComment {
+  id: string;
+  albumId: string;
+  userId: string;
+  parentCommentId?: string;
+  authorName: string;
+  authorUsername: string;
+  authorAvatar: string;
+  content: string;
+  timeAgo: string;
+  createdAt: string;
+  isEdited: boolean;
+}
+
+export async function getAlbumCommunitiesFromSupabase(
+  limit = 50
+): Promise<AlbumCommunitySummary[]> {
+  try {
+    const [communitiesRes, commentsRes, membersRes] = await Promise.all([
+      supabase
+        .from('album_communities')
+        .select('album_id, title, artist_name, cover, genre_name, release_date, created_at')
+        .order('created_at', { ascending: false })
+        .limit(limit),
+      supabase
+        .from('album_community_comments')
+        .select('album_id, created_at')
+        .order('created_at', { ascending: false })
+        .limit(1000),
+      supabase
+        .from('album_community_members')
+        .select('album_id, user_id')
+        .limit(1000),
+    ]);
+
+    if (communitiesRes.error || !Array.isArray(communitiesRes.data)) return [];
+
+    const commentsByAlbum = new Map<string, { count: number; lastAt: string }>();
+    if (!commentsRes.error && Array.isArray(commentsRes.data)) {
+      for (const row of commentsRes.data as any[]) {
+        const aid = String(row.album_id || '');
+        if (!aid) continue;
+        const prev = commentsByAlbum.get(aid) || { count: 0, lastAt: '' };
+        prev.count += 1;
+        if (row.created_at && row.created_at > prev.lastAt) {
+          prev.lastAt = String(row.created_at);
+        }
+        commentsByAlbum.set(aid, prev);
+      }
+    }
+
+    const membersByAlbum = new Map<string, number>();
+    if (!membersRes.error && Array.isArray(membersRes.data)) {
+      for (const row of membersRes.data as any[]) {
+        const aid = String(row.album_id || '');
+        if (!aid) continue;
+        membersByAlbum.set(aid, (membersByAlbum.get(aid) || 0) + 1);
+      }
+    }
+
+    const summaries: AlbumCommunitySummary[] = (communitiesRes.data as any[]).map((row) => {
+      const aid = String(row.album_id);
+      const commStats = commentsByAlbum.get(aid);
+      return {
+        albumId: aid,
+        title: String(row.title || 'Álbum'),
+        artistName: String(row.artist_name || 'Artista'),
+        cover: String(row.cover || ''),
+        genreName: row.genre_name || undefined,
+        releaseDate: row.release_date || undefined,
+        commentsCount: commStats?.count ?? 0,
+        membersCount: membersByAlbum.get(aid) ?? 0,
+        lastActivityAt: commStats?.lastAt || row.created_at || undefined,
+      };
+    });
+
+    return summaries
+      .sort((a, b) => {
+        if (b.commentsCount !== a.commentsCount) {
+          return b.commentsCount - a.commentsCount;
+        }
+        if (b.membersCount !== a.membersCount) {
+          return b.membersCount - a.membersCount;
+        }
+        return String(b.lastActivityAt || '').localeCompare(
+          String(a.lastActivityAt || '')
+        );
+      })
+      .slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
+export async function getAlbumCommunityStatusInSupabase(
+  albumId: string,
+  userId?: string
+): Promise<{ exists: boolean; membersCount: number; isMember: boolean }> {
+  if (!albumId) return { exists: false, membersCount: 0, isMember: false };
+  try {
+    const [communityRes, membersCountRes, myMemberRes] = await Promise.all([
+      supabase
+        .from('album_communities')
+        .select('album_id')
+        .eq('album_id', albumId)
+        .maybeSingle(),
+      supabase
+        .from('album_community_members')
+        .select('*', { count: 'exact', head: true })
+        .eq('album_id', albumId),
+      userId
+        ? supabase
+            .from('album_community_members')
+            .select('id')
+            .eq('album_id', albumId)
+            .eq('user_id', userId)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+
+    return {
+      exists: Boolean(communityRes.data),
+      membersCount: membersCountRes.count ?? 0,
+      isMember: Boolean(myMemberRes.data),
+    };
+  } catch {
+    return { exists: false, membersCount: 0, isMember: false };
+  }
+}
+
+export async function toggleAlbumCommunityMembershipInSupabase(
+  album: {
+    id: string;
+    title: string;
+    artistName: string;
+    cover: string;
+    genreName?: string;
+    releaseDate?: string;
+  },
+  userId: string
+): Promise<{ isMember: boolean; membersCount: number; exists: boolean }> {
+  if (!album.id || !userId) {
+    return { isMember: false, membersCount: 0, exists: false };
+  }
+
+  try {
+    const { data: existingMember } = await supabase
+      .from('album_community_members')
+      .select('id')
+      .eq('album_id', album.id)
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (existingMember) {
+      await supabase
+        .from('album_community_members')
+        .delete()
+        .eq('album_id', album.id)
+        .eq('user_id', userId);
+    } else {
+      // Garante que a comunidade existe (criada uma única vez por álbum)
+      await supabase.from('album_communities').upsert(
+        {
+          album_id: album.id,
+          title: album.title || 'Álbum',
+          artist_name: album.artistName || 'Artista',
+          cover: album.cover || '',
+          genre_name: album.genreName || 'Música',
+          release_date: album.releaseDate || '',
+          created_by: userId,
+        },
+        { onConflict: 'album_id', ignoreDuplicates: true }
+      );
+
+      await supabase.from('album_community_members').upsert(
+        {
+          album_id: album.id,
+          user_id: userId,
+        },
+        { onConflict: 'album_id,user_id', ignoreDuplicates: true }
+      );
+    }
+
+    const { count } = await supabase
+      .from('album_community_members')
+      .select('*', { count: 'exact', head: true })
+      .eq('album_id', album.id);
+
+    notifyCatalogUpdated();
+    return {
+      isMember: !existingMember,
+      membersCount: count ?? 0,
+      exists: true,
+    };
+  } catch {
+    return { isMember: false, membersCount: 0, exists: false };
+  }
+}
+
+export async function getAlbumCommunityCommentsFromSupabase(
+  albumId: string,
+  currentUserId?: string
+): Promise<AlbumCommunityComment[]> {
+  if (!albumId) return [];
+  try {
+    const [commentsRes, mutedUsernames, blockedRes] = await Promise.all([
+      supabase
+        .from('album_community_comments')
+        .select(
+          'id, album_id, user_id, parent_comment_id, author_name, author_username, author_avatar, content, is_edited, created_at'
+        )
+        .eq('album_id', albumId)
+        .order('created_at', { ascending: true })
+        .limit(300),
+      currentUserId
+        ? getMutedUsernamesFromSettings(currentUserId)
+        : Promise.resolve(new Set<string>()),
+      currentUserId
+        ? supabase
+            .from('friendships')
+            .select('user_id, friend_id')
+            .or(`user_id.eq.${currentUserId},friend_id.eq.${currentUserId}`)
+            .eq('status', 'blocked')
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+
+    if (commentsRes.error || !Array.isArray(commentsRes.data)) return [];
+
+    const mutedSet = new Set(
+      Array.from(mutedUsernames).map((u) => u.toLowerCase().replace(/^@/, '').trim())
+    );
+    const blockedUserIds = new Set<string>();
+    if (currentUserId && Array.isArray(blockedRes.data)) {
+      for (const row of blockedRes.data as any[]) {
+        const other = row.user_id === currentUserId ? row.friend_id : row.user_id;
+        if (other) blockedUserIds.add(String(other));
+      }
+    }
+
+    const mapped: AlbumCommunityComment[] = [];
+    for (const row of commentsRes.data as any[]) {
+      const uid = String(row.user_id || '');
+      const uname = String(row.author_username || 'user').toLowerCase().trim();
+      if (blockedUserIds.has(uid) || mutedSet.has(uname)) continue;
+      mapped.push({
+        id: String(row.id),
+        albumId: String(row.album_id),
+        userId: uid,
+        parentCommentId: row.parent_comment_id ? String(row.parent_comment_id) : undefined,
+        authorName: String(row.author_name || row.author_username || 'Usuário'),
+        authorUsername: String(row.author_username || 'user'),
+        authorAvatar: String(row.author_avatar || ''),
+        content: String(row.content || ''),
+        timeAgo: formatRelativeTime(row.created_at, 'Agora', Boolean(row.is_edited)),
+        createdAt: String(row.created_at || ''),
+        isEdited: Boolean(row.is_edited),
+      });
+    }
+    return mapped;
+  } catch {
+    return [];
+  }
+}
+
+export async function addAlbumCommunityCommentInSupabase(
+  album: {
+    id: string;
+    title: string;
+    artistName: string;
+    cover: string;
+    genreName?: string;
+    releaseDate?: string;
+  },
+  author: {
+    userId: string;
+    name: string;
+    username: string;
+    avatar: string;
+  },
+  content: string,
+  parentCommentId?: string
+): Promise<AlbumCommunityComment | null> {
+  const trimmed = content.trim();
+  if (!trimmed || !album.id || !author.userId) return null;
+
+  try {
+    // 1. Garante que o álbum exista na tabela `albums`
+    await supabase.from('albums').upsert(
+      {
+        id: album.id,
+        title: album.title || 'Álbum',
+        artist_name: album.artistName || 'Artista',
+        cover_medium: album.cover || '',
+        cover_big: album.cover || '',
+        cover_xl: album.cover || '',
+        genre_name: album.genreName || 'Música',
+        release_date: album.releaseDate || '',
+      },
+      { onConflict: 'id', ignoreDuplicates: true }
+    );
+
+    // 2. Cria a comunidade do álbum (apenas uma única vez por álbum, ao iniciar discussão)
+    await supabase.from('album_communities').upsert(
+      {
+        album_id: album.id,
+        title: album.title || 'Álbum',
+        artist_name: album.artistName || 'Artista',
+        cover: album.cover || '',
+        genre_name: album.genreName || 'Música',
+        release_date: album.releaseDate || '',
+        created_by: author.userId,
+      },
+      { onConflict: 'album_id', ignoreDuplicates: true }
+    );
+
+    // 3. Registra o usuário como membro da comunidade automaticamente ao participar
+    await supabase.from('album_community_members').upsert(
+      {
+        album_id: album.id,
+        user_id: author.userId,
+      },
+      { onConflict: 'album_id,user_id', ignoreDuplicates: true }
+    );
+
+    const { data, error } = await supabase
+      .from('album_community_comments')
+      .insert({
+        album_id: album.id,
+        user_id: author.userId,
+        parent_comment_id: parentCommentId || null,
+        author_name: author.name || author.username || 'Usuário',
+        author_username: author.username || 'user',
+        author_avatar: author.avatar || '',
+        content: trimmed,
+      })
+      .select(
+        'id, album_id, user_id, parent_comment_id, author_name, author_username, author_avatar, content, is_edited, created_at'
+      )
+      .single();
+
+    if (error || !data) return null;
+
+    notifyCatalogUpdated();
+    return {
+      id: String(data.id),
+      albumId: String(data.album_id),
+      userId: String(data.user_id),
+      parentCommentId: data.parent_comment_id ? String(data.parent_comment_id) : undefined,
+      authorName: String(data.author_name || data.author_username || 'Usuário'),
+      authorUsername: String(data.author_username || 'user'),
+      authorAvatar: String(data.author_avatar || ''),
+      content: String(data.content || ''),
+      timeAgo: formatRelativeTime(data.created_at, 'Agora', false),
+      createdAt: String(data.created_at || ''),
+      isEdited: Boolean(data.is_edited),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function updateAlbumCommunityCommentInSupabase(
+  commentId: string,
+  userId: string,
+  newContent: string
+): Promise<boolean> {
+  const trimmed = newContent.trim();
+  if (!commentId || !userId || !trimmed) return false;
+  try {
+    const { error } = await supabase
+      .from('album_community_comments')
+      .update({
+        content: trimmed,
+        is_edited: true,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', commentId)
+      .eq('user_id', userId);
+    if (error) return false;
+    notifyCatalogUpdated();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteAlbumCommunityCommentInSupabase(
+  commentId: string,
+  userId: string
+): Promise<boolean> {
+  if (!commentId || !userId) return false;
+  try {
+    const { error } = await supabase
+      .from('album_community_comments')
+      .delete()
+      .eq('id', commentId)
+      .eq('user_id', userId);
+    if (error) return false;
+    notifyCatalogUpdated();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface UserCommunityActivityItem {
+  id: string;
+  albumId: string;
+  albumTitle: string;
+  artistName: string;
+  albumCover: string;
+  content: string;
+  isReply: boolean;
+  isEdited: boolean;
+  timeAgo: string;
+  createdAt: string;
+}
+
+async function resolveProfileUserId(identifier: {
+  userId?: string;
+  username?: string;
+}): Promise<string | null> {
+  if (identifier.userId) return identifier.userId;
+  if (!identifier.username) return null;
+  const { data } = await supabase
+    .from('profiles')
+    .select('id')
+    .ilike('username', identifier.username)
+    .maybeSingle();
+  return data?.id ? String(data.id) : null;
+}
+
+export async function getUserJoinedCommunitiesCountFromSupabase(identifier: {
+  userId?: string;
+  username?: string;
+}): Promise<number> {
+  try {
+    const targetUserId = await resolveProfileUserId(identifier);
+    if (!targetUserId) return 0;
+
+    const { count, error } = await supabase
+      .from('album_community_members')
+      .select('*', { count: 'exact', head: true })
+      .eq('user_id', targetUserId);
+    if (error) return 0;
+    return count ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function getUserCommunityActivityFromSupabase(identifier: {
+  userId?: string;
+  username?: string;
+}): Promise<UserCommunityActivityItem[]> {
+  try {
+    const targetUserId = await resolveProfileUserId(identifier);
+    if (!targetUserId) return [];
+
+    const { data, error } = await supabase
+      .from('album_community_comments')
+      .select('id, album_id, parent_comment_id, content, is_edited, created_at')
+      .eq('user_id', targetUserId)
+      .order('created_at', { ascending: false })
+      .limit(100);
+
+    if (error || !Array.isArray(data) || data.length === 0) return [];
+
+    const albumIds = Array.from(
+      new Set((data as any[]).map((r) => String(r.album_id || '')).filter(Boolean))
+    );
+
+    const [commRes, albRes] = await Promise.all([
+      supabase
+        .from('album_communities')
+        .select('album_id, title, artist_name, cover')
+        .in('album_id', albumIds),
+      supabase
+        .from('albums')
+        .select('id, title, artist_name, cover_medium, cover_big')
+        .in('id', albumIds),
+    ]);
+
+    const metaMap = new Map<string, { title: string; artistName: string; cover: string }>();
+    if (Array.isArray(albRes.data)) {
+      for (const a of albRes.data as any[]) {
+        metaMap.set(String(a.id), {
+          title: String(a.title || 'Álbum'),
+          artistName: String(a.artist_name || 'Artista'),
+          cover: String(a.cover_medium || a.cover_big || ''),
+        });
+      }
+    }
+    if (Array.isArray(commRes.data)) {
+      for (const c of commRes.data as any[]) {
+        metaMap.set(String(c.album_id), {
+          title: String(c.title || 'Álbum'),
+          artistName: String(c.artist_name || 'Artista'),
+          cover: String(c.cover || ''),
+        });
+      }
+    }
+
+    return (data as any[]).map((row) => {
+      const aid = String(row.album_id);
+      const meta = metaMap.get(aid);
+      return {
+        id: String(row.id),
+        albumId: aid,
+        albumTitle: meta?.title || 'Álbum',
+        artistName: meta?.artistName || 'Artista',
+        albumCover: meta?.cover || '',
+        content: String(row.content || ''),
+        isReply: Boolean(row.parent_comment_id),
+        isEdited: Boolean(row.is_edited),
+        timeAgo: formatRelativeTime(row.created_at, 'Recente', Boolean(row.is_edited)),
+        createdAt: String(row.created_at || ''),
+      };
+    });
+  } catch {
+    return [];
   }
 }

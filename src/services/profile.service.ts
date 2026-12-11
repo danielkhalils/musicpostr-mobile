@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { syncBlockedUserInSettings } from './settings.service';
 import { formatSocialDate } from '@/utils/date';
 import { getSuperfanArtistIdsFromSupabase } from './catalog.service';
 import {
@@ -196,7 +197,7 @@ async function getProfileStatsFallback(
     supabase
       .from('friendships')
       .select('*', { count: 'exact', head: true })
-      .eq('user_id', targetUserId)
+      .or(`user_id.eq.${targetUserId},friend_id.eq.${targetUserId}`)
       .eq('status', 'accepted'),
   ]);
 
@@ -336,17 +337,7 @@ export async function getUserReviews(identifier: { userId?: string; username?: s
     let query = supabase
       .from('album_reviews')
       .select(`
-        id,
-        album_id,
-        user_id,
-        user_display_name,
-        username,
-        user_avatar,
-        rating,
-        comment,
-        is_edited,
-        likes_count,
-        created_at,
+        *,
         album:albums(
           id,
           title,
@@ -378,7 +369,11 @@ export async function getUserReviews(identifier: { userId?: string; username?: s
         coverUrl: item.album?.cover_xl || item.album?.cover_big || item.album?.cover_medium || '',
         rating: Number(item.rating),
         comment: item.comment,
+        favoriteTrack: item.favorite_track || undefined,
         date: formatSocialDate(item.created_at, { isEdited: Boolean(item.is_edited) }),
+        isEdited: Boolean(item.is_edited),
+        likesCount: Number(item.likes_count || 0),
+        commentsCount: Number(item.comments_count || 0),
       }));
     }
   } catch (error) {
@@ -607,32 +602,57 @@ export async function getUserFriends(identifier: { userId?: string; username?: s
 
     const { data, error } = await supabase
       .from('friendships')
-      .select(`
-        friend_id,
-        friend:profiles!friendships_friend_id_fkey(
-          id,
-          username,
-          full_name,
-          avatar_url
-        )
-      `)
-      .eq('user_id', targetUserId)
+      .select('user_id, friend_id')
+      .or(`user_id.eq.${targetUserId},friend_id.eq.${targetUserId}`)
       .eq('status', 'accepted');
 
     if (error) throw error;
 
-    if (data && data.length > 0) {
-      return data
-        .filter((row: any) => row.friend)
-        .map((row: any) => ({
-          id: row.friend.id,
-          name: row.friend.full_name || row.friend.username || 'Usuário',
-          username: row.friend.username || 'user',
-          avatar:
-            row.friend.avatar_url ||
-            'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=500',
-          reviewsCount: 0,
-        }));
+    const friendIds = Array.from(
+      new Set(
+        (data || [])
+          .map((row: any) =>
+            row.user_id === targetUserId ? row.friend_id : row.user_id
+          )
+          .filter(Boolean)
+      )
+    );
+
+    if (friendIds.length === 0) return [];
+
+    const [profilesRes, reviewsRes] = await Promise.all([
+      supabase
+        .from('profiles')
+        .select('id, username, full_name, avatar_url')
+        .in('id', friendIds),
+      supabase
+        .from('album_reviews')
+        .select('user_id')
+        .in('user_id', friendIds),
+    ]);
+
+    if (profilesRes.error) throw profilesRes.error;
+
+    const reviewsCountByUserId = new Map<string, number>();
+    if (!reviewsRes.error && Array.isArray(reviewsRes.data)) {
+      for (const row of reviewsRes.data as { user_id?: string }[]) {
+        if (!row.user_id) continue;
+        const uid = String(row.user_id);
+        reviewsCountByUserId.set(uid, (reviewsCountByUserId.get(uid) || 0) + 1);
+      }
+    }
+
+    const profilesData = profilesRes.data;
+    if (profilesData && profilesData.length > 0) {
+      return profilesData.map((p: any) => ({
+        id: p.id,
+        name: p.full_name || p.username || 'Usuário',
+        username: p.username || 'user',
+        avatar:
+          p.avatar_url ||
+          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=500',
+        reviewsCount: reviewsCountByUserId.get(String(p.id)) || 0,
+      }));
     }
   } catch (error) {
     console.warn('[ProfileService] Erro ao buscar amigos do Supabase:', error);
@@ -708,6 +728,415 @@ export async function deleteReviewFromSupabase(reviewId: string, userId?: string
     return true;
   } catch (error) {
     console.warn('[ProfileService] Erro ao excluir review do Supabase:', error);
+    return false;
+  }
+}
+
+export type UserRelationshipStatus =
+  | 'none'
+  | 'friends'
+  | 'pending_sent'
+  | 'pending_received'
+  | 'blocked_by_me'
+  | 'blocked_by_them';
+
+export interface FriendRequestRecord {
+  id: string;
+  requesterId: string;
+  name: string;
+  username: string;
+  avatar: string;
+  createdAt?: string;
+}
+
+/**
+ * Consulta o estado de relacionamento entre dois usuários (amizade, solicitação ou bloqueio)
+ */
+export async function getRelationshipStatus(
+  currentUserId: string,
+  targetUserId: string
+): Promise<UserRelationshipStatus> {
+  if (!currentUserId || !targetUserId || currentUserId === targetUserId) {
+    return 'none';
+  }
+  try {
+    const { data, error } = await supabase
+      .from('friendships')
+      .select('user_id, friend_id, status')
+      .or(
+        `and(user_id.eq.${currentUserId},friend_id.eq.${targetUserId}),and(user_id.eq.${targetUserId},friend_id.eq.${currentUserId})`
+      );
+
+    if (error || !Array.isArray(data) || data.length === 0) {
+      return 'none';
+    }
+
+    const myRow = data.find((r: any) => r.user_id === currentUserId);
+    const theirRow = data.find((r: any) => r.user_id === targetUserId);
+
+    if (myRow?.status === 'blocked') return 'blocked_by_me';
+    if (theirRow?.status === 'blocked') return 'blocked_by_them';
+    if (myRow?.status === 'accepted' || theirRow?.status === 'accepted') {
+      return 'friends';
+    }
+    if (myRow?.status === 'pending') return 'pending_sent';
+    if (theirRow?.status === 'pending') return 'pending_received';
+    return 'none';
+  } catch (err) {
+    console.warn('[ProfileService] Erro ao consultar relacionamento:', err);
+    return 'none';
+  }
+}
+
+/**
+ * Lista solicitações de amizade pendentes recebidas pelo usuário
+ */
+export async function getPendingFriendRequests(
+  currentUserId: string
+): Promise<FriendRequestRecord[]> {
+  if (!currentUserId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('friendships')
+      .select('id, user_id, created_at')
+      .eq('friend_id', currentUserId)
+      .eq('status', 'pending')
+      .order('created_at', { ascending: false });
+
+    if (error || !Array.isArray(data) || data.length === 0) return [];
+
+    const requesterIds = Array.from(
+      new Set(data.map((r: any) => r.user_id).filter(Boolean))
+    );
+    const { data: profilesData } = await supabase
+      .from('profiles')
+      .select('id, username, full_name, avatar_url')
+      .in('id', requesterIds);
+
+    const profileById = new Map<string, any>();
+    for (const p of profilesData || []) {
+      profileById.set(p.id, p);
+    }
+
+    return data.map((row: any) => {
+      const p = profileById.get(row.user_id);
+      return {
+        id: String(row.id),
+        requesterId: String(row.user_id),
+        name: p?.full_name || p?.username || 'Usuário',
+        username: p?.username || 'user',
+        avatar:
+          p?.avatar_url ||
+          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=500',
+        createdAt: row.created_at,
+      };
+    });
+  } catch (err) {
+    console.warn('[ProfileService] Erro ao buscar solicitações pendentes:', err);
+    return [];
+  }
+}
+
+/**
+ * Envia solicitação de amizade (ou aceita automaticamente se já houver solicitação recebida)
+ */
+export async function sendFriendRequest(
+  currentUserId: string,
+  targetUserId: string
+): Promise<{ ok: boolean; status: UserRelationshipStatus; error?: string }> {
+  if (!currentUserId || !targetUserId || currentUserId === targetUserId) {
+    return { ok: false, status: 'none', error: 'Usuário inválido.' };
+  }
+  try {
+    const current = await getRelationshipStatus(currentUserId, targetUserId);
+    if (current === 'blocked_by_me' || current === 'blocked_by_them') {
+      return { ok: false, status: current, error: 'Não é possível adicionar este usuário.' };
+    }
+    if (current === 'friends') {
+      return { ok: true, status: 'friends' };
+    }
+    if (current === 'pending_received') {
+      const accepted = await acceptFriendRequest(currentUserId, targetUserId);
+      return {
+        ok: accepted,
+        status: accepted ? 'friends' : 'pending_received',
+      };
+    }
+
+    const { error } = await supabase.from('friendships').upsert(
+      {
+        user_id: currentUserId,
+        friend_id: targetUserId,
+        status: 'pending',
+      },
+      { onConflict: 'user_id,friend_id' }
+    );
+    if (error) throw error;
+
+    notifyCatalogUpdated();
+    return { ok: true, status: 'pending_sent' };
+  } catch (err: any) {
+    console.warn('[ProfileService] Erro ao enviar solicitação de amizade:', err);
+    return { ok: false, status: 'none', error: err?.message };
+  }
+}
+
+/**
+ * Aceita uma solicitação de amizade recebida
+ */
+export async function acceptFriendRequest(
+  currentUserId: string,
+  requesterId: string
+): Promise<boolean> {
+  if (!currentUserId || !requesterId) return false;
+  try {
+    const { error } = await supabase
+      .from('friendships')
+      .update({ status: 'accepted' })
+      .eq('user_id', requesterId)
+      .eq('friend_id', currentUserId)
+      .eq('status', 'pending');
+
+    if (error) throw error;
+
+    notifyCatalogUpdated();
+    return true;
+  } catch (err) {
+    console.warn('[ProfileService] Erro ao aceitar amizade:', err);
+    return false;
+  }
+}
+
+/**
+ * Remove amizade existente ou cancela/recusa solicitação pendente
+ */
+export async function removeOrCancelFriendship(
+  currentUserId: string,
+  targetUserId: string
+): Promise<boolean> {
+  if (!currentUserId || !targetUserId) return false;
+  try {
+    const [res1, res2] = await Promise.all([
+      supabase
+        .from('friendships')
+        .delete()
+        .eq('user_id', currentUserId)
+        .eq('friend_id', targetUserId),
+      supabase
+        .from('friendships')
+        .delete()
+        .eq('user_id', targetUserId)
+        .eq('friend_id', currentUserId)
+        .in('status', ['pending', 'accepted']),
+    ]);
+
+    if (res1.error && res2.error) {
+      throw res1.error;
+    }
+
+    notifyCatalogUpdated();
+    return true;
+  } catch (err) {
+    console.warn('[ProfileService] Erro ao remover/cancelar amizade:', err);
+    return false;
+  }
+}
+
+/**
+ * Lista usuários bloqueados pelo usuário atual no Supabase
+ */
+export async function getBlockedUsersFromSupabase(
+  currentUserId: string
+): Promise<{ id: string; username: string; name: string; avatar: string }[]> {
+  if (!currentUserId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('friendships')
+      .select('friend_id')
+      .eq('user_id', currentUserId)
+      .eq('status', 'blocked');
+
+    if (error || !Array.isArray(data) || data.length === 0) return [];
+
+    const blockedIds = Array.from(
+      new Set(data.map((r: any) => r.friend_id).filter(Boolean))
+    );
+    if (blockedIds.length === 0) return [];
+
+    const { data: profilesData } = await supabase
+      .from('profiles')
+      .select('id, username, full_name, avatar_url')
+      .in('id', blockedIds);
+
+    return (profilesData || []).map((p: any) => ({
+      id: String(p.id),
+      username: p.username || 'user',
+      name: p.full_name || p.username || 'Usuário',
+      avatar:
+        p.avatar_url ||
+        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=500',
+    }));
+  } catch (err) {
+    console.warn('[ProfileService] Erro ao listar usuários bloqueados:', err);
+    return [];
+  }
+}
+
+/**
+ * Bloqueia um usuário (desfaz amizade se existir, sincroniza com Configurações e oculta da timeline/comunidades)
+ */
+export async function blockUser(
+  currentUserId: string,
+  targetUserId: string,
+  targetUsername?: string
+): Promise<boolean> {
+  if (!currentUserId || !targetUserId || currentUserId === targetUserId) {
+    return false;
+  }
+  try {
+    // Remove eventual amizade recebida do outro usuário
+    await supabase
+      .from('friendships')
+      .delete()
+      .eq('user_id', targetUserId)
+      .eq('friend_id', currentUserId)
+      .in('status', ['pending', 'accepted']);
+
+    const { error } = await supabase.from('friendships').upsert(
+      {
+        user_id: currentUserId,
+        friend_id: targetUserId,
+        status: 'blocked',
+      },
+      { onConflict: 'user_id,friend_id' }
+    );
+
+    if (error) throw error;
+
+    let resolvedUsername = targetUsername;
+    if (!resolvedUsername) {
+      const targetProfile = await getProfileById(targetUserId);
+      resolvedUsername = targetProfile?.username;
+    }
+    if (resolvedUsername) {
+      await syncBlockedUserInSettings(currentUserId, resolvedUsername, true);
+    }
+
+    notifyCatalogUpdated();
+    return true;
+  } catch (err) {
+    console.warn('[ProfileService] Erro ao bloquear usuário:', err);
+    return false;
+  }
+}
+
+/**
+ * Desbloqueia um usuário previamente bloqueado pelo usuário atual e sincroniza com Configurações
+ */
+export async function unblockUser(
+  currentUserId: string,
+  targetUserId: string,
+  targetUsername?: string
+): Promise<boolean> {
+  if (!currentUserId || !targetUserId) return false;
+  try {
+    const { error } = await supabase
+      .from('friendships')
+      .delete()
+      .eq('user_id', currentUserId)
+      .eq('friend_id', targetUserId)
+      .eq('status', 'blocked');
+
+    if (error) throw error;
+
+    let resolvedUsername = targetUsername;
+    if (!resolvedUsername) {
+      const targetProfile = await getProfileById(targetUserId);
+      resolvedUsername = targetProfile?.username;
+    }
+    if (resolvedUsername) {
+      await syncBlockedUserInSettings(currentUserId, resolvedUsername, false);
+    }
+
+    notifyCatalogUpdated();
+    return true;
+  } catch (err) {
+    console.warn('[ProfileService] Erro ao desbloquear usuário:', err);
+    return false;
+  }
+}
+
+export interface UserSearchResult {
+  id: string;
+  username: string;
+  name: string;
+  avatar: string;
+  bio?: string;
+}
+
+/**
+ * Busca usuários na tabela `profiles` pelo @username ou nome (para menções @ e aba de buscas)
+ */
+export async function searchUsersByUsername(
+  rawQuery: string,
+  limit = 10
+): Promise<UserSearchResult[]> {
+  const clean = rawQuery.trim().replace(/^@+/, '');
+  try {
+    let query = supabase
+      .from('profiles')
+      .select('id, username, full_name, avatar_url, bio')
+      .limit(limit);
+
+    if (clean) {
+      query = query.or(`username.ilike.%${clean}%,full_name.ilike.%${clean}%`);
+    } else {
+      query = query.order('created_at', { ascending: false });
+    }
+
+    const { data, error } = await query;
+    if (error || !Array.isArray(data)) return [];
+
+    return data
+      .filter((p: any) => Boolean(p?.username))
+      .map((p: any) => ({
+        id: String(p.id),
+        username: String(p.username),
+        name: p.full_name || p.username || 'Usuário',
+        avatar:
+          p.avatar_url ||
+          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=500',
+        bio: p.bio || undefined,
+      }));
+  } catch (err) {
+    console.warn('[ProfileService] Erro ao buscar usuários:', err);
+    return [];
+  }
+}
+
+/**
+ * Registra uma denúncia contra um perfil na tabela `user_reports`
+ */
+export async function reportUser(
+  reporterId: string,
+  reportedUserId: string,
+  reason: string,
+  details?: string
+): Promise<boolean> {
+  if (!reporterId || !reportedUserId || reporterId === reportedUserId) {
+    return false;
+  }
+  try {
+    const { error } = await supabase.from('user_reports').insert({
+      reporter_id: reporterId,
+      reported_user_id: reportedUserId,
+      reason,
+      details: details?.trim() || null,
+    });
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn('[ProfileService] Erro ao denunciar usuário:', err);
     return false;
   }
 }

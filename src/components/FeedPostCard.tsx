@@ -12,7 +12,6 @@ import {
   Disc,
   Heart,
   MessageSquare,
-  Music,
   Share2,
   Star,
   Trash2,
@@ -24,17 +23,19 @@ import { type ActivityCardMode } from '@/services/settings.service';
 import { formatRating } from '@/utils/rating';
 import { AnimatedLikeButton } from './AnimatedLikeButton';
 import { CoverImage } from './CoverImage';
+import { FavoriteTrackBadge } from './FavoriteTrackBadge';
 
 export interface FeedPostCardProps {
   item: FeedPostItem;
   cardMode: ActivityCardMode;
   variant?: 'card' | 'flat';
   isCommentsOpen?: boolean;
+  commentsCount?: number;
   canShare?: boolean;
   onPressAuthor?: () => void;
   onPressTarget: () => void;
-  onToggleLike: () => void;
-  onPressComment: () => void;
+  onToggleLike?: () => void;
+  onPressComment?: () => void;
   onShare?: () => void;
   onDelete?: () => void;
   isDeleting?: boolean;
@@ -61,6 +62,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
   cardMode,
   variant = 'card',
   isCommentsOpen = false,
+  commentsCount,
   canShare = false,
   onPressAuthor,
   onPressTarget,
@@ -77,6 +79,13 @@ export const FeedPostCard = React.memo(function FeedPostCard({
   const isFavoriteActivity = item.activityType === 'favorite';
   const showShareButton =
     Boolean(canShare && onShare) && item.activityType !== 'follow_idol';
+  const resolvedCommentsCount =
+    typeof commentsCount === 'number' ? commentsCount : item.comments.length;
+  const showFavoriteTrackInBar =
+    Boolean(item.favoriteTrack) && !isIdolActivity;
+  const showActionBar = Boolean(
+    onToggleLike || onPressComment || showFavoriteTrackInBar || (showShareButton && onShare)
+  );
 
   const renderActivityBadge = () => {
     const type = item.activityType || 'review';
@@ -271,7 +280,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
               isIdolActivity && { borderRadius: 999 },
             ]}
             fallbackType={isIdolActivity ? 'artist' : 'album'}
-            quality="medium"
+            quality="low"
           />
           <View style={{ flex: 1, gap: 3 }}>
             <View style={styles.compactTitleLine}>
@@ -315,23 +324,15 @@ export const FeedPostCard = React.memo(function FeedPostCard({
                 {item.artistName}
               </Text>
             )}
-            {Boolean(item.favoriteTrack) && !isIdolActivity && (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 1 }}>
-                <Music size={10.5} color={colors.primary} />
-                <Text
-                  style={{ fontSize: 11, fontWeight: '700', color: colors.primary, flexShrink: 1 }}
-                  numberOfLines={1}
-                >
-                  Favorito: {item.favoriteTrack}
-                </Text>
-              </View>
-            )}
             {Boolean(item.comment) && (
               <Text
-                style={[styles.compactComment, { color: colors.foreground }]}
+                style={[
+                  styles.compactComment,
+                  { color: colors.foreground, fontStyle: 'italic' },
+                ]}
                 numberOfLines={2}
               >
-                {item.comment}
+                &ldquo;{item.comment}&rdquo;
               </Text>
             )}
           </View>
@@ -352,7 +353,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
             albumArtist={!isIdolActivity ? item.artistName : undefined}
             style={styles.heroMediaImage}
             fallbackType={isIdolActivity ? 'artist' : 'album'}
-            quality="high"
+            quality="medium"
           />
 
           {/* Círculo de Nota de Destaque Estilo Musicpostr */}
@@ -422,94 +423,72 @@ export const FeedPostCard = React.memo(function FeedPostCard({
         </TouchableOpacity>
       )}
 
-      {/* 3. BARRA DE INTERAÇÃO ESTILO INSTAGRAM (Curtir, Comentar, Compartilhar) */}
-      <View
-        style={[
-          styles.instagramActionBar,
-          isFlat && styles.instagramActionBarFlat,
-        ]}
-      >
-        {/* Botão Curtir */}
-        <AnimatedLikeButton
-          isLiked={item.isLiked}
-          likesCount={item.likesCount}
-          size={22}
-          activeColor={colors.rose}
-          inactiveColor={colors.foreground}
-          onPress={onToggleLike}
-          style={styles.instagramActionBtn}
-          countStyle={styles.instagramActionCount}
-          accessibilityLabel="Curtir publicação"
-        />
-
-        {/* Botão Comentar */}
-        <TouchableOpacity
-          style={styles.instagramActionBtn}
-          onPress={onPressComment}
-          activeOpacity={0.7}
-          accessibilityLabel="Comentários"
-        >
-          <MessageSquare
-            size={21}
-            color={isCommentsOpen ? colors.primary : colors.foreground}
-          />
-          {item.comments.length > 0 && (
-            <Text
-              style={[
-                styles.instagramActionCount,
-                {
-                  color: isCommentsOpen ? colors.primary : colors.foreground,
-                },
-              ]}
-            >
-              {item.comments.length}
-            </Text>
-          )}
-        </TouchableOpacity>
-
-        {/* Botão Compartilhar (apenas para publicações próprias, exceto seguir artista) */}
-        {showShareButton && onShare && (
-          <TouchableOpacity
-            style={[styles.instagramActionBtn, { marginLeft: 'auto' }]}
-            onPress={onShare}
-            activeOpacity={0.7}
-            accessibilityLabel="Compartilhar publicação"
-          >
-            <Share2 size={21} color={colors.foreground} />
-          </TouchableOpacity>
-        )}
-      </View>
-
-      {/* 3.5. FAVORITO (quando escolhida na avaliação) */}
-      {cardMode !== 'compact' && Boolean(item.favoriteTrack) && !isIdolActivity && (
+      {/* 3. BARRA DE INTERAÇÃO ESTILO INSTAGRAM (Curtir, Comentar, Faixa Favorita, Compartilhar) */}
+      {showActionBar && (
         <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 6,
-            alignSelf: 'flex-start',
-            marginHorizontal: 14,
-            marginBottom: 6,
-            paddingHorizontal: 10,
-            paddingVertical: 5,
-            borderRadius: 999,
-            backgroundColor: `${colors.primary}14`,
-            borderWidth: 1,
-            borderColor: `${colors.primary}35`,
-          }}
+          style={[
+            styles.instagramActionBar,
+            isFlat && styles.instagramActionBarFlat,
+          ]}
         >
-          <Music size={12} color={colors.primary} />
-          <Text
-            style={{
-              fontSize: 12,
-              fontWeight: '700',
-              color: colors.foreground,
-              flexShrink: 1,
-            }}
-            numberOfLines={1}
-          >
-            Favorito: {item.favoriteTrack}
-          </Text>
+          {/* Botão Curtir */}
+          {onToggleLike && (
+            <AnimatedLikeButton
+              isLiked={item.isLiked}
+              likesCount={item.likesCount}
+              size={22}
+              activeColor={colors.rose}
+              inactiveColor={colors.foreground}
+              onPress={onToggleLike}
+              style={styles.instagramActionBtn}
+              countStyle={styles.instagramActionCount}
+              accessibilityLabel="Curtir publicação"
+            />
+          )}
+
+          {/* Botão Comentar */}
+          {onPressComment && (
+            <TouchableOpacity
+              style={styles.instagramActionBtn}
+              onPress={onPressComment}
+              activeOpacity={0.7}
+              accessibilityLabel="Comentários"
+            >
+              <MessageSquare
+                size={21}
+                color={isCommentsOpen ? colors.primary : colors.foreground}
+              />
+              {resolvedCommentsCount > 0 && (
+                <Text
+                  style={[
+                    styles.instagramActionCount,
+                    {
+                      color: isCommentsOpen ? colors.primary : colors.foreground,
+                    },
+                  ]}
+                >
+                  {resolvedCommentsCount}
+                </Text>
+              )}
+            </TouchableOpacity>
+          )}
+
+          {/* Badge de faixa favorita ao lado de curtir e comentar */}
+          {showFavoriteTrackInBar && (
+            <FavoriteTrackBadge trackName={item.favoriteTrack!} />
+          )}
+
+          {/* Botão Compartilhar (apenas para publicações próprias, exceto seguir artista) */}
+          {showShareButton && onShare && (
+            <TouchableOpacity
+              style={[styles.instagramActionBtn, { marginLeft: 'auto' }]}
+              onPress={onShare}
+              activeOpacity={0.7}
+              accessibilityLabel="Compartilhar publicação"
+            >
+              <Share2 size={21} color={colors.foreground} />
+            </TouchableOpacity>
+          )}
         </View>
       )}
 
@@ -533,7 +512,9 @@ export const FeedPostCard = React.memo(function FeedPostCard({
             >
               {item.friendUsername}{' '}
             </Text>
-            {item.comment}
+            <Text style={{ fontStyle: 'italic' }}>
+              &ldquo;{item.comment}&rdquo;
+            </Text>
           </Text>
         </View>
       )}
@@ -631,6 +612,50 @@ export const FeedPostCard = React.memo(function FeedPostCard({
           </TouchableOpacity>
         ))}
     </View>
+  );
+}, (prev, next) => {
+  if (
+    prev.cardMode !== next.cardMode ||
+    prev.variant !== next.variant ||
+    prev.isCommentsOpen !== next.isCommentsOpen ||
+    prev.commentsCount !== next.commentsCount ||
+    prev.canShare !== next.canShare ||
+    prev.isDeleting !== next.isDeleting ||
+    Boolean(prev.onDelete) !== Boolean(next.onDelete) ||
+    Boolean(prev.onShare) !== Boolean(next.onShare) ||
+    Boolean(prev.onToggleLike) !== Boolean(next.onToggleLike) ||
+    Boolean(prev.onPressComment) !== Boolean(next.onPressComment) ||
+    Boolean(prev.onPressAuthor) !== Boolean(next.onPressAuthor)
+  ) {
+    return false;
+  }
+
+  const a = prev.item;
+  const b = next.item;
+  if (a === b) return true;
+
+  const aLastComment = a.comments[a.comments.length - 1];
+  const bLastComment = b.comments[b.comments.length - 1];
+
+  return (
+    a.id === b.id &&
+    a.activityType === b.activityType &&
+    a.friendName === b.friendName &&
+    a.friendUsername === b.friendUsername &&
+    a.friendAvatar === b.friendAvatar &&
+    a.albumTitle === b.albumTitle &&
+    a.artistName === b.artistName &&
+    a.albumCover === b.albumCover &&
+    a.rating === b.rating &&
+    a.comment === b.comment &&
+    a.favoriteTrack === b.favoriteTrack &&
+    a.timeAgo === b.timeAgo &&
+    a.isEdited === b.isEdited &&
+    a.likesCount === b.likesCount &&
+    a.isLiked === b.isLiked &&
+    a.comments.length === b.comments.length &&
+    aLastComment?.id === bLastComment?.id &&
+    aLastComment?.text === bLastComment?.text
   );
 });
 
@@ -891,6 +916,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     paddingVertical: 4,
+    flexShrink: 0,
   },
   instagramActionCount: {
     fontSize: 13,

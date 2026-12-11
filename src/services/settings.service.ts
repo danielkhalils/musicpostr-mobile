@@ -137,6 +137,81 @@ export async function saveExtendedSettings(
   }
 }
 
+export function normalizeHandleTag(username: string): string {
+  const clean = username.trim().replace(/^@+/, '').toLowerCase();
+  return clean ? `@${clean}` : '';
+}
+
+export async function syncBlockedUserInSettings(
+  userId: string | undefined,
+  username: string | undefined,
+  isBlocked: boolean
+): Promise<void> {
+  if (!username) return;
+  const tag = normalizeHandleTag(username);
+  if (!tag) return;
+  const current = await loadExtendedSettings(userId);
+  const existing = current.blockedUsers || [];
+  const next = isBlocked
+    ? existing.some((u) => normalizeHandleTag(u) === tag)
+      ? existing
+      : [tag, ...existing]
+    : existing.filter((u) => normalizeHandleTag(u) !== tag);
+
+  if (next.length !== existing.length || isBlocked) {
+    await saveExtendedSettings({ ...current, blockedUsers: next }, userId);
+  }
+}
+
+export async function syncMutedUserInSettings(
+  userId: string | undefined,
+  username: string | undefined,
+  isMuted: boolean
+): Promise<void> {
+  if (!username) return;
+  const tag = normalizeHandleTag(username);
+  if (!tag) return;
+  const current = await loadExtendedSettings(userId);
+  const existing = current.mutedUsers || [];
+  const next = isMuted
+    ? existing.some((u) => normalizeHandleTag(u) === tag)
+      ? existing
+      : [tag, ...existing]
+    : existing.filter((u) => normalizeHandleTag(u) !== tag);
+
+  await saveExtendedSettings({ ...current, mutedUsers: next }, userId);
+}
+
+export async function isUserMutedInSettings(
+  userId: string | undefined,
+  username: string | undefined
+): Promise<boolean> {
+  if (!username) return false;
+  const tag = normalizeHandleTag(username);
+  if (!tag) return false;
+  const current = await loadExtendedSettings(userId);
+  return (current.mutedUsers || []).some((u) => normalizeHandleTag(u) === tag);
+}
+
+export async function getMutedUsernamesFromSettings(
+  userId?: string
+): Promise<Set<string>> {
+  const current = await loadExtendedSettings(userId);
+  const result = new Set<string>();
+  for (const item of current.mutedUsers || []) {
+    const clean = item.trim().replace(/^@+/, '').toLowerCase();
+    if (clean) result.add(clean);
+  }
+  return result;
+}
+
+export async function getMutedWordsFromSettings(userId?: string): Promise<string[]> {
+  const current = await loadExtendedSettings(userId);
+  return (current.mutedWords || [])
+    .map((w) => w.trim().toLowerCase())
+    .filter(Boolean);
+}
+
 export async function clearTemporaryCache(): Promise<number> {
   if (isWebSSR) return 0;
   try {

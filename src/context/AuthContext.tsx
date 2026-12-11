@@ -112,9 +112,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const handleSignOut = async () => {
-    await supabase.auth.signOut();
-    setSession(null);
-    setProfile(null);
+    try {
+      const { error } = await supabase.auth.signOut({ scope: 'local' });
+      if (error) {
+        await supabase.auth.signOut();
+      }
+    } catch {
+      try {
+        await supabase.auth.signOut({ scope: 'local' });
+      } catch {
+        // Garante limpeza do estado local mesmo offline
+      }
+    } finally {
+      setSession(null);
+      setProfile(null);
+    }
   };
 
   const refreshProfile = async () => {

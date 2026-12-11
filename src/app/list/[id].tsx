@@ -2,8 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
-  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -32,6 +30,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CoverImage } from '@/components/CoverImage';
 import { KeyboardAwareSheetModal } from '@/components/KeyboardAwareSheetModal';
 import { PageHeader } from '@/components/PageHeader';
+import { SmoothModal } from '@/components/SmoothModal';
 import {
   searchAlbumsInMusicBrainz,
   type CatalogAlbum,
@@ -858,23 +857,18 @@ export default function ListDetailScreen() {
       </KeyboardAwareSheetModal>
 
       {/* Modal de Edição da Lista */}
-      <Modal
+      <SmoothModal
         visible={isEditModalOpen}
-        animationType="fade"
-        transparent
-        statusBarTranslucent
-        onRequestClose={() => setIsEditModalOpen(false)}
+        onClose={() => setIsEditModalOpen(false)}
+        variant="dialog"
+        avoidKeyboard
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.editModalBackdrop}
+        <View
+          style={[
+            styles.editModalCard,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
         >
-          <View
-            style={[
-              styles.editModalCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
             <View style={styles.sheetHeader}>
               <Text style={[styles.sheetTitle, { color: colors.foreground }]}>
                 Editar Lista
@@ -936,8 +930,7 @@ export default function ListDetailScreen() {
               </Text>
             </TouchableOpacity>
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      </SmoothModal>
     </View>
   );
 }
