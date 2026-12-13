@@ -15,6 +15,7 @@ import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
 import { Disc, ListMusic, Plus, X } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
+import { showDynamicToast } from '@/context/ToastContext';
 import { useAuth } from '@/context/AuthContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CoverImage } from '@/components/CoverImage';
@@ -143,16 +144,15 @@ export default function ListsScreen() {
   }, [isVisiting, username, user]);
 
   useEffect(() => {
-    loadLists();
     const unsubscribe = subscribeAlbumsUpdated(() => {
-      loadLists();
+      void loadLists();
     });
     return unsubscribe;
   }, [loadLists]);
 
   useFocusEffect(
     useCallback(() => {
-      loadLists();
+      void loadLists();
     }, [loadLists])
   );
 
@@ -192,6 +192,11 @@ export default function ListsScreen() {
           ...prev,
         ]);
         notifyCatalogUpdated();
+        showDynamicToast({
+          title: tr('Lista criada'),
+          subtitle: data.title,
+          type: 'success',
+        });
       }
       setNewTitle('');
       setNewDesc('');

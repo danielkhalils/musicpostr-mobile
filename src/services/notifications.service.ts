@@ -19,6 +19,7 @@ export type AppNotificationType =
   | 'follower'
   | 'mention'
   | 'release'
+  | 'award'
   | 'followed_list'
   | 'weekly_digest';
 
@@ -48,6 +49,18 @@ export interface AppNotificationItem {
 }
 
 const isWebSSR = Platform.OS === 'web' && typeof window === 'undefined';
+
+const NOTIF_CACHE_TTL_MS = 20_000;
+const notificationsCache = new Map<string, { items: AppNotificationItem[]; fetchedAt: number }>();
+const inflightNotifications = new Map<string, Promise<AppNotificationItem[]>>();
+
+export function invalidateNotificationsCache(userId?: string): void {
+  if (userId) {
+    notificationsCache.delete(userId);
+  } else {
+    notificationsCache.clear();
+  }
+}
 
 function getReadIdsKey(userId: string) {
   return `musicpostr_notif_read_ids_${userId}`;
@@ -86,6 +99,7 @@ export async function dismissNotifications(
     for (const id of ids) current.add(id);
     const trimmed = Array.from(current).slice(-400);
     await AsyncStorage.setItem(getDismissedIdsKey(userId), JSON.stringify(trimmed));
+    invalidateNotificationsCache(userId);
     AppEvents.emit('musicpostr:notifications-updated');
   } catch {
     // ignore
@@ -115,6 +129,7 @@ export async function markNotificationAsRead(
     current.add(notificationId);
     const trimmed = Array.from(current).slice(-200);
     await AsyncStorage.setItem(getReadIdsKey(userId), JSON.stringify(trimmed));
+    invalidateNotificationsCache(userId);
     AppEvents.emit('musicpostr:notifications-updated');
   } catch {
     // ignore
@@ -131,6 +146,7 @@ export async function markAllNotificationsAsRead(
     for (const id of ids) current.add(id);
     const trimmed = Array.from(current).slice(-250);
     await AsyncStorage.setItem(getReadIdsKey(userId), JSON.stringify(trimmed));
+    invalidateNotificationsCache(userId);
     AppEvents.emit('musicpostr:notifications-updated');
   } catch {
     // ignore
@@ -143,9 +159,22 @@ export async function markAllNotificationsAsRead(
  */
 export async function fetchUserNotifications(
   userId: string,
-  profile?: Partial<UserProfileData> | null
+  profile?: Partial<UserProfileData> | null,
+  options?: { forceRefresh?: boolean }
 ): Promise<AppNotificationItem[]> {
   if (!userId) return [];
+
+  const forceRefresh = Boolean(options?.forceRefresh);
+  if (!forceRefresh) {
+    const cached = notificationsCache.get(userId);
+    if (cached && Date.now() - cached.fetchedAt < NOTIF_CACHE_TTL_MS) {
+      return cached.items;
+    }
+    const pending = inflightNotifications.get(userId);
+    if (pending) return pending;
+  }
+
+  const task = (async (): Promise<AppNotificationItem[]> => {
 
   const [ext, readIds, dismissedIds, securityNotifs] = await Promise.all([
     loadExtendedSettings(userId),
@@ -568,66 +597,154 @@ export async function fetchUserNotifications(
       await Promise.all(tasks);
     }
 
-    // 4. Lançamentos musicais de artistas seguidos (foto do artista + capa do álbum)
-    if (releasesEnabled) {
-      try {
-        const { data: followed } = await supabase
+    // 4. Lançamentos (álbuns e singles) e Indicações a Premiações do mês/ano corrente
+    // para artistas que o usuário segue ou é superfã
+    try {
+      const [followedRes, superfanRes] = await Promise.all([
+        supabase
           .from('user_followed_artists')
           .select('artist_id')
           .eq('user_id', userId)
-          .limit(20);
+          .limit(30),
+        supabase
+          .from('user_superfan_artists')
+          .select('artist_id')
+          .eq('user_id', userId)
+          .limit(30),
+      ]);
 
-        const artistIds = (followed || []).map((r: any) => String(r.artist_id)).filter(Boolean);
-        if (artistIds.length > 0) {
-          const [albumsRes, artistsRes] = await Promise.all([
-            supabase
-              .from('albums')
-              .select('id, title, artist_id, artist_name, cover_medium, cover_big, release_date, created_at')
-              .in('artist_id', artistIds)
-              .order('release_date', { ascending: false })
-              .limit(5),
-            supabase
-              .from('artists')
-              .select('id, name, image_url')
-              .in('id', artistIds),
-          ]);
+      const artistIdSet = new Set<string>();
+      for (const r of (followedRes.data || []) as any[]) {
+        if (r?.artist_id) artistIdSet.add(String(r.artist_id));
+      }
+      for (const r of (superfanRes.data || []) as any[]) {
+        if (r?.artist_id) artistIdSet.add(String(r.artist_id));
+      }
 
-          const artistPhotoMap = new Map<string, string>();
-          for (const a of (artistsRes.data || []) as any[]) {
-            if (a.image_url) artistPhotoMap.set(String(a.id), String(a.image_url));
-          }
+      const artistIds = Array.from(artistIdSet);
+      if (artistIds.length > 0) {
+        const now = new Date();
+        const currentYear = String(now.getFullYear());
+        const currentMonthPrefix = `${currentYear}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
-          for (const alb of (albumsRes.data || []) as any[]) {
-            const albumCover = alb.cover_medium || alb.cover_big || undefined;
+        const [albumsRes, artistsRes] = await Promise.all([
+          supabase
+            .from('albums')
+            .select('id, title, artist_id, artist_name, cover_medium, cover_big, release_date, record_type, created_at')
+            .in('artist_id', artistIds)
+            .order('release_date', { ascending: false })
+            .limit(30),
+          supabase
+            .from('artists')
+            .select('id, name, image_url')
+            .in('id', artistIds),
+        ]);
+
+        const artistPhotoMap = new Map<string, string>();
+        for (const a of (artistsRes.data || []) as any[]) {
+          if (a.image_url) artistPhotoMap.set(String(a.id), String(a.image_url));
+        }
+
+        const artistAlbums = (albumsRes.data || []) as any[];
+        const albumById = new Map<string, any>();
+        for (const alb of artistAlbums) {
+          albumById.set(String(alb.id), alb);
+        }
+
+        // 4a. Álbuns e Singles lançados no mês/ano corrente (ou recentes se releasesEnabled)
+        const currentMonthReleases = artistAlbums.filter((alb) =>
+          String(alb.release_date || '').startsWith(currentMonthPrefix)
+        );
+        const releasePool =
+          currentMonthReleases.length > 0
+            ? currentMonthReleases.slice(0, 8)
+            : releasesEnabled
+              ? artistAlbums.filter((alb) => String(alb.release_date || '').startsWith(currentYear)).slice(0, 5)
+              : [];
+
+        for (const alb of releasePool) {
+          const albumCover = alb.cover_medium || alb.cover_big || undefined;
+          const isSingle = String(alb.record_type || '').toLowerCase() === 'single';
+          const isEp = String(alb.record_type || '').toLowerCase() === 'ep';
+          const kindLabelPt = isSingle ? 'Novo single' : isEp ? 'Novo EP' : 'Lançamento';
+          const kindLabelEn = isSingle ? 'New single' : isEp ? 'New EP' : 'New release';
+          const kindLabelEs = isSingle ? 'Nuevo sencillo' : isEp ? 'Nuevo EP' : 'Nuevo lanzamiento';
+
+          items.push({
+            id: `release_${alb.id}`,
+            type: 'release',
+            category: 'music',
+            title: pickLang(
+              `${kindLabelPt} de ${alb.artist_name}`,
+              `${kindLabelEn} by ${alb.artist_name}`,
+              `${kindLabelEs} de ${alb.artist_name}`
+            ),
+            body: pickLang(
+              `"${alb.title}" já está disponível para avaliar no Musicpostr.`,
+              `"${alb.title}" is now available to rate on Musicpostr.`,
+              `"${alb.title}" ya está disponible para calificar en Musicpostr.`
+            ),
+            createdAt: alb.created_at || new Date().toISOString(),
+            route: `/album/${alb.id}`,
+            avatarUrl: artistPhotoMap.get(String(alb.artist_id)),
+            avatarShape: 'circle',
+            artistNameForImage: alb.artist_name,
+            thumbnailUrl: albumCover,
+            thumbnailAlbumTitle: alb.title,
+            thumbnailAlbumArtist: alb.artist_name,
+            contextLabel: pickLang(kindLabelPt, kindLabelEn, kindLabelEs),
+          });
+        }
+
+        // 4b. Indicações a premiações do mês corrente do ano corrente
+        const followedAlbumIds = artistAlbums.map((a) => String(a.id)).filter(Boolean);
+        if (followedAlbumIds.length > 0) {
+          const { data: awardsData } = await supabase
+            .from('album_awards')
+            .select('id, album_id, ceremony_name, award_name, category, year, is_winner, created_at')
+            .in('album_id', followedAlbumIds)
+            .eq('year', currentYear)
+            .order('created_at', { ascending: false })
+            .limit(15);
+
+          for (const aw of (awardsData || []) as any[]) {
+            const createdIso = String(aw.created_at || '');
+            // Filtra premiações registradas no mês corrente do ano corrente
+            if (createdIso && !createdIso.startsWith(currentMonthPrefix)) {
+              continue;
+            }
+            const alb = albumById.get(String(aw.album_id));
+            const ceremony = aw.ceremony_name || aw.award_name || 'Premiação';
+            const artName = alb?.artist_name || 'Artista';
             items.push({
-              id: `release_${alb.id}`,
-              type: 'release',
+              id: `award_${aw.id}`,
+              type: 'award',
               category: 'music',
               title: pickLang(
-                `Lançamento de ${alb.artist_name}`,
-                `New release by ${alb.artist_name}`,
-                `Nuevo lanzamiento de ${alb.artist_name}`
+                `${artName} indicado(a) ao ${ceremony}`,
+                `${artName} nominated at ${ceremony}`,
+                `${artName} nominado(a) en ${ceremony}`
               ),
               body: pickLang(
-                `"${alb.title}" já está disponível para avaliar no Musicpostr.`,
-                `"${alb.title}" is now available to rate on Musicpostr.`,
-                `"${alb.title}" ya está disponible para calificar en Musicpostr.`
+                `Categoria: ${aw.category}${alb?.title ? ` ("${alb.title}")` : ''}.`,
+                `Category: ${aw.category}${alb?.title ? ` ("${alb.title}")` : ''}.`,
+                `Categoría: ${aw.category}${alb?.title ? ` ("${alb.title}")` : ''}.`
               ),
-              createdAt: alb.created_at || new Date().toISOString(),
-              route: `/album/${alb.id}`,
-              avatarUrl: artistPhotoMap.get(String(alb.artist_id)),
+              createdAt: createdIso || new Date().toISOString(),
+              route: alb?.id ? `/album/${alb.id}` : '/(tabs)',
+              avatarUrl: alb?.artist_id ? artistPhotoMap.get(String(alb.artist_id)) : undefined,
               avatarShape: 'circle',
-              artistNameForImage: alb.artist_name,
-              thumbnailUrl: albumCover,
-              thumbnailAlbumTitle: alb.title,
-              thumbnailAlbumArtist: alb.artist_name,
-              contextLabel: pickLang('Lançamento', 'Release', 'Lanzamiento'),
+              artistNameForImage: artName,
+              thumbnailUrl: alb?.cover_medium || alb?.cover_big || undefined,
+              thumbnailAlbumTitle: alb?.title,
+              thumbnailAlbumArtist: artName,
+              contextLabel: pickLang('Premiação', 'Award', 'Premiación'),
             });
           }
         }
-      } catch {
-        // ignore
       }
+    } catch {
+      // ignore
     }
 
     // 5. Rankings e destaques da semana (foto do artista + capa do álbum destaque)
@@ -690,12 +807,23 @@ export async function fetchUserNotifications(
     return tB - tA;
   });
 
-  return items
+  const result = items
     .filter((item) => !dismissedIds.has(item.id))
     .map((item) => ({
       ...item,
       read: readIds.has(item.id),
     }));
+
+  notificationsCache.set(userId, { items: result, fetchedAt: Date.now() });
+  return result;
+  })();
+
+  inflightNotifications.set(userId, task);
+  try {
+    return await task;
+  } finally {
+    inflightNotifications.delete(userId);
+  }
 }
 
 export async function getUnreadNotificationsCount(

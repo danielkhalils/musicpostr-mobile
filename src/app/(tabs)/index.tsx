@@ -75,16 +75,29 @@ export default function HomeScreen() {
     [feedItems, activeCommentPostId]
   );
 
-  const loadFeed = useCallback(async () => {
+  const feedLoadingRef = useRef(false);
+  const lastFeedFetchAtRef = useRef(0);
+  const feedDirtyRef = useRef(true);
+
+  const loadFeed = useCallback(async (force = false) => {
     if (!user?.id) {
       setFeedItems([]);
       setIsInitialLoading(false);
       return;
     }
+    if (feedLoadingRef.current) return;
+    const now = Date.now();
+    if (!force && !feedDirtyRef.current && now - lastFeedFetchAtRef.current < 15_000) {
+      return;
+    }
+    feedLoadingRef.current = true;
+    feedDirtyRef.current = false;
     try {
       const posts = await getFeedPostsFromSupabase(user.id);
+      lastFeedFetchAtRef.current = Date.now();
       setFeedItems(posts);
     } finally {
+      feedLoadingRef.current = false;
       setIsInitialLoading(false);
     }
   }, [user?.id]);
@@ -93,7 +106,7 @@ export default function HomeScreen() {
     setRefreshing(true);
     try {
       setVisibleCount(INFINITE_PAGE_SIZE);
-      await loadFeed();
+      await loadFeed(true);
     } catch {
       // ignore
     } finally {
@@ -115,9 +128,9 @@ export default function HomeScreen() {
   );
 
   useEffect(() => {
-    loadFeed();
     const unsubscribe = subscribeAlbumsUpdated(() => {
-      loadFeed();
+      feedDirtyRef.current = true;
+      void loadFeed(true);
       if (consumeTimelineIntroOnce()) {
         setShowTimelineIntro(true);
       }
@@ -125,10 +138,10 @@ export default function HomeScreen() {
     return unsubscribe;
   }, [loadFeed]);
 
-  // Atualiza a timeline sempre que o usuário volta para a aba Início
+  // Carrega no primeiro foco e revalida apenas se passou >15s ou houve atualização
   useFocusEffect(
     useCallback(() => {
-      loadFeed();
+      void loadFeed(false);
     }, [loadFeed])
   );
 

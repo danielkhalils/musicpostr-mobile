@@ -437,12 +437,19 @@ export async function fetchOfficialArtistFacts(
         if (searchRes.ok) {
           const searchJson = await searchRes.json();
           const list: any[] = Array.isArray(searchJson?.search) ? searchJson.search : [];
+          const normClean = cleanName.toLowerCase();
+          const isMusicDesc = (d: string) =>
+            /singer|musician|rapper|band|group|artist|songwriter|vocalist|producer|duo|dj|cantor|cantora|banda|músic/i.test(
+              d
+            );
           const musicHit =
-            list.find((c) =>
-              /singer|musician|rapper|band|group|artist|songwriter|vocalist|producer|duo|dj|cantor|banda/i.test(
-                String(c?.description || '')
-              )
-            ) || list[0];
+            list.find(
+              (c) =>
+                String(c?.label || '').trim().toLowerCase() === normClean &&
+                isMusicDesc(String(c?.description || ''))
+            ) ||
+            list.find((c) => isMusicDesc(String(c?.description || ''))) ||
+            list.find((c) => String(c?.label || '').trim().toLowerCase() === normClean);
           if (musicHit?.id) qid = String(musicHit.id);
         }
       }

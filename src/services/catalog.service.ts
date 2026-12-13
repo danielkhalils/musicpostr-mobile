@@ -1212,7 +1212,7 @@ export async function getArtistAwardsFromSupabase(
       }
     }
 
-    if (artistName) {
+    if (albumIdToTitle.size === 0 && artistName) {
       const { data: byName } = await supabase
         .from('albums')
         .select('id, title')

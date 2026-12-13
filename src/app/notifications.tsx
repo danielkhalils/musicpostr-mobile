@@ -81,14 +81,14 @@ export default function NotificationsScreen() {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
 
-  const loadNotifications = useCallback(async () => {
+  const loadNotifications = useCallback(async (forceRefresh = false) => {
     if (!user?.id) {
       setNotifications([]);
       setLoading(false);
       return;
     }
     try {
-      const list = await fetchUserNotifications(user.id, profile);
+      const list = await fetchUserNotifications(user.id, profile, { forceRefresh });
       setNotifications(list);
     } finally {
       setLoading(false);
@@ -96,12 +96,11 @@ export default function NotificationsScreen() {
   }, [user?.id, profile]);
 
   useEffect(() => {
-    void loadNotifications();
     const unsubNotif = AppEvents.on('musicpostr:notifications-updated', () => {
-      void loadNotifications();
+      void loadNotifications(true);
     });
     const unsubSettings = AppEvents.on('musicpostr:settings-updated', () => {
-      void loadNotifications();
+      void loadNotifications(true);
     });
     return () => {
       unsubNotif();
@@ -111,13 +110,13 @@ export default function NotificationsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void loadNotifications();
+      void loadNotifications(false);
     }, [loadNotifications])
   );
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await loadNotifications();
+    await loadNotifications(true);
     setRefreshing(false);
   }, [loadNotifications]);
 
@@ -293,6 +292,13 @@ export default function NotificationsScreen() {
           largeIcon: <Disc size={18} color={colors.primary} />,
           color: colors.primary,
           softBg: `${colors.primary}1A`,
+        };
+      case 'award':
+        return {
+          icon: <Trophy size={11} color="#fff" />,
+          largeIcon: <Trophy size={18} color="#eab308" />,
+          color: '#eab308',
+          softBg: 'rgba(234, 179, 8, 0.16)',
         };
       case 'followed_list':
         return {

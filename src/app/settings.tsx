@@ -14,6 +14,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useSettings } from '@/context/SettingsContext';
 import { useAppTheme } from '@/context/ThemeContext';
+import { showDynamicToast } from '@/context/ToastContext';
 import { useKeyboardHeight } from '@/hooks/use-keyboard-height';
 import { signInWithOAuthProvider } from '@/services/auth.service';
 import {
@@ -491,39 +492,27 @@ export default function SettingsScreen() {
   };
 
   /**
-   * Confirma o salvamento e retorna para a tela anterior (Hub de configurações ou tela anterior na pilha).
+   * Confirma o salvamento com toast estilo Dynamic Island e retorna para a tela anterior.
    */
   const confirmSaveAndGoBack = (message?: string) => {
     const finalMsg = message ? tr(message) : t('common.savedMessage');
     triggerHaptic(15);
+    showToast(finalMsg);
+    showDynamicToast({
+      title: t('common.savedTitle'),
+      subtitle: finalMsg,
+      type: 'success',
+    });
 
-    const navigateBack = () => {
-      showToast(finalMsg);
-      if (openedDirectlySection && activeSection === openedDirectlySection) {
-        safeGoBack('/(tabs)/profile');
-      } else if (activeSection !== 'hub') {
-        setTransitionDirection(-1);
-        setErrorMessage(null);
-        setActiveSection('hub');
-      } else {
-        safeGoBack('/(tabs)/profile');
-      }
-    };
-
-    if (Platform.OS === 'web') {
-      if (typeof window !== 'undefined') {
-        window.alert(`${t('common.savedTitle')}\n\n${finalMsg}`);
-      }
-      navigateBack();
-      return;
+    if (openedDirectlySection && activeSection === openedDirectlySection) {
+      safeGoBack('/(tabs)/profile');
+    } else if (activeSection !== 'hub') {
+      setTransitionDirection(-1);
+      setErrorMessage(null);
+      setActiveSection('hub');
+    } else {
+      safeGoBack('/(tabs)/profile');
     }
-
-    Alert.alert(t('common.savedTitle'), finalMsg, [
-      {
-        text: t('common.ok'),
-        onPress: navigateBack,
-      },
-    ]);
   };
 
   const handleUploadProfilePhoto = async (

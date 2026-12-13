@@ -1,5 +1,6 @@
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
+import { showDynamicToast } from '@/context/ToastContext';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as MediaLibrary from 'expo-media-library';
@@ -276,11 +277,16 @@ export function ShareableReviewCard({
     setExportingAction(action);
 
     try {
+      const exportWidth = 1080;
+      const exportHeight = isStory ? 1920 : 1350;
+
       if (action === 'save') {
         if (Platform.OS === 'web') {
           const dataUri = await captureRef(cardRef as any, {
             format: 'png',
             quality: 1,
+            width: exportWidth,
+            height: exportHeight,
             result: 'data-uri',
           });
           if (typeof document !== 'undefined') {
@@ -298,32 +304,38 @@ export function ShareableReviewCard({
 
         const permission = await MediaLibrary.requestPermissionsAsync(true, ['photo']);
         if (!permission.granted) {
-          Alert.alert(
-            'Permissão necessária',
-            'Permita o acesso à galeria nas configurações do dispositivo para salvar a imagem.'
-          );
+          showDynamicToast({
+            title: tr('Permissão necessária'),
+            subtitle: tr('Permita o acesso à galeria para salvar a imagem.'),
+            type: 'warning',
+          });
           return;
         }
 
         const uri = await captureRef(cardRef as any, {
           format: 'png',
           quality: 1,
+          width: exportWidth,
+          height: exportHeight,
           result: 'tmpfile',
         });
 
         await MediaLibrary.Asset.create(uri);
         setSavedToGallery(true);
         setTimeout(() => setSavedToGallery(false), 2500);
-        Alert.alert(
-          'Imagem salva!',
-          'O card foi salvo diretamente na sua galeria.'
-        );
+        showDynamicToast({
+          title: tr('Imagem salva!'),
+          subtitle: tr('O card em HD foi salvo na sua galeria.'),
+          type: 'success',
+        });
         return;
       }
 
       const uri = await captureRef(cardRef as any, {
         format: 'png',
         quality: 1,
+        width: exportWidth,
+        height: exportHeight,
         result: 'tmpfile',
       });
 
@@ -531,7 +543,7 @@ export function ShareableReviewCard({
                           uri={userAvatar}
                           style={styles.stickerAvatar}
                           fallbackType="artist"
-                          quality="low"
+                          quality="high"
                         />
                       </View>
                     </LinearGradient>
@@ -589,8 +601,8 @@ export function ShareableReviewCard({
                     <ScoreGaugeRing
                       rating={rating}
                       color={scoreColor}
-                      size={38}
-                      strokeWidth={3.8}
+                      size={30}
+                      strokeWidth={3.2}
                     />
                   ) : isFavorite ? (
                     <View
@@ -850,11 +862,11 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   captureCanvasStory: {
-    width: 172,
+    width: 210,
     aspectRatio: 9 / 16,
   },
   captureCanvasPost: {
-    width: 196,
+    width: 224,
     aspectRatio: 4 / 5,
   },
   canvasInner: {
@@ -862,12 +874,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   canvasInnerStory: {
-    paddingHorizontal: 9,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
   },
   canvasInnerPost: {
-    paddingHorizontal: 10,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
   },
   topBrandWrap: {
     alignItems: 'center',
@@ -876,12 +888,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
+    gap: 4,
     backgroundColor: '#09090d',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.28)',
-    paddingHorizontal: 9,
-    paddingVertical: 3.5,
+    borderColor: 'rgba(255, 255, 255, 0.24)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
     borderRadius: 999,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 2 },
@@ -890,31 +902,32 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   watermarkLogo: {
-    width: 11,
-    height: 11,
+    width: 10,
+    height: 10,
   },
   brand: {
-    fontSize: 8,
+    fontSize: 7.2,
     fontWeight: '900',
-    letterSpacing: 1.5,
+    letterSpacing: 1.4,
     color: '#ffffff',
   },
   stickerOuterWrap: {
-    width: '100%',
+    width: '86%',
+    alignSelf: 'center',
     position: 'relative',
   },
   stickerCard: {
     width: '100%',
-    borderRadius: 13,
+    borderRadius: 12,
     borderWidth: 1,
     paddingHorizontal: 8,
-    paddingVertical: 8,
-    gap: 6,
+    paddingVertical: 7,
+    gap: 5,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.34,
-    shadowRadius: 16,
-    elevation: 14,
+    shadowOpacity: 0.32,
+    shadowRadius: 14,
+    elevation: 12,
   },
   stickerHeaderRow: {
     flexDirection: 'row',
@@ -930,10 +943,10 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   stickerAvatarRing: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    padding: 1.5,
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
+    padding: 1.2,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -958,13 +971,13 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   stickerUsername: {
-    fontSize: 8.5,
+    fontSize: 7.6,
     fontWeight: '800',
     color: '#111827',
     flexShrink: 1,
   },
   stickerTimeLabel: {
-    fontSize: 7.5,
+    fontSize: 6.8,
     fontWeight: '500',
     color: '#6b7280',
   },
@@ -986,9 +999,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   stickerCoverWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 7,
+    width: 34,
+    height: 34,
+    borderRadius: 6,
     overflow: 'hidden',
     backgroundColor: '#e5e7eb',
     shadowColor: '#000000',
@@ -1011,17 +1024,17 @@ const styles = StyleSheet.create({
     gap: 1.5,
   },
   stickerTitle: {
-    fontSize: 8.8,
+    fontSize: 8,
     fontWeight: '900',
     color: '#111827',
-    lineHeight: 11,
+    lineHeight: 10,
     letterSpacing: -0.2,
   },
   stickerSubtitle: {
-    fontSize: 7.5,
+    fontSize: 6.8,
     fontWeight: '600',
     color: '#4b5563',
-    lineHeight: 9.5,
+    lineHeight: 8.8,
   },
   stickerFavTrack: {
     alignSelf: 'flex-start',
@@ -1029,10 +1042,10 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
   },
   stickerActivityCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 3,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2.5,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,

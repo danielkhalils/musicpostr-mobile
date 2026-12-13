@@ -2,12 +2,14 @@ import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { HeaderVisibilityProvider } from '@/context/HeaderVisibilityContext';
 import { SettingsProvider, useSettings } from '@/context/SettingsContext';
 import { AppThemeProvider, useAppTheme } from '@/context/ThemeContext';
+import { ToastProvider } from '@/context/ToastContext';
+import { AppSplashScreen } from '@/components/AppSplashOverlay';
 import { router, Stack, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { useEffect } from 'react';
-import { ActivityIndicator, LogBox, View } from 'react-native';
+import { LogBox, View } from 'react-native';
 
 LogBox.ignoreLogs([
   'ImageBackground is deprecated and will be removed in a future release.',
@@ -58,27 +60,19 @@ function RootNavigator() {
     SystemUI.setBackgroundColorAsync(colors.background).catch(() => { });
   }, [colors.background]);
 
-  // Enquanto o Supabase verifica se há um usuário salvo no celular, mostra o loading
-  if (isLoading) {
-    return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.background }}>
-        <ActivityIndicator size="large" color={colors.primary} />
-      </View>
-    );
-  }
-
   return (
-    <>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: colors.background },
-          animation: settings.reduceMotion ? 'none' : 'slide_from_right',
-          animationDuration: settings.reduceMotion ? 0 : 220,
-          gestureEnabled: true,
-        }}
-      >
+      {!isLoading && (
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            contentStyle: { backgroundColor: colors.background },
+            animation: settings.reduceMotion ? 'none' : 'slide_from_right',
+            animationDuration: settings.reduceMotion ? 0 : 220,
+            gestureEnabled: true,
+          }}
+        >
         <Stack.Protected guard={isAuthenticated} redirectTo="login">
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="notifications" options={{ headerShown: false }} />
@@ -139,7 +133,9 @@ function RootNavigator() {
           }}
         />
       </Stack>
-    </>
+      )}
+      <AppSplashScreen visible={isLoading} />
+    </View>
   );
 }
 
@@ -149,7 +145,9 @@ export default function RootLayout() {
       <HeaderVisibilityProvider>
         <AuthProvider>
           <SettingsProvider>
-            <RootNavigator />
+            <ToastProvider>
+              <RootNavigator />
+            </ToastProvider>
           </SettingsProvider>
         </AuthProvider>
       </HeaderVisibilityProvider>

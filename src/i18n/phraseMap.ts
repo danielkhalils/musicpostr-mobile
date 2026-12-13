@@ -1170,6 +1170,18 @@ const PHRASE_MAP: Record<string, Pair> = {
   'Site Oficial': { en: 'Official Website', es: 'Sitio Oficial' },
   'Presente': { en: 'Present', es: 'Presente' },
   'Buscando resultados...': { en: 'Searching results...', es: 'Buscando resultados...' },
+  'Ver todos': { en: 'See all', es: 'Ver todos' },
+  'Ocultar todos': { en: 'Hide all', es: 'Ocultar todos' },
+  'Mostrar premiações': { en: 'Show awards', es: 'Mostrar premios' },
+  'Ouvintes Mensais': { en: 'Monthly Listeners', es: 'Oyentes Mensuales' },
+  'Perfil Verificado': { en: 'Verified Profile', es: 'Perfil Verificado' },
+  'SUPERFÃ': { en: 'SUPERFAN', es: 'SUPERFAN' },
+  'Você agora é Superfã!': { en: 'You are now a Superfan!', es: '¡Ahora eres Superfan!' },
+  'Avaliação publicada': { en: 'Review published', es: 'Reseña publicada' },
+  'Avaliação atualizada': { en: 'Review updated', es: 'Reseña actualizada' },
+  'Avaliação removida': { en: 'Review removed', es: 'Reseña eliminada' },
+  'Adicionado à lista': { en: 'Added to list', es: 'Añadido a la lista' },
+  'Lista criada': { en: 'List created', es: 'Lista creada' },
 };
 
 interface PatternRule {

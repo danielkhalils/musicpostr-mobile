@@ -60,16 +60,15 @@ export default function IdolsScreen() {
   }, [isVisiting, username, user]);
 
   useEffect(() => {
-    loadArtists();
     const unsubscribe = subscribeAlbumsUpdated(() => {
-      loadArtists();
+      void loadArtists();
     });
     return unsubscribe;
   }, [loadArtists]);
 
   useFocusEffect(
     useCallback(() => {
-      loadArtists();
+      void loadArtists();
     }, [loadArtists])
   );
 

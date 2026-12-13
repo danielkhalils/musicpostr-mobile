@@ -187,8 +187,19 @@ export function ProfileView({
   );
   const [isSubmittingReport, setIsSubmittingReport] = useState(false);
 
-  // Carrega os dados reais do Supabase
-  const loadProfileData = useCallback(async () => {
+  const profileLoadingRef = useRef(false);
+  const lastProfileFetchAtRef = useRef(0);
+  const profileDirtyRef = useRef(true);
+
+  // Carrega os dados reais do Supabase (com dedupe + throttle para evitar 16 queries simultâneas)
+  const loadProfileData = useCallback(async (force = false) => {
+    if (profileLoadingRef.current) return;
+    const now = Date.now();
+    if (!force && !profileDirtyRef.current && now - lastProfileFetchAtRef.current < 15_000) {
+      return;
+    }
+    profileLoadingRef.current = true;
+    profileDirtyRef.current = false;
     try {
       const computeLiveStats = (
         userRevs: MyReviewRecord[],
@@ -340,27 +351,33 @@ export function ProfileView({
     } catch (err) {
       console.warn('[ProfileView] Erro ao carregar perfil do Supabase:', err);
     } finally {
+      lastProfileFetchAtRef.current = Date.now();
+      profileLoadingRef.current = false;
       setIsInitialLoading(false);
     }
   }, [isVisiting, visitingUsername, user, authProfile]);
 
   useEffect(() => {
-    loadProfileData();
+    profileDirtyRef.current = true;
+  }, [isVisiting, visitingUsername, user?.id]);
+
+  useEffect(() => {
     const unsubscribe = subscribeAlbumsUpdated(() => {
-      loadProfileData();
+      profileDirtyRef.current = true;
+      void loadProfileData(true);
     });
     return unsubscribe;
   }, [loadProfileData]);
 
   useFocusEffect(
     useCallback(() => {
-      loadProfileData();
+      void loadProfileData(false);
     }, [loadProfileData])
   );
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await Promise.all([refreshProfile(), loadProfileData()]);
+    await Promise.all([refreshProfile(), loadProfileData(true)]);
     setRefreshing(false);
   };
 

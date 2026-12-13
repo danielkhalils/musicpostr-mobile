@@ -1741,59 +1741,84 @@ function normalizeCountryName(areaName?: string, countryCode?: string): string {
   return area || code || '';
 }
 
+const deezerLabelCache = new Map<string, string>();
+const inflightDeezerLabel = new Map<string, Promise<string>>();
+
 export async function fetchOfficialArtistLabelFromDeezer(artistName: string): Promise<string> {
   const q = artistName.trim();
   if (!q) return '';
-  try {
-    // 1. Localiza o perfil oficial exato do artista no Deezer
-    const artistRes = await fetch(
-      `https://api.deezer.com/search/artist?q=${encodeURIComponent(q)}&limit=10`
-    );
-    if (!artistRes.ok) return '';
-    const artistJson = await artistRes.json();
-    const candidates: any[] = Array.isArray(artistJson?.data) ? artistJson.data : [];
-    const exactArtist =
-      candidates.find((c) => String(c?.name || '').trim().toLowerCase() === q.toLowerCase()) ||
-      candidates[0];
-    if (!exactArtist?.id) return '';
+  const key = q.toLowerCase();
+  if (deezerLabelCache.has(key)) return deezerLabelCache.get(key)!;
+  const pending = inflightDeezerLabel.get(key);
+  if (pending) return pending;
 
-    // 2. Busca os álbuns oficiais do próprio artista e ordena pelo lançamento mais recente
-    const albumsRes = await fetch(
-      `https://api.deezer.com/artist/${encodeURIComponent(String(exactArtist.id))}/albums?limit=25`
-    );
-    if (!albumsRes.ok) return '';
-    const albumsJson = await albumsRes.json();
-    const rawAlbums: any[] = Array.isArray(albumsJson?.data) ? albumsJson.data : [];
-    if (rawAlbums.length === 0) return '';
-
-    const studioAlbums = rawAlbums.filter((a) => a?.record_type === 'album');
-    const pool = (studioAlbums.length > 0 ? studioAlbums : rawAlbums)
-      .slice()
-      .sort((a, b) => String(b?.release_date || '').localeCompare(String(a?.release_date || '')));
-
-    for (const candidateAlbum of pool.slice(0, 3)) {
-      if (!candidateAlbum?.id) continue;
-      const albRes = await fetch(
-        `https://api.deezer.com/album/${encodeURIComponent(String(candidateAlbum.id))}`
+  const task = (async (): Promise<string> => {
+    try {
+      // 1. Localiza o perfil oficial exato do artista no Deezer
+      const artistJson = await fetchJsonWithTimeout(
+        `https://api.deezer.com/search/artist?q=${encodeURIComponent(q)}&limit=10`
       );
-      if (!albRes.ok) continue;
-      const albJson = await albRes.json();
-      const rawLabel = typeof albJson?.label === 'string' ? albJson.label.trim() : '';
-      if (
-        rawLabel &&
-        !/^(self-released|independente|not on label|unknown)$/i.test(rawLabel)
-      ) {
-        const cleaned = rawLabel
-          .split(/\s*[,;|]\s*|\s+under\s+exclusive\s+license\s+|\s+a\s+division\s+of\s+/i)[0]
-          .replace(/^[℗©(P)(C)\s0-9-]+/i, '')
-          .trim();
-        return cleaned || rawLabel;
+      const candidates: any[] = Array.isArray(artistJson?.data) ? artistJson.data : [];
+      const exactMatches = candidates.filter(
+        (c) => String(c?.name || '').trim().toLowerCase() === key
+      );
+      const exactArtist =
+        exactMatches.sort((a, b) => Number(b?.nb_fan || 0) - Number(a?.nb_fan || 0))[0] ||
+        candidates[0];
+      if (!exactArtist?.id) {
+        deezerLabelCache.set(key, '');
+        return '';
       }
+
+      // 2. Busca os álbuns oficiais do próprio artista e ordena pelo lançamento mais recente
+      const albumsJson = await fetchJsonWithTimeout(
+        `https://api.deezer.com/artist/${encodeURIComponent(String(exactArtist.id))}/albums?limit=25`
+      );
+      const rawAlbums: any[] = Array.isArray(albumsJson?.data) ? albumsJson.data : [];
+      if (rawAlbums.length === 0) {
+        deezerLabelCache.set(key, '');
+        return '';
+      }
+
+      const studioAlbums = rawAlbums.filter((a) => a?.record_type === 'album');
+      const pool = (studioAlbums.length > 0 ? studioAlbums : rawAlbums)
+        .slice()
+        .sort((a, b) => String(b?.release_date || '').localeCompare(String(a?.release_date || '')));
+
+      // Busca detalhes dos 3 lançamentos mais recentes em PARALELO (3x mais rápido)
+      const topCandidates = pool.slice(0, 3).filter((c) => Boolean(c?.id));
+      const detailList = await Promise.all(
+        topCandidates.map((c) =>
+          fetchJsonWithTimeout(`https://api.deezer.com/album/${encodeURIComponent(String(c.id))}`)
+        )
+      );
+
+      for (const albJson of detailList) {
+        const rawLabel = typeof albJson?.label === 'string' ? albJson.label.trim() : '';
+        if (
+          rawLabel &&
+          !/^(self-released|independente|not on label|unknown)$/i.test(rawLabel)
+        ) {
+          const cleaned = rawLabel
+            .split(/\s*[,;|]\s*|\s+under\s+exclusive\s+license\s+|\s+a\s+division\s+of\s+/i)[0]
+            .replace(/^[℗©(P)(C)\s0-9-]+/i, '')
+            .trim();
+          const finalLabel = cleaned || rawLabel;
+          deezerLabelCache.set(key, finalLabel);
+          return finalLabel;
+        }
+      }
+      deezerLabelCache.set(key, '');
+      return '';
+    } catch {
+      return '';
+    } finally {
+      inflightDeezerLabel.delete(key);
     }
-    return '';
-  } catch {
-    return '';
-  }
+  })();
+
+  inflightDeezerLabel.set(key, task);
+  return task;
 }
 
 function deriveAnnualActivePeriod(

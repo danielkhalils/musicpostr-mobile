@@ -115,19 +115,22 @@ export default function ArtistDetailScreen() {
   const [visibleAlbumsCount, setVisibleAlbumsCount] = useState(10);
   const [visibleEpsCount, setVisibleEpsCount] = useState(10);
   const [visibleAwardsCount, setVisibleAwardsCount] = useState(5);
+  const [awardsFilter, setAwardsFilter] = useState<'all' | 'wins' | 'nominations'>('all');
   const [isInfoModalOpen, setIsInfoModalOpen] = useState(false);
   const [isBioExpanded, setIsBioExpanded] = useState(false);
   const [artistAwards, setArtistAwards] = useState<ArtistAwardRecord[]>([]);
 
   useEffect(() => {
     let active = true;
-    if (!id) {
-      setArtistAwards([]);
-      setIsLoadingAwards(false);
+    if (!id || !artistName.trim()) {
+      if (!id) {
+        setArtistAwards([]);
+        setIsLoadingAwards(false);
+      }
       return;
     }
     setIsLoadingAwards(true);
-    getArtistAwardsFromSupabase(id, artistName || undefined)
+    getArtistAwardsFromSupabase(id, artistName.trim())
       .then((list) => {
         if (active) setArtistAwards(list);
       })
@@ -141,11 +144,26 @@ export default function ArtistDetailScreen() {
 
   useEffect(() => {
     let active = true;
-    if (!artistName || relatedArtists.length > 0) return;
-    fetchSimilarArtistsFromApi(artistName, 10).then((similar) => {
-      if (active && similar.length > 0) {
-        setRelatedArtists(similar);
-      }
+    if (!artistName || relatedArtists.length >= 10) return;
+    fetchSimilarArtistsFromApi(artistName, 14).then((similar) => {
+      if (!active || similar.length === 0) return;
+      setRelatedArtists((prev) => {
+        const seenIds = new Set(prev.map((a) => String(a.id)));
+        const seenNames = new Set(prev.map((a) => a.name.trim().toLowerCase()));
+        const selfName = artistName.trim().toLowerCase();
+        const merged = [...prev];
+        for (const item of similar) {
+          const nm = item.name.trim().toLowerCase();
+          if (nm === selfName || seenIds.has(String(item.id)) || seenNames.has(nm)) {
+            continue;
+          }
+          seenIds.add(String(item.id));
+          seenNames.add(nm);
+          merged.push(item);
+          if (merged.length >= 10) break;
+        }
+        return merged.slice(0, 10);
+      });
     });
     return () => {
       active = false;
@@ -205,6 +223,7 @@ export default function ArtistDetailScreen() {
     setVisibleAlbumsCount(10);
     setVisibleEpsCount(10);
     setVisibleAwardsCount(5);
+    setAwardsFilter('all');
     setIsLoading(true);
     setIsSyncing(false);
     setIsSyncingBio(false);
@@ -357,7 +376,18 @@ export default function ArtistDetailScreen() {
               .filter((a) => a.record_type === 'ep' || a.record_type === 'single')
               .map(toCatalog);
 
+            // Validação anti-homônimo: se já temos discografia oficial do artista selecionado,
+            // só mescla obras do Deezer se houver sobreposição de pelo menos 1 título real
+            // (evitando misturar álbuns de outro artista com o mesmo nome).
+            const dzTitleKeys = new Set(
+              deezerAlbums.map((a) => normTitleKey(a.title)).filter(Boolean)
+            );
+            const hasOverlapWithKnown = (existingList: CatalogAlbum[]) =>
+              existingList.length === 0 ||
+              existingList.some((item) => dzTitleKeys.has(normTitleKey(item.title)));
+
             setAlbums((prev) => {
+              if (!hasOverlapWithKnown(prev)) return prev;
               const merged = mergeDiscography(prev, dzOfficialAlbums, deezerIndex);
               const urls = merged
                 .slice(0, 10)
@@ -366,9 +396,10 @@ export default function ArtistDetailScreen() {
               if (urls.length > 0) Image.prefetch(urls).catch(() => {});
               return merged;
             });
-            setEpsAndSingles((prev) =>
-              mergeDiscography(prev, dzOfficialEpsAndSingles, deezerIndex)
-            );
+            setEpsAndSingles((prev) => {
+              if (!hasOverlapWithKnown(prev)) return prev;
+              return mergeDiscography(prev, dzOfficialEpsAndSingles, deezerIndex);
+            });
           })
           .catch(() => {});
       };
@@ -907,7 +938,7 @@ export default function ArtistDetailScreen() {
               <Text
                 style={[styles.statLabel, { color: colors.mutedForeground }]}
               >
-                {tr('Fãs na Comunidade')}
+                {tr('Ouvintes Mensais')}
               </Text>
             </View>
           </View>
@@ -1107,7 +1138,17 @@ export default function ArtistDetailScreen() {
           )}
 
           {/* Seção de Indicações e Premiações (todas as premiações e indicações da carreira) */}
-          {(isLoadingAwards || artistAwards.length > 0) && (
+          {(isLoadingAwards || artistAwards.length > 0) && (() => {
+            const winsCount = artistAwards.filter((a) => Boolean(a.isWinner)).length;
+            const nomsCount = artistAwards.length - winsCount;
+            const filteredArtistAwards =
+              awardsFilter === 'wins'
+                ? artistAwards.filter((a) => Boolean(a.isWinner))
+                : awardsFilter === 'nominations'
+                  ? artistAwards.filter((a) => !a.isWinner)
+                  : artistAwards;
+
+            return (
             <View style={styles.sectionBlock}>
               <View style={styles.sectionHeaderRow}>
                 <Award size={20} color={colors.amber} />
@@ -1120,54 +1161,95 @@ export default function ArtistDetailScreen() {
 
               {artistAwards.length > 0 && (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  {(() => {
-                    const winsCount = artistAwards.filter((a) => Boolean(a.isWinner)).length;
-                    const nomsCount = artistAwards.length - winsCount;
-                    return (
-                      <>
-                        {winsCount > 0 && (
-                          <View
-                            style={{
-                              flexDirection: 'row',
-                              alignItems: 'center',
-                              gap: 4,
-                              paddingHorizontal: 9,
-                              paddingVertical: 4,
-                              borderRadius: 999,
-                              backgroundColor: 'rgba(234, 179, 8, 0.16)',
-                              borderWidth: 1,
-                              borderColor: 'rgba(234, 179, 8, 0.4)',
-                            }}
-                          >
-                            <Trophy size={11} color="#eab308" />
-                            <Text style={{ fontSize: 11, fontWeight: '800', color: '#eab308' }}>
-                              {winsCount} {winsCount === 1 ? tr('Vitória') : tr('Vitórias')}
-                            </Text>
-                          </View>
-                        )}
-                        {nomsCount > 0 && (
-                          <View
-                            style={{
-                              flexDirection: 'row',
-                              alignItems: 'center',
-                              gap: 4,
-                              paddingHorizontal: 9,
-                              paddingVertical: 4,
-                              borderRadius: 999,
-                              backgroundColor: colors.card,
-                              borderWidth: 1,
-                              borderColor: colors.border,
-                            }}
-                          >
-                            <Award size={11} color={colors.mutedForeground} />
-                            <Text style={{ fontSize: 11, fontWeight: '700', color: colors.mutedForeground }}>
-                              {nomsCount} {nomsCount === 1 ? tr('Indicação') : tr('Indicações')}
-                            </Text>
-                          </View>
-                        )}
-                      </>
-                    );
-                  })()}
+                  {winsCount > 0 && (
+                    <TouchableOpacity
+                      activeOpacity={0.78}
+                      onPress={() => {
+                        setAwardsFilter((prev) => (prev === 'wins' ? 'all' : 'wins'));
+                        setVisibleAwardsCount(5);
+                      }}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 4,
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: 999,
+                        backgroundColor:
+                          awardsFilter === 'wins'
+                            ? '#eab308'
+                            : 'rgba(234, 179, 8, 0.16)',
+                        borderWidth: 1,
+                        borderColor:
+                          awardsFilter === 'wins'
+                            ? '#eab308'
+                            : 'rgba(234, 179, 8, 0.4)',
+                      }}
+                    >
+                      <Trophy
+                        size={11}
+                        color={awardsFilter === 'wins' ? '#18181b' : '#eab308'}
+                      />
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: '800',
+                          color: awardsFilter === 'wins' ? '#18181b' : '#eab308',
+                        }}
+                      >
+                        {winsCount} {winsCount === 1 ? tr('Vitória') : tr('Vitórias')}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                  {nomsCount > 0 && (
+                    <TouchableOpacity
+                      activeOpacity={0.78}
+                      onPress={() => {
+                        setAwardsFilter((prev) =>
+                          prev === 'nominations' ? 'all' : 'nominations'
+                        );
+                        setVisibleAwardsCount(5);
+                      }}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 4,
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: 999,
+                        backgroundColor:
+                          awardsFilter === 'nominations'
+                            ? colors.primary
+                            : colors.card,
+                        borderWidth: 1,
+                        borderColor:
+                          awardsFilter === 'nominations'
+                            ? colors.primary
+                            : colors.border,
+                      }}
+                    >
+                      <Award
+                        size={11}
+                        color={
+                          awardsFilter === 'nominations'
+                            ? '#ffffff'
+                            : colors.mutedForeground
+                        }
+                      />
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: '800',
+                          color:
+                            awardsFilter === 'nominations'
+                              ? '#ffffff'
+                              : colors.mutedForeground,
+                        }}
+                      >
+                        {nomsCount} {nomsCount === 1 ? tr('Indicação') : tr('Indicações')}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
               )}
 
@@ -1194,7 +1276,7 @@ export default function ArtistDetailScreen() {
               ) : (
                 <>
                   <View style={{ gap: 10 }}>
-                    {artistAwards.slice(0, visibleAwardsCount).map((aw) => {
+                    {filteredArtistAwards.slice(0, visibleAwardsCount).map((aw) => {
                       const isWinner = Boolean(aw.isWinner);
                       return (
                         <View
@@ -1287,31 +1369,49 @@ export default function ArtistDetailScreen() {
                     })}
                   </View>
 
-                  {artistAwards.length > 5 && (
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      {visibleAwardsCount < artistAwards.length && (
+                  {filteredArtistAwards.length > 5 && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      {visibleAwardsCount < filteredArtistAwards.length && (
                         <TouchableOpacity
                           onPress={() =>
                             setVisibleAwardsCount((prev) =>
-                              Math.min(artistAwards.length, prev + 5)
+                              Math.min(filteredArtistAwards.length, prev + 5)
                             )
                           }
                           style={[
                             styles.loadMoreBtn,
                             {
-                              flex: 1,
-                              backgroundColor: colors.card,
-                              borderColor: colors.border,
+                              flexGrow: 1,
+                              backgroundColor: `${colors.primary}14`,
+                              borderColor: `${colors.primary}38`,
                             },
                           ]}
                           activeOpacity={0.8}
                         >
-                          <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.primary }}>
+                          <Text style={{ fontSize: 12, fontWeight: '800', color: colors.primary }}>
                             {tr(
-                              `Ver mais (+${Math.min(5, artistAwards.length - visibleAwardsCount)})`
+                              `Ver mais (+${Math.min(5, filteredArtistAwards.length - visibleAwardsCount)})`
                             )}
                           </Text>
-                          <ChevronDown size={15} color={colors.primary} />
+                          <ChevronDown size={14} color={colors.primary} />
+                        </TouchableOpacity>
+                      )}
+                      {visibleAwardsCount < filteredArtistAwards.length && (
+                        <TouchableOpacity
+                          onPress={() => setVisibleAwardsCount(filteredArtistAwards.length)}
+                          style={[
+                            styles.loadMoreBtn,
+                            {
+                              backgroundColor: colors.card,
+                              borderColor: colors.border,
+                              paddingHorizontal: 14,
+                            },
+                          ]}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={{ fontSize: 12, fontWeight: '800', color: colors.foreground }}>
+                            {tr('Ver todos')}
+                          </Text>
                         </TouchableOpacity>
                       )}
                       {visibleAwardsCount > 5 && (
@@ -1320,15 +1420,16 @@ export default function ArtistDetailScreen() {
                           style={[
                             styles.loadMoreBtn,
                             {
-                              flex: visibleAwardsCount < artistAwards.length ? 0.65 : 1,
+                              flexGrow: visibleAwardsCount < filteredArtistAwards.length ? 0 : 1,
                               backgroundColor: colors.secondary,
                               borderColor: colors.border,
+                              paddingHorizontal: 14,
                             },
                           ]}
                           activeOpacity={0.8}
                         >
-                          <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.foreground }}>
-                            {tr('Ver menos')}
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: colors.mutedForeground }}>
+                            {tr('Ocultar todos')}
                           </Text>
                         </TouchableOpacity>
                       )}
@@ -1337,7 +1438,8 @@ export default function ArtistDetailScreen() {
                 </>
               )}
             </View>
-          )}
+            );
+          })()}
 
           {/* Seção de Artistas Parecidos */}
           {relatedArtists.length > 0 && (
@@ -1470,11 +1572,38 @@ export default function ArtistDetailScreen() {
                       <Check size={9} color="#fff" strokeWidth={3.5} />
                     </View>
                   </View>
-                  <Text
-                    style={{ fontSize: 11, color: colors.mutedForeground }}
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: 6,
+                      marginTop: 2,
+                    }}
                   >
-                    {tr('Perfil Verificado •')} {tr(artistGenre)}
-                  </Text>
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '700',
+                        color: colors.primary,
+                      }}
+                    >
+                      {tr('Perfil Verificado')}
+                    </Text>
+                    <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
+                      •
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '600',
+                        color: colors.mutedForeground,
+                      }}
+                      numberOfLines={1}
+                    >
+                      {tr(artistGenre || 'Música')}
+                    </Text>
+                  </View>
                 </View>
               </View>
 

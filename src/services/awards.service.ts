@@ -10,6 +10,18 @@ export const WIKI_IMAGE_HEADERS = {
   'User-Agent': 'MusicpostrMobile/1.0 (https://musicpostr.app)',
 };
 
+async function fetchWikiWithTimeout(url: string, timeoutMs = 6500): Promise<Response | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { headers: WIKI_HEADERS, signal: controller.signal });
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const awardLogoCache = new Map<string, string | null>();
 const inflightAwardLogo = new Map<string, Promise<string | null>>();
 const artistAwardsCache = new Map<string, ArtistAwardRecord[]>();
@@ -704,13 +716,13 @@ async function resolveCommonsThumbUrl(fileName: string): Promise<string | null> 
   const cleanName = fileName.replace(/^File:/i, '').trim();
   if (!cleanName) return null;
   try {
-    const res = await fetch(
+    const res = await fetchWikiWithTimeout(
       `https://commons.wikimedia.org/w/api.php?action=query&titles=${encodeURIComponent(
         `File:${cleanName}`
       )}&prop=imageinfo&iiprop=url&iiurlwidth=240&format=json&origin=*`,
-      { headers: WIKI_HEADERS }
+      5500
     );
-    if (!res.ok) return null;
+    if (!res || !res.ok) return null;
     const json = await res.json();
     const pages = json?.query?.pages || {};
     const firstPage: any = Object.values(pages)[0];
@@ -732,14 +744,20 @@ async function fetchAwardLogoFromWikiTitle(
   wikiSite: 'en' | 'pt' | 'es' = 'en'
 ): Promise<string | null> {
   try {
-    // 1. Propriedade oficial P154 (logo image) ou P18 (image) no Wikidata no site correto
-    const wdRes = await fetch(
-      `https://www.wikidata.org/w/api.php?action=wbgetentities&sites=${wikiSite}wiki&titles=${encodeURIComponent(
-        wikiTitle
-      )}&props=claims&format=json&origin=*`,
-      { headers: WIKI_HEADERS }
-    );
-    if (wdRes.ok) {
+    const [wdRes, sumRes] = await Promise.all([
+      fetchWikiWithTimeout(
+        `https://www.wikidata.org/w/api.php?action=wbgetentities&sites=${wikiSite}wiki&titles=${encodeURIComponent(
+          wikiTitle
+        )}&props=claims&format=json&origin=*`,
+        5500
+      ),
+      fetchWikiWithTimeout(
+        `https://${wikiSite}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiTitle)}`,
+        5500
+      ),
+    ]);
+
+    if (wdRes && wdRes.ok) {
       const wdJson = await wdRes.json();
       const entity: any = Object.values(wdJson?.entities || {})[0];
       const p154 = entity?.claims?.P154?.[0]?.mainsnak?.datavalue?.value;
@@ -754,12 +772,7 @@ async function fetchAwardLogoFromWikiTitle(
       }
     }
 
-    // 2. Fallback para a imagem oficial do resumo da Wikipedia (no site da premiação)
-    const sumRes = await fetch(
-      `https://${wikiSite}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiTitle)}`,
-      { headers: WIKI_HEADERS }
-    );
-    if (sumRes.ok) {
+    if (sumRes && sumRes.ok) {
       const sumJson = await sumRes.json();
       const src = sumJson?.thumbnail?.source ? String(sumJson.thumbnail.source) : '';
       if (isUsableRasterImageUrl(src)) {
@@ -776,13 +789,13 @@ async function searchCommonsLogoByCeremonyName(ceremonyName: string): Promise<st
   try {
     const clean = ceremonyName.replace(/[()]/g, '').trim();
     if (!clean) return null;
-    const res = await fetch(
+    const res = await fetchWikiWithTimeout(
       `https://commons.wikimedia.org/w/api.php?action=query&list=search&srnamespace=6&srsearch=${encodeURIComponent(
         `"${clean}" logo`
       )}&srlimit=3&format=json&origin=*`,
-      { headers: WIKI_HEADERS }
+      5500
     );
-    if (!res.ok) return null;
+    if (!res || !res.ok) return null;
     const json = await res.json();
     const hits: any[] = Array.isArray(json?.query?.search) ? json.query.search : [];
     for (const hit of hits) {
@@ -1566,13 +1579,13 @@ async function searchWikipediaPageTitle(
   predicate: (title: string, snippet: string) => boolean
 ): Promise<string | null> {
   try {
-    const res = await fetch(
+    const res = await fetchWikiWithTimeout(
       `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
         query
       )}&srlimit=8&format=json&origin=*`,
-      { headers: WIKI_HEADERS }
+      6500
     );
-    if (!res.ok) return null;
+    if (!res || !res.ok) return null;
     const json = await res.json();
     const hits: { title: string; snippet: string }[] = (json?.query?.search || []).map((h: any) => ({
       title: String(h.title || ''),
@@ -1587,13 +1600,13 @@ async function searchWikipediaPageTitle(
 
 async function fetchWikipediaWikitext(lang: 'en' | 'pt' | 'es', title: string): Promise<string> {
   try {
-    const res = await fetch(
+    const res = await fetchWikiWithTimeout(
       `https://${lang}.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(
         title
       )}&prop=wikitext&format=json&formatversion=2&redirects=1&origin=*`,
-      { headers: WIKI_HEADERS }
+      7500
     );
-    if (!res.ok) return '';
+    if (!res || !res.ok) return '';
     const json = await res.json();
     return String(json?.parse?.wikitext || '');
   } catch {

@@ -11,6 +11,7 @@ import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
 import { useAuth } from '@/context/AuthContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
+import { useToast } from '@/context/ToastContext';
 import {
   addAlbumToUserListInSupabase,
   createUserListInSupabase,
@@ -121,6 +122,7 @@ export default function AlbumDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { colors, isDark } = useAppTheme();
   const { settings, t, tr } = useSettings();
+  const { showToast } = useToast();
   const { user, profile: authProfile } = useAuth();
   const insets = useSafeAreaInsets();
   const { mode: cardMode } = useActivityCardMode();
@@ -128,6 +130,7 @@ export default function AlbumDetailScreen() {
   const [album, setAlbum] = useState<CatalogAlbum | null>(null);
   const [awards, setAwards] = useState<AlbumAward[]>([]);
   const [visibleAwardsCount, setVisibleAwardsCount] = useState<number>(5);
+  const [awardsFilter, setAwardsFilter] = useState<'all' | 'wins' | 'nominations'>('all');
   const [isLoadingAwards, setIsLoadingAwards] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isLoadingTracks, setIsLoadingTracks] = useState<boolean>(false);
@@ -276,15 +279,14 @@ export default function AlbumDetailScreen() {
     setIsLoadingTracks(false);
 
     const loadAlbum = async () => {
-      const [dbAlbum, dbAwards, isFav] = await Promise.all([
+      const [dbAlbum, isFav] = await Promise.all([
         getAlbumFromSupabase(id, user?.id),
-        getAlbumAwardsFromSupabase(id),
         user ? isAlbumFavoritedInSupabase(user.id, id) : Promise.resolve(false),
       ]);
 
       if (!isMounted) return;
-      setAwards(dbAwards);
       setVisibleAwardsCount(5);
+      setAwardsFilter('all');
 
       if (dbAlbum) {
         const enriched: CatalogAlbum = { ...dbAlbum, isFavorite: isFav };
@@ -392,10 +394,11 @@ export default function AlbumDetailScreen() {
       });
 
       if (error || !created) {
-        Alert.alert(
-          'Erro ao publicar avaliação',
-          error || 'Não foi possível salvar sua avaliação no Supabase. Tente novamente.'
-        );
+        showToast({
+          title: tr('Erro ao publicar avaliação'),
+          subtitle: error || tr('Tente novamente em instantes.'),
+          type: 'error',
+        });
         return;
       }
 
@@ -440,6 +443,11 @@ export default function AlbumDetailScreen() {
       setFavoriteTrack(created.favoriteTrack || '');
       setPostSuccess(true);
       setIsReviewModalOpen(false);
+      showToast({
+        title: isEdited ? tr('Avaliação atualizada') : tr('Avaliação publicada'),
+        subtitle: `${album.title} • ${formatRating(chosenRating)}`,
+        type: 'success',
+      });
     } finally {
       setIsSubmittingReview(false);
     }
@@ -451,10 +459,11 @@ export default function AlbumDetailScreen() {
     try {
       const ok = await deleteReviewFromSupabase(currentUserReview.id, user.id);
       if (!ok) {
-        Alert.alert(
-          'Erro ao excluir avaliação',
-          'Não foi possível excluir sua avaliação. Tente novamente.'
-        );
+        showToast({
+          title: tr('Erro ao excluir avaliação'),
+          subtitle: tr('Tente novamente em instantes.'),
+          type: 'error',
+        });
         return;
       }
 
@@ -578,16 +587,18 @@ export default function AlbumDetailScreen() {
         const freshLists = await getUserListsFromSupabase({ userId: user.id });
         setUserLists(freshLists);
         notifyCatalogUpdated();
-        setListSuccessMessage(`Adicionado à lista "${listTitle}"!`);
-        setTimeout(() => {
-          setListSuccessMessage(null);
-          setIsListModalOpen(false);
-        }, 1400);
+        setIsListModalOpen(false);
+        showToast({
+          title: tr('Adicionado à lista'),
+          subtitle: `${album.title} • ${listTitle}`,
+          type: 'success',
+        });
       } else {
-        Alert.alert(
-          'Erro ao salvar na lista',
-          'Não foi possível adicionar este álbum à lista. Tente novamente.'
-        );
+        showToast({
+          title: tr('Erro ao salvar na lista'),
+          subtitle: tr('Tente novamente em instantes.'),
+          type: 'error',
+        });
       }
     } finally {
       setSavingListId(null);
@@ -604,21 +615,24 @@ export default function AlbumDetailScreen() {
         `Lista criada a partir de ${album.title}`
       );
       if (created) {
+        const createdTitle = newCustomListTitle.trim();
         await addAlbumToUserListInSupabase(created.id, album);
         const freshLists = await getUserListsFromSupabase({ userId: user.id });
         setUserLists(freshLists);
         notifyCatalogUpdated();
         setNewCustomListTitle('');
-        setListSuccessMessage('Lista criada e álbum adicionado!');
-        setTimeout(() => {
-          setListSuccessMessage(null);
-          setIsListModalOpen(false);
-        }, 1400);
+        setIsListModalOpen(false);
+        showToast({
+          title: tr('Lista criada'),
+          subtitle: `${album.title} • ${createdTitle}`,
+          type: 'success',
+        });
       } else {
-        Alert.alert(
-          'Erro ao criar lista',
-          'Não foi possível criar a lista. Tente novamente.'
-        );
+        showToast({
+          title: tr('Erro ao criar lista'),
+          subtitle: tr('Tente novamente em instantes.'),
+          type: 'error',
+        });
       }
     } finally {
       setIsCreatingList(false);
@@ -1465,58 +1479,103 @@ export default function AlbumDetailScreen() {
             {tr('Reconhecimento oficial e cerimônias de premiação da indústria da música.')}
           </Text>
 
-          {awards.length > 0 && (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-              {(() => {
-                const winsCount = awards.filter((a) => a.result === 'winner' || a.isWinner).length;
-                const nomsCount = awards.length - winsCount;
-                return (
-                  <>
-                    {winsCount > 0 && (
-                      <View
-                        style={{
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 4,
-                          paddingHorizontal: 9,
-                          paddingVertical: 4,
-                          borderRadius: 999,
-                          backgroundColor: 'rgba(234, 179, 8, 0.16)',
-                          borderWidth: 1,
-                          borderColor: 'rgba(234, 179, 8, 0.4)',
-                        }}
-                      >
-                        <Trophy size={11} color="#eab308" />
-                        <Text style={{ fontSize: 11, fontWeight: '800', color: '#eab308' }}>
-                          {winsCount} {winsCount === 1 ? tr('Vitória') : tr('Vitórias')}
-                        </Text>
-                      </View>
-                    )}
-                    {nomsCount > 0 && (
-                      <View
-                        style={{
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 4,
-                          paddingHorizontal: 9,
-                          paddingVertical: 4,
-                          borderRadius: 999,
-                          backgroundColor: colors.secondary,
-                          borderWidth: 1,
-                          borderColor: colors.border,
-                        }}
-                      >
-                        <Award size={11} color={colors.mutedForeground} />
-                        <Text style={{ fontSize: 11, fontWeight: '700', color: colors.mutedForeground }}>
-                          {nomsCount} {nomsCount === 1 ? tr('Indicação') : tr('Indicações')}
-                        </Text>
-                      </View>
-                    )}
-                  </>
-                );
-              })()}
-            </View>
-          )}
+          {awards.length > 0 && (() => {
+            const winsCount = awards.filter((a) => a.result === 'winner' || a.isWinner).length;
+            const nomsCount = awards.length - winsCount;
+            return (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+                {winsCount > 0 && (
+                  <TouchableOpacity
+                    activeOpacity={0.78}
+                    onPress={() => {
+                      setAwardsFilter((prev) => (prev === 'wins' ? 'all' : 'wins'));
+                      setVisibleAwardsCount(5);
+                    }}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 999,
+                      backgroundColor:
+                        awardsFilter === 'wins'
+                          ? '#eab308'
+                          : 'rgba(234, 179, 8, 0.16)',
+                      borderWidth: 1,
+                      borderColor:
+                        awardsFilter === 'wins'
+                          ? '#eab308'
+                          : 'rgba(234, 179, 8, 0.4)',
+                    }}
+                  >
+                    <Trophy
+                      size={11}
+                      color={awardsFilter === 'wins' ? '#18181b' : '#eab308'}
+                    />
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '800',
+                        color: awardsFilter === 'wins' ? '#18181b' : '#eab308',
+                      }}
+                    >
+                      {winsCount} {winsCount === 1 ? tr('Vitória') : tr('Vitórias')}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                {nomsCount > 0 && (
+                  <TouchableOpacity
+                    activeOpacity={0.78}
+                    onPress={() => {
+                      setAwardsFilter((prev) =>
+                        prev === 'nominations' ? 'all' : 'nominations'
+                      );
+                      setVisibleAwardsCount(5);
+                    }}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 999,
+                      backgroundColor:
+                        awardsFilter === 'nominations'
+                          ? colors.primary
+                          : colors.secondary,
+                      borderWidth: 1,
+                      borderColor:
+                        awardsFilter === 'nominations'
+                          ? colors.primary
+                          : colors.border,
+                    }}
+                  >
+                    <Award
+                      size={11}
+                      color={
+                        awardsFilter === 'nominations'
+                          ? '#ffffff'
+                          : colors.mutedForeground
+                      }
+                    />
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '800',
+                        color:
+                          awardsFilter === 'nominations'
+                            ? '#ffffff'
+                            : colors.mutedForeground,
+                      }}
+                    >
+                      {nomsCount} {nomsCount === 1 ? tr('Indicação') : tr('Indicações')}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            );
+          })()}
 
           {isLoadingAwards && awards.length === 0 ? (
             <View style={styles.emptyAwardsBox}>
@@ -1532,9 +1591,17 @@ export default function AlbumDetailScreen() {
                 {tr('Nenhuma premiação oficial registrada para este álbum até o momento.')}
               </Text>
             </View>
-          ) : (
+          ) : (() => {
+            const filteredAwards =
+              awardsFilter === 'wins'
+                ? awards.filter((a) => a.result === 'winner' || a.isWinner)
+                : awardsFilter === 'nominations'
+                  ? awards.filter((a) => !(a.result === 'winner' || a.isWinner))
+                  : awards;
+
+            return (
             <View style={{ gap: 10 }}>
-              {awards.slice(0, visibleAwardsCount).map((aw) => {
+              {filteredAwards.slice(0, visibleAwardsCount).map((aw) => {
                 const isWinner = aw.result === 'winner';
                 return (
                   <View
@@ -1611,16 +1678,16 @@ export default function AlbumDetailScreen() {
                 );
               })}
 
-              {awards.length > 5 && (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
-                  {visibleAwardsCount < awards.length && (
+              {filteredAwards.length > 5 && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 2 }}>
+                  {visibleAwardsCount < filteredAwards.length && (
                     <TouchableOpacity
                       onPress={() =>
-                        setVisibleAwardsCount((prev) => Math.min(awards.length, prev + 5))
+                        setVisibleAwardsCount((prev) => Math.min(filteredAwards.length, prev + 5))
                       }
                       activeOpacity={0.8}
                       style={{
-                        flex: 1,
+                        flexGrow: 1,
                         paddingVertical: 10,
                         paddingHorizontal: 12,
                         borderRadius: 12,
@@ -1633,22 +1700,21 @@ export default function AlbumDetailScreen() {
                     >
                       <Text
                         style={{
-                          fontSize: 12.5,
+                          fontSize: 12,
                           fontWeight: '800',
                           color: colors.primary,
                         }}
                       >
-                        {tr(`Ver mais (+${Math.min(5, awards.length - visibleAwardsCount)})`)}
+                        {tr(`Ver mais (+${Math.min(5, filteredAwards.length - visibleAwardsCount)})`)}
                       </Text>
                     </TouchableOpacity>
                   )}
 
-                  {visibleAwardsCount > 5 && (
+                  {visibleAwardsCount < filteredAwards.length && (
                     <TouchableOpacity
-                      onPress={() => setVisibleAwardsCount(5)}
+                      onPress={() => setVisibleAwardsCount(filteredAwards.length)}
                       activeOpacity={0.8}
                       style={{
-                        flex: visibleAwardsCount < awards.length ? 0.75 : 1,
                         paddingVertical: 10,
                         paddingHorizontal: 12,
                         borderRadius: 12,
@@ -1661,19 +1727,48 @@ export default function AlbumDetailScreen() {
                     >
                       <Text
                         style={{
-                          fontSize: 12.5,
+                          fontSize: 12,
+                          fontWeight: '800',
+                          color: colors.foreground,
+                        }}
+                      >
+                        {tr('Ver todos')}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+
+                  {visibleAwardsCount > 5 && (
+                    <TouchableOpacity
+                      onPress={() => setVisibleAwardsCount(5)}
+                      activeOpacity={0.8}
+                      style={{
+                        flexGrow: visibleAwardsCount < filteredAwards.length ? 0 : 1,
+                        paddingVertical: 10,
+                        paddingHorizontal: 12,
+                        borderRadius: 12,
+                        borderWidth: 1,
+                        backgroundColor: colors.secondary,
+                        borderColor: colors.border,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
                           fontWeight: '700',
                           color: colors.mutedForeground,
                         }}
                       >
-                        {tr('Recolher')}
+                        {tr('Ocultar todos')}
                       </Text>
                     </TouchableOpacity>
                   )}
                 </View>
               )}
             </View>
-          )}
+            );
+          })()}
         </View>
 
         {/* Avaliações dos Amigos */}
