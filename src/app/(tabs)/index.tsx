@@ -3,8 +3,12 @@ import { FeedCommentsModal, FeedShareModal } from '@/components/FeedPostModals';
 import { MobileHeader } from '@/components/MobileHeader';
 import { ScreenLoader } from '@/components/ScreenLoader';
 import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
+import { useTabBarScroll } from '@/hooks/use-tab-bar-scroll';
 import { useHeaderVisibility } from '@/context/HeaderVisibilityContext';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
+import { getProfileByUsername } from '@/services/profile.service';
+import { extractProfilePrivacy } from '@/utils/moderation';
 import { INFINITE_PAGE_SIZE } from '@/utils/pagination';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -20,6 +24,7 @@ import {
   updateFeedPostCommentInSupabase,
   deleteFeedPostCommentInSupabase,
 } from '@/services/catalog.service';
+import { AppEvents } from '@/services/storage';
 import { router, useFocusEffect } from 'expo-router';
 import { Disc, Sparkles, Star, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -38,11 +43,21 @@ import {
 
 export default function HomeScreen() {
   const { colors } = useAppTheme();
+  const { t, tr, triggerHaptic } = useSettings();
   const { user, profile: authProfile } = useAuth();
   const { setIsHeaderVisible } = useHeaderVisibility();
   const { mode: cardMode } = useActivityCardMode();
   const isSocialMode = cardMode === 'social';
   const lastScrollY = useRef(0);
+  const feedListRef = useRef<FlatList<FeedPostItem>>(null);
+  const handleTabBarScroll = useTabBarScroll();
+
+  useEffect(() => {
+    return AppEvents.on('musicpostr:tab-scroll-top:index', () => {
+      setIsHeaderVisible(true);
+      feedListRef.current?.scrollToOffset({ offset: 0, animated: true });
+    });
+  }, [setIsHeaderVisible]);
 
   const [feedItems, setFeedItems] = useState<FeedPostItem[]>([]);
   const [visibleCount, setVisibleCount] = useState<number>(INFINITE_PAGE_SIZE);
@@ -132,6 +147,7 @@ export default function HomeScreen() {
   }, [setIsHeaderVisible]);
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    handleTabBarScroll(event);
     const currentScrollY = event.nativeEvent.contentOffset.y;
     const diff = currentScrollY - lastScrollY.current;
 
@@ -150,6 +166,7 @@ export default function HomeScreen() {
     async (id: string) => {
       const target = feedItems.find((item) => item.id === id);
       if (!target) return;
+      triggerHaptic(12);
       const prevLiked = target.isLiked;
 
       setFeedItems((prev) =>
@@ -176,7 +193,7 @@ export default function HomeScreen() {
         await toggleFeedPostLikeInSupabase(realPostId, user.id, prevLiked);
       }
     },
-    [feedItems, user]
+    [feedItems, user, triggerHaptic]
   );
 
   const handleSharePost = useCallback((item: FeedPostItem) => {
@@ -202,6 +219,21 @@ export default function HomeScreen() {
 
     const target = feedItems.find((item) => item.id === id);
     if (!target) return false;
+
+    // Respeita configuração de privacidade de quem pode comentar nas reviews do autor
+    if (
+      target.friendUsername &&
+      target.friendUsername.toLowerCase() !== (authProfile?.username || '').toLowerCase()
+    ) {
+      const authorProfile = await getProfileByUsername(target.friendUsername);
+      if (authorProfile) {
+        const privacy = extractProfilePrivacy(authorProfile.socials);
+        if (privacy.whoCanComment === 'nobody') {
+          Alert.alert(t('settings.hub.privacy.title'), t('privacy.commentsRestricted'));
+          return false;
+        }
+      }
+    }
 
     const realPostId = await ensureFeedPostInSupabase(target);
     if (!realPostId) return false;
@@ -381,7 +413,7 @@ export default function HomeScreen() {
   if (isInitialLoading && feedItems.length === 0) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.background }}>
-        <MobileHeader />
+        <MobileHeader showNotificationsButton />
         <ScreenLoader />
       </View>
     );
@@ -389,8 +421,9 @@ export default function HomeScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <MobileHeader />
+      <MobileHeader showNotificationsButton />
       <FlatList
+        ref={feedListRef}
         data={displayedFeedItems}
         keyExtractor={keyExtractor}
         renderItem={renderFeedItem}
@@ -446,13 +479,12 @@ export default function HomeScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.pageTitle, { color: colors.foreground }]}>
-                    Timeline de Atividades
+                    {t('home.welcomeTitle')}
                   </Text>
                   <Text
                     style={[styles.pageSubtitle, { color: colors.mutedForeground }]}
                   >
-                    Veja álbuns favoritados, notas compartilhadas por amigos e por
-                    você, ídolos seguidos, curta e comente!
+                    {t('home.welcomeSub')}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -483,7 +515,7 @@ export default function HomeScreen() {
                 textAlign: 'center',
               }}
             >
-              Sua timeline ainda está vazia
+              {t('home.emptyTitle')}
             </Text>
             <Text
               style={{
@@ -493,7 +525,7 @@ export default function HomeScreen() {
                 lineHeight: 19,
               }}
             >
-              Adicione amigos para acompanhar as avaliações deles aqui ou publique sua primeira avaliação! Para ver avaliações de toda a comunidade, acesse a aba Comunidades.
+              {t('home.emptySub')}
             </Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 6 }}>
               <TouchableOpacity
@@ -511,7 +543,7 @@ export default function HomeScreen() {
               >
                 <Star size={15} color="#fff" fill="#fff" />
                 <Text style={{ color: '#fff', fontSize: 13, fontWeight: '800' }}>
-                  Avaliar meu primeiro álbum
+                  {tr('Avaliar meu primeiro álbum')}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -530,7 +562,7 @@ export default function HomeScreen() {
                 }}
               >
                 <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: '800' }}>
-                  Explorar Comunidades
+                  {tr('Explorar Comunidades')}
                 </Text>
               </TouchableOpacity>
             </View>

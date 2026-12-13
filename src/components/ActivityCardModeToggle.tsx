@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { LayoutList, Square } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { type ActivityCardMode } from '@/services/settings.service';
 
 interface ActivityCardModeToggleProps {
@@ -16,6 +17,7 @@ export function ActivityCardModeToggle({
   compactLabels = false,
 }: ActivityCardModeToggleProps) {
   const { colors } = useAppTheme();
+  const { tr } = useSettings();
 
   return (
     <View
@@ -30,7 +32,7 @@ export function ActivityCardModeToggle({
       <TouchableOpacity
         onPress={() => onChange('full')}
         activeOpacity={0.8}
-        accessibilityLabel="Visualização completa"
+        accessibilityLabel={tr('Visualização completa')}
         style={[
           styles.btn,
           mode === 'full' && { backgroundColor: colors.primary },
@@ -47,7 +49,7 @@ export function ActivityCardModeToggle({
               { color: mode === 'full' ? '#fff' : colors.mutedForeground },
             ]}
           >
-            Completo
+            {tr('Completo')}
           </Text>
         )}
       </TouchableOpacity>
@@ -55,7 +57,7 @@ export function ActivityCardModeToggle({
       <TouchableOpacity
         onPress={() => onChange('compact')}
         activeOpacity={0.8}
-        accessibilityLabel="Visualização compacta"
+        accessibilityLabel={tr('Visualização compacta')}
         style={[
           styles.btn,
           mode === 'compact' && { backgroundColor: colors.primary },
@@ -72,7 +74,7 @@ export function ActivityCardModeToggle({
               { color: mode === 'compact' ? '#fff' : colors.mutedForeground },
             ]}
           >
-            Compacto
+            {tr('Compacto')}
           </Text>
         )}
       </TouchableOpacity>

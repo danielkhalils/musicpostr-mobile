@@ -1,4 +1,5 @@
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import {
   getCachedArtistImage,
   resolveArtistImage,
@@ -51,6 +52,7 @@ export function CoverImage({
 }: CoverImageProps) {
   const [stage, setStage] = useState<'primary' | 'resolved' | 'icon'>('primary');
   const { colors } = useAppTheme();
+  const { settings } = useSettings();
 
   const [artistPhoto, setArtistPhoto] = useState<string | null | undefined>(() =>
     artistName ? getCachedArtistImage(artistName) : undefined
@@ -77,7 +79,14 @@ export function CoverImage({
     };
   }, [artistName]);
 
-  const targetSize = quality === 'high' ? '1200' : quality === 'medium' ? '500' : '250';
+  const effectiveQuality =
+    settings.imageQuality === 'data_saver'
+      ? 'low'
+      : settings.imageQuality === 'high'
+        ? 'high'
+        : quality;
+  const targetSize =
+    effectiveQuality === 'high' ? '1200' : effectiveQuality === 'medium' ? '500' : '250';
 
   const primaryUri = artistName
     ? artistPhoto || null

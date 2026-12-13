@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -42,8 +42,13 @@ import {
   Volume2,
   MessageSquare,
   CornerDownRight,
+  Lock,
+  MapPin,
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
+import { AppEvents } from '@/services/storage';
+import { extractProfileExtras, extractProfilePrivacy } from '@/utils/moderation';
 import { INFINITE_PAGE_SIZE } from '@/utils/pagination';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -96,11 +101,13 @@ import {
 } from '@/services/catalog.service';
 import { CoverImage } from '@/components/CoverImage';
 import { FeedPostCard } from '@/components/FeedPostCard';
+import { TranslatableUserText } from '@/components/TranslatableUserText';
 import { SmoothModal } from '@/components/SmoothModal';
 import { FeedCommentsModal, FeedShareModal } from '@/components/FeedPostModals';
 import { SocialIcon } from '@/components/SocialIcon';
 import { openSocialLink } from '@/utils/social';
 import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
+import { useTabBarScroll } from '@/hooks/use-tab-bar-scroll';
 
 type ProfileHistoryTab = 'all' | 'reviews' | 'favorites' | 'communities';
 
@@ -118,6 +125,7 @@ export function ProfileView({
   visitingUsername?: string;
 }) {
   const { colors } = useAppTheme();
+  const { settings, t, tr } = useSettings();
   const insets = useSafeAreaInsets();
   const { user, profile: authProfile, refreshProfile, updateProfileData } = useAuth();
   const { mode: cardMode } = useActivityCardMode();
@@ -884,8 +892,24 @@ export function ProfileView({
     );
   }, [filteredFeedPosts.length]);
 
+  const communityListRef = useRef<FlatList<UserCommunityActivityItem>>(null);
+  const historyListRef = useRef<FlatList<FeedPostItem>>(null);
+  const handleTabBarScroll = useTabBarScroll();
+
+  useEffect(() => {
+    if (isVisiting) return;
+    return AppEvents.on('musicpostr:tab-scroll-top:profile', () => {
+      communityListRef.current?.scrollToOffset({ offset: 0, animated: true });
+      historyListRef.current?.scrollToOffset({ offset: 0, animated: true });
+    });
+  }, [isVisiting]);
+
   const displayedHistoryPosts = useMemo(() => {
-    if (isBlockedRelationship) return [];
+    const isPrivateRestricted =
+      isVisiting &&
+      displayProfile.profileVisibility === 'private' &&
+      relationshipStatus !== 'friends';
+    if (isBlockedRelationship || isPrivateRestricted) return [];
     return filteredFeedPosts.slice(0, visibleHistoryCount).map((item) => ({
       ...item,
       friendName: displayProfile.name,
@@ -894,6 +918,9 @@ export function ProfileView({
     }));
   }, [
     isBlockedRelationship,
+    isVisiting,
+    displayProfile.profileVisibility,
+    relationshipStatus,
     filteredFeedPosts,
     visibleHistoryCount,
     displayProfile.name,
@@ -1023,10 +1050,10 @@ export function ProfileView({
         >
           <View style={{ flex: 1 }}>
             <Text style={{ fontSize: 13, fontWeight: '800', color: colors.foreground }}>
-              Navegando como visitante
+              {tr('Navegando como visitante')}
             </Text>
             <Text style={{ fontSize: 11, color: colors.mutedForeground, marginTop: 2 }}>
-              Faça login para salvar suas avaliações no Supabase.
+              {tr('Faça login para salvar suas avaliações no Supabase.')}
             </Text>
           </View>
           <TouchableOpacity
@@ -1043,45 +1070,19 @@ export function ProfileView({
           >
             <LogIn size={13} color="#fff" />
             <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>
-              Entrar
+              {tr('Entrar')}
             </Text>
           </TouchableOpacity>
         </View>
       )}
       {/* Foto de Capa com Botão de Configurações no Topo */}
       <View style={styles.bannerBox}>
-        <TouchableOpacity
-          activeOpacity={canEditMedia ? 0.9 : 1}
-          disabled={!canEditMedia || uploadingMedia === 'banner'}
-          onPress={() => canEditMedia && setMediaPickerTarget('banner')}
-          style={{ width: '100%', height: '100%' }}
-        >
-          <CoverImage
-            uri={displayProfile.bannerUrl}
-            style={styles.bannerImg}
-            quality="high"
-          />
-        </TouchableOpacity>
+        <CoverImage
+          uri={displayProfile.bannerUrl}
+          style={styles.bannerImg}
+          quality="high"
+        />
         <View style={styles.bannerOverlay} pointerEvents="none" />
-
-        {uploadingMedia === 'banner' && (
-          <View style={styles.mediaLoadingOverlay}>
-            <ActivityIndicator size="small" color="#fff" />
-            <Text style={styles.mediaLoadingText}>Salvando capa...</Text>
-          </View>
-        )}
-
-        {canEditMedia && uploadingMedia !== 'banner' && (
-          <TouchableOpacity
-            onPress={() => setMediaPickerTarget('banner')}
-            style={styles.bannerEditBtn}
-            accessibilityLabel="Alterar foto de capa"
-            activeOpacity={0.85}
-          >
-            <Camera size={12} color="#fff" />
-            <Text style={styles.bannerEditBtnText}>Alterar capa</Text>
-          </TouchableOpacity>
-        )}
 
         {/* Ações no topo da tela (Voltar na esquerda, Compartilhar e Configurações na direita) */}
         <View
@@ -1193,9 +1194,56 @@ export function ProfileView({
             >
               {displayProfile.name}
             </Text>
-            <Text style={[styles.handleText, { color: colors.primary }]}>
-              @{displayProfile.username}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+              <Text style={[styles.handleText, { color: colors.primary }]}>
+                @{displayProfile.username}
+              </Text>
+              {(() => {
+                const extras = extractProfileExtras(displayProfile.socials);
+                const pronounsText = isVisiting
+                  ? extras.pronouns
+                  : settings.pronouns || extras.pronouns;
+                const locationText = isVisiting
+                  ? extras.location
+                  : settings.location || extras.location;
+                const privacy = extractProfilePrivacy(displayProfile.socials);
+                const showOnline = isVisiting
+                  ? privacy.showOnlineStatus
+                  : settings.showOnlineStatus;
+                return (
+                  <>
+                    {pronounsText ? (
+                      <Text style={{ fontSize: 11.5, color: colors.mutedForeground, fontWeight: '600' }}>
+                        • {pronounsText}
+                      </Text>
+                    ) : null}
+                    {showOnline ? (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                        <View
+                          style={{
+                            width: 7,
+                            height: 7,
+                            borderRadius: 4,
+                            backgroundColor: colors.emerald,
+                          }}
+                        />
+                        <Text style={{ fontSize: 10.5, color: colors.emerald, fontWeight: '700' }}>
+                          {t('privacy.onlineNow')}
+                        </Text>
+                      </View>
+                    ) : null}
+                    {locationText ? (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                        <MapPin size={11} color={colors.mutedForeground} />
+                        <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
+                          {locationText}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </>
+                );
+              })()}
+            </View>
           </View>
         </View>
 
@@ -1212,6 +1260,7 @@ export function ProfileView({
             contentContainerStyle={styles.socialsRow}
           >
             {Object.entries(displayProfile.socials).map(([key, url]) => {
+              if (key.startsWith('_')) return null;
               const trimmed = typeof url === 'string' ? url.trim() : '';
               if (!trimmed) return null;
               return (
@@ -1244,7 +1293,14 @@ export function ProfileView({
         {isVisiting && user && visitedUserId && relationshipStatus !== 'blocked_by_them' && (
           <View style={styles.socialActionsRow}>
             <TouchableOpacity
-              onPress={handleFriendPrimaryAction}
+              onPress={() => {
+                const visitedPrivacy = extractProfilePrivacy(displayProfile.socials);
+                if (relationshipStatus === 'none' && visitedPrivacy.whoCanMessage === 'nobody') {
+                  Alert.alert(t('settings.hub.privacy.title'), t('privacy.requestsDisabled'));
+                  return;
+                }
+                void handleFriendPrimaryAction();
+              }}
               disabled={isUpdatingRelationship}
               activeOpacity={0.85}
               style={[
@@ -1298,14 +1354,14 @@ export function ProfileView({
                 ]}
               >
                 {relationshipStatus === 'friends'
-                  ? 'Amigos'
+                  ? t('profile.friendsStatus')
                   : relationshipStatus === 'pending_sent'
-                    ? 'Solicitação enviada'
+                    ? t('profile.requestSent')
                     : relationshipStatus === 'pending_received'
-                      ? 'Aceitar amizade'
+                      ? t('profile.acceptFriend')
                       : relationshipStatus === 'blocked_by_me'
-                        ? 'Desbloquear usuário'
-                        : 'Adicionar amigo'}
+                        ? t('profile.unblockUser')
+                        : t('profile.addFriend')}
               </Text>
             </TouchableOpacity>
 
@@ -1384,7 +1440,7 @@ export function ProfileView({
                   },
                 ]}
               >
-                Avaliações
+                {t('profile.reviews')}
               </Text>
             </TouchableOpacity>
 
@@ -1408,7 +1464,7 @@ export function ProfileView({
                   { color: colors.mutedForeground },
                 ]}
               >
-                Média
+                {t('profile.average')}
               </Text>
             </View>
 
@@ -1443,7 +1499,7 @@ export function ProfileView({
                   { color: colors.mutedForeground },
                 ]}
               >
-                Listas
+                {t('profile.lists')}
               </Text>
             </TouchableOpacity>
 
@@ -1478,7 +1534,7 @@ export function ProfileView({
                   { color: colors.mutedForeground },
                 ]}
               >
-                Amigos
+                {t('profile.friends')}
               </Text>
             </TouchableOpacity>
 
@@ -1517,7 +1573,7 @@ export function ProfileView({
                   },
                 ]}
               >
-                Comunidades
+                {t('profile.communities')}
               </Text>
             </TouchableOpacity>
 
@@ -1556,7 +1612,7 @@ export function ProfileView({
                   },
                 ]}
               >
-                Favoritos
+                {t('profile.favorites')}
               </Text>
             </TouchableOpacity>
 
@@ -1591,15 +1647,47 @@ export function ProfileView({
                   { color: colors.mutedForeground },
                 ]}
               >
-                Ídolos
+                {t('profile.idols')}
               </Text>
             </TouchableOpacity>
           </ScrollView>
         </View>
       </View>
 
-      {/* Aviso de bloqueio ou Histórico Completo do Perfil */}
-      {isBlockedRelationship ? (
+      {/* Aviso de bloqueio, Perfil Privado ou Histórico Completo do Perfil */}
+      {isVisiting &&
+      !isBlockedRelationship &&
+      displayProfile.profileVisibility === 'private' &&
+      relationshipStatus !== 'friends' ? (
+        <View
+          style={[
+            styles.blockedNoticeCard,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
+          <Lock size={30} color={colors.primary} />
+          <Text
+            style={{
+              fontSize: 15,
+              fontWeight: '800',
+              color: colors.foreground,
+              textAlign: 'center',
+            }}
+          >
+            {t('privacy.privateProfileTitle')}
+          </Text>
+          <Text
+            style={{
+              fontSize: 12.5,
+              color: colors.mutedForeground,
+              textAlign: 'center',
+              lineHeight: 18,
+            }}
+          >
+            {t('privacy.privateProfileSub')}
+          </Text>
+        </View>
+      ) : isBlockedRelationship ? (
         <View
           style={[
             styles.blockedNoticeCard,
@@ -1616,8 +1704,8 @@ export function ProfileView({
             }}
           >
             {relationshipStatus === 'blocked_by_me'
-              ? `Você bloqueou @${displayProfile.username}`
-              : 'Perfil indisponível'}
+              ? t('profile.blockedByMe', { username: displayProfile.username })
+              : t('profile.unavailable')}
           </Text>
           <Text
             style={{
@@ -1628,8 +1716,8 @@ export function ProfileView({
             }}
           >
             {relationshipStatus === 'blocked_by_me'
-              ? 'As avaliações e atividades desta conta ficam ocultas na sua timeline e em Comunidades.'
-              : 'Você não pode visualizar as atividades deste perfil no momento.'}
+              ? tr('As avaliações e atividades desta conta ficam ocultas na sua timeline e em Comunidades.')
+              : tr('Você não pode visualizar as atividades deste perfil no momento.')}
           </Text>
         </View>
       ) : (
@@ -1642,10 +1730,10 @@ export function ProfileView({
       >
         {(
           [
-            { key: 'all', label: 'Todo o Histórico' },
-            { key: 'reviews', label: `Avaliados (${reviews.length})` },
-            { key: 'favorites', label: `Favoritados (${favorites.length})` },
-            { key: 'communities', label: `Comunidades (${communityActivities.length})` },
+            { key: 'all', label: tr('Todo o Histórico') },
+            { key: 'reviews', label: t('profile.reviews') },
+            { key: 'favorites', label: t('profile.favorites') },
+            { key: 'communities', label: t('profile.communities') },
           ] as const
         ).map((tab) => {
           const active = historyTab === tab.key;
@@ -1683,12 +1771,15 @@ export function ProfileView({
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       {historyTab === 'communities' && !isBlockedRelationship ? (
         <FlatList
+          ref={communityListRef}
           data={communityActivities}
           keyExtractor={(item) => item.id}
           ListHeaderComponent={profileHeaderElement}
           style={{ flex: 1 }}
           contentContainerStyle={styles.container}
           showsVerticalScrollIndicator={false}
+          onScroll={!isVisiting ? handleTabBarScroll : undefined}
+          scrollEventThrottle={32}
           initialNumToRender={8}
           maxToRenderPerBatch={6}
           windowSize={5}
@@ -1765,24 +1856,25 @@ export function ProfileView({
                     <MessageSquare size={11} color={colors.primary} />
                   )}
                   <Text style={{ fontSize: 10, fontWeight: '800', color: colors.primary }}>
-                    {item.isReply ? 'Resposta' : 'Comentário'}
+                    {item.isReply ? tr('Resposta') : tr('Comentário')}
                   </Text>
                 </View>
               </View>
 
-              <Text
+              <TranslatableUserText
+                text={item.content}
+                quote
+                compact
                 style={{
                   fontSize: 13,
                   lineHeight: 18.5,
                   color: colors.foreground,
                   fontStyle: 'italic',
                 }}
-              >
-                &ldquo;{item.content}&rdquo;
-              </Text>
+              />
 
               <Text style={{ fontSize: 10.5, color: colors.mutedForeground }}>
-                Na comunidade de {item.albumTitle} • {item.timeAgo}
+                {tr('Na comunidade de')} {item.albumTitle} • {item.timeAgo}
               </Text>
             </TouchableOpacity>
           )}
@@ -1809,7 +1901,7 @@ export function ProfileView({
                   textAlign: 'center',
                 }}
               >
-                Nenhuma atividade em comunidades
+                {tr('Nenhuma atividade em comunidades')}
               </Text>
               <Text
                 style={{
@@ -1819,13 +1911,14 @@ export function ProfileView({
                   lineHeight: 18,
                 }}
               >
-                Comentários e respostas feitos em comunidades de álbuns aparecerão aqui.
+                {tr('Comentários e respostas feitos em comunidades de álbuns aparecerão aqui.')}
               </Text>
             </View>
           }
         />
       ) : (
       <FlatList
+        ref={historyListRef}
         data={displayedHistoryPosts}
         keyExtractor={historyKeyExtractor}
         renderItem={renderHistoryItem}
@@ -1834,6 +1927,8 @@ export function ProfileView({
         style={{ flex: 1 }}
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
+        onScroll={!isVisiting ? handleTabBarScroll : undefined}
+        scrollEventThrottle={32}
         onEndReached={handleLoadMoreHistory}
         onEndReachedThreshold={0.6}
         initialNumToRender={5}
@@ -1871,7 +1966,7 @@ export function ProfileView({
           <View style={styles.mediaModalHandle} />
           <View style={styles.mediaModalHeader}>
             <Text style={[styles.mediaModalTitle, { color: colors.foreground }]}>
-              Opções para @{displayProfile.username}
+              {tr(`Opções para @${displayProfile.username}`)}
             </Text>
             <TouchableOpacity
               onPress={() => setIsUserOptionsOpen(false)}
@@ -1897,10 +1992,10 @@ export function ProfileView({
             </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.mediaOptionTitle, { color: colors.foreground }]}>
-                Compartilhar perfil
+                {tr('Compartilhar perfil')}
               </Text>
               <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
-                Enviar link de @{displayProfile.username}
+                {tr(`Enviar link de @${displayProfile.username}`)}
               </Text>
             </View>
           </TouchableOpacity>
@@ -1938,17 +2033,17 @@ export function ProfileView({
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.mediaOptionTitle, { color: colors.foreground }]}>
                     {relationshipStatus === 'friends'
-                      ? 'Desfazer amizade'
+                      ? tr('Desfazer amizade')
                       : relationshipStatus === 'pending_sent'
-                        ? 'Cancelar solicitação de amizade'
+                        ? tr('Cancelar solicitação de amizade')
                         : relationshipStatus === 'pending_received'
-                          ? 'Aceitar solicitação de amizade'
-                          : 'Adicionar amigo'}
+                          ? tr('Aceitar solicitação de amizade')
+                          : tr('Adicionar amigo')}
                   </Text>
                   <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
                     {relationshipStatus === 'friends'
-                      ? 'Deixar de ver atividades na tela inicial'
-                      : 'Conectar para acompanhar avaliações na tela inicial'}
+                      ? tr('Deixar de ver atividades na tela inicial')
+                      : tr('Conectar para acompanhar avaliações na tela inicial')}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -1978,12 +2073,12 @@ export function ProfileView({
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.mediaOptionTitle, { color: colors.foreground }]}>
-                    {isUserMuted ? 'Reativar usuário' : 'Silenciar usuário'}
+                    {isUserMuted ? tr('Reativar usuário') : tr('Silenciar usuário')}
                   </Text>
                   <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
                     {isUserMuted
-                      ? 'Voltar a exibir avaliações desta conta no feed'
-                      : 'Oculta avaliações do seu feed sem desfazer amizade'}
+                      ? tr('Voltar a exibir avaliações desta conta no feed')
+                      : tr('Oculta avaliações do seu feed sem desfazer amizade')}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -2016,13 +2111,13 @@ export function ProfileView({
             <View style={{ flex: 1 }}>
               <Text style={[styles.mediaOptionTitle, { color: colors.destructive }]}>
                 {relationshipStatus === 'blocked_by_me'
-                  ? 'Desbloquear usuário'
-                  : 'Bloquear usuário'}
+                  ? tr('Desbloquear usuário')
+                  : tr('Bloquear usuário')}
               </Text>
               <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
                 {relationshipStatus === 'blocked_by_me'
-                  ? 'Voltar a ver avaliações e permitir conexão'
-                  : 'Oculta avaliações e remove amizade imediatamente'}
+                  ? tr('Voltar a ver avaliações e permitir conexão')
+                  : tr('Oculta avaliações e remove amizade imediatamente')}
               </Text>
             </View>
           </TouchableOpacity>
@@ -2044,10 +2139,10 @@ export function ProfileView({
             </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.mediaOptionTitle, { color: colors.foreground }]}>
-                Denunciar perfil
+                {tr('Denunciar perfil')}
               </Text>
               <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
-                Reportar comportamento abusivo ou spam
+                {tr('Reportar comportamento abusivo ou spam')}
               </Text>
             </View>
           </TouchableOpacity>
@@ -2073,7 +2168,7 @@ export function ProfileView({
           <View style={styles.mediaModalHandle} />
           <View style={styles.mediaModalHeader}>
             <Text style={[styles.mediaModalTitle, { color: colors.foreground }]}>
-              Denunciar @{displayProfile.username}
+              {tr(`Denunciar @${displayProfile.username}`)}
             </Text>
             <TouchableOpacity
               onPress={() => setIsReportModalOpen(false)}
@@ -2084,7 +2179,7 @@ export function ProfileView({
           </View>
 
           <Text style={{ fontSize: 12.5, color: colors.mutedForeground, marginBottom: 4 }}>
-            Selecione o motivo da denúncia:
+            {tr('Selecione o motivo da denúncia:')}
           </Text>
 
           {REPORT_REASONS.map((reason) => {
@@ -2112,7 +2207,7 @@ export function ProfileView({
                     flex: 1,
                   }}
                 >
-                  {reason}
+                  {tr(reason)}
                 </Text>
                 {isSelected && <Check size={15} color={colors.primary} />}
               </TouchableOpacity>
@@ -2135,7 +2230,7 @@ export function ProfileView({
               <ActivityIndicator size="small" color="#fff" />
             ) : (
               <Text style={{ color: '#fff', fontSize: 13.5, fontWeight: '800' }}>
-                Enviar denúncia
+                {tr('Enviar denúncia')}
               </Text>
             )}
           </TouchableOpacity>
@@ -2162,8 +2257,8 @@ export function ProfileView({
             <View style={styles.mediaModalHeader}>
               <Text style={[styles.mediaModalTitle, { color: colors.foreground }]}>
                 {mediaPickerTarget === 'avatar'
-                  ? 'Alterar foto de avatar'
-                  : 'Alterar foto de capa'}
+                  ? tr('Alterar foto de avatar')
+                  : tr('Alterar foto de capa')}
               </Text>
               <TouchableOpacity
                 onPress={() => setMediaPickerTarget(null)}
@@ -2194,10 +2289,10 @@ export function ProfileView({
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.mediaOptionTitle, { color: colors.foreground }]}>
-                  Escolher da Galeria
+                  {tr('Escolher da Galeria')}
                 </Text>
                 <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
-                  Selecione uma imagem salva no seu dispositivo
+                  {tr('Selecione uma imagem salva no seu dispositivo')}
                 </Text>
               </View>
             </TouchableOpacity>
@@ -2224,10 +2319,10 @@ export function ProfileView({
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.mediaOptionTitle, { color: colors.foreground }]}>
-                    Tirar Foto com a Câmera
+                    {tr('Tirar Foto com a Câmera')}
                   </Text>
                   <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
-                    Capture uma nova foto agora
+                    {tr('Capture uma nova foto agora')}
                   </Text>
                 </View>
               </TouchableOpacity>

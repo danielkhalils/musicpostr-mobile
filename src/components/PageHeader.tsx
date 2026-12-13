@@ -2,6 +2,7 @@ import React, { type ReactNode } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ArrowLeft } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 
 interface PageHeaderProps {
   title: string;
@@ -19,6 +20,7 @@ export function PageHeader({
   rightAction,
 }: PageHeaderProps) {
   const { colors } = useAppTheme();
+  const { tr } = useSettings();
 
   return (
     <View style={styles.container}>
@@ -30,7 +32,7 @@ export function PageHeader({
         >
           <ArrowLeft size={15} color={colors.mutedForeground} />
           <Text style={[styles.backText, { color: colors.mutedForeground }]}>
-            {backLabel}
+            {tr(backLabel)}
           </Text>
         </TouchableOpacity>
       )}
@@ -40,14 +42,14 @@ export function PageHeader({
           style={[styles.mainPageTitle, { color: colors.foreground }]}
           numberOfLines={2}
         >
-          {title}
+          {tr(title)}
         </Text>
         {rightAction ? <View style={styles.rightWrap}>{rightAction}</View> : null}
       </View>
 
       {Boolean(subtitle) && (
         <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
-          {subtitle}
+          {tr(subtitle || '')}
         </Text>
       )}
     </View>

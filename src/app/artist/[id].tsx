@@ -6,6 +6,7 @@ import {
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
+  Linking,
   StyleSheet,
   Dimensions,
 } from 'react-native';
@@ -27,8 +28,12 @@ import {
   Users,
   X,
   Calendar,
+  ExternalLink,
+  Trophy,
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
+import { useTranslatedText } from '@/hooks/use-translated-text';
 import { useAuth } from '@/context/AuthContext';
 import { Image } from 'expo-image';
 import { CoverImage } from '@/components/CoverImage';
@@ -39,6 +44,8 @@ import { SmoothModal } from '@/components/SmoothModal';
 import {
   buildDeezerCoverIndex,
   fetchDeezerArtistAlbums,
+  fetchOfficialArtistFacts,
+  formatStrictActiveYears,
   matchDeezerCover,
   resolveDeezerArtistProfile,
   type DeezerAlbumCover,
@@ -72,6 +79,7 @@ export default function ArtistDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
+  const { t, tr } = useSettings();
   const { user } = useAuth();
 
   const [artistName, setArtistName] = useState('');
@@ -87,11 +95,14 @@ export default function ArtistDetailScreen() {
     label: '',
     activeYears: '',
     type: '',
+    officialWebsite: '',
     source: 'Supabase & MusicBrainz',
   });
   const [isLoading, setIsLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isSyncingBio, setIsSyncingBio] = useState(false);
+  const [isLoadingOfficialFacts, setIsLoadingOfficialFacts] = useState(false);
+  const [isLoadingAwards, setIsLoadingAwards] = useState(false);
 
   const [followedIds, setFollowedIds] = useState<string[]>([]);
   const [superfanIds, setSuperfanIds] = useState<string[]>([]);
@@ -103,7 +114,7 @@ export default function ArtistDetailScreen() {
 
   const [visibleAlbumsCount, setVisibleAlbumsCount] = useState(10);
   const [visibleEpsCount, setVisibleEpsCount] = useState(10);
-  const [visibleAwardsCount, setVisibleAwardsCount] = useState(10);
+  const [visibleAwardsCount, setVisibleAwardsCount] = useState(5);
   const [isInfoModalOpen, setIsInfoModalOpen] = useState(false);
   const [isBioExpanded, setIsBioExpanded] = useState(false);
   const [artistAwards, setArtistAwards] = useState<ArtistAwardRecord[]>([]);
@@ -112,11 +123,17 @@ export default function ArtistDetailScreen() {
     let active = true;
     if (!id) {
       setArtistAwards([]);
+      setIsLoadingAwards(false);
       return;
     }
-    getArtistAwardsFromSupabase(id, artistName || undefined).then((list) => {
-      if (active) setArtistAwards(list);
-    });
+    setIsLoadingAwards(true);
+    getArtistAwardsFromSupabase(id, artistName || undefined)
+      .then((list) => {
+        if (active) setArtistAwards(list);
+      })
+      .finally(() => {
+        if (active) setIsLoadingAwards(false);
+      });
     return () => {
       active = false;
     };
@@ -182,13 +199,16 @@ export default function ArtistDetailScreen() {
       label: '',
       activeYears: '',
       type: '',
+      officialWebsite: '',
       source: 'Supabase & MusicBrainz',
     });
     setVisibleAlbumsCount(10);
     setVisibleEpsCount(10);
+    setVisibleAwardsCount(5);
     setIsLoading(true);
     setIsSyncing(false);
     setIsSyncingBio(false);
+    setIsLoadingOfficialFacts(false);
 
     const applyDeezerCovers = (
       list: CatalogAlbum[],
@@ -207,17 +227,33 @@ export default function ArtistDetailScreen() {
         };
       });
 
+    const normTitleKey = (title: string) =>
+      String(title || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/\([^)]*\)/g, '')
+        .replace(/[^a-z0-9]/g, '');
+
     const mergeDiscography = (
       base: CatalogAlbum[],
       incoming: CatalogAlbum[],
       deezerIndex: { exact: Map<string, DeezerAlbumCover>; base: Map<string, DeezerAlbumCover> } | null
     ): CatalogAlbum[] => {
-      const map = new Map<string, CatalogAlbum>();
-      base.forEach((a) => map.set(a.id, a));
-      incoming.forEach((a) => {
-        if (!map.has(a.id)) map.set(a.id, a);
-      });
-      const merged = Array.from(map.values()).sort((a, b) =>
+      const byId = new Map<string, CatalogAlbum>();
+      const seenTitleKeys = new Set<string>();
+      for (const a of base) {
+        byId.set(a.id, a);
+        const tk = normTitleKey(a.title);
+        if (tk) seenTitleKeys.add(tk);
+      }
+      for (const a of incoming) {
+        const tk = normTitleKey(a.title);
+        if (byId.has(a.id) || (tk && seenTitleKeys.has(tk))) continue;
+        byId.set(a.id, a);
+        if (tk) seenTitleKeys.add(tk);
+      }
+      const merged = Array.from(byId.values()).sort((a, b) =>
         String(b.release_date || '').localeCompare(String(a.release_date || ''))
       );
       return deezerIndex ? applyDeezerCovers(merged, deezerIndex) : merged;
@@ -226,13 +262,45 @@ export default function ArtistDetailScreen() {
     const loadArtist = async () => {
       let deezerIndex: { exact: Map<string, DeezerAlbumCover>; base: Map<string, DeezerAlbumCover> } | null = null;
       let deezerStartedFor = '';
+      let officialFactsStartedFor = '';
+
+      const triggerOfficialFactsEnrichment = (name: string, knownWikidataId?: string) => {
+        const trimmed = name.trim();
+        const key = `${trimmed.toLowerCase()}::${knownWikidataId || ''}`;
+        if (!trimmed || officialFactsStartedFor === key) return;
+        officialFactsStartedFor = key;
+
+        setIsLoadingOfficialFacts(true);
+        fetchOfficialArtistFacts(trimmed, knownWikidataId)
+          .then((facts) => {
+            if (!isMounted || !facts) return;
+            if (facts.country) {
+              setArtistCountry(facts.country);
+            }
+            setArtistInfo((prev) => ({
+              ...prev,
+              label:
+                facts.label ||
+                (prev.label && prev.label !== 'Não informada' ? prev.label : ''),
+              activeYears: facts.activeYears || formatStrictActiveYears(prev.activeYears),
+              officialWebsite: facts.officialWebsite || prev.officialWebsite,
+            }));
+            if (facts.label) {
+              updateArtistLabelInSupabase(id, facts.label);
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (isMounted) setIsLoadingOfficialFacts(false);
+          });
+      };
 
       const triggerDeezerEnrichment = (name: string, hasCommunityFans: boolean) => {
         const trimmed = name.trim();
         if (!trimmed || deezerStartedFor === trimmed.toLowerCase()) return;
         deezerStartedFor = trimmed.toLowerCase();
 
-        // Carrega perfil (foto HD + fãs), gravadora oficial atual e capas da discografia no Deezer em paralelo
+        // Carrega perfil (foto HD + fãs), gravadora oficial atual e TODA a discografia (álbuns, EPs e singles) no Deezer
         resolveDeezerArtistProfile(trimmed)
           .then((profile) => {
             if (!isMounted || !profile) return;
@@ -260,16 +328,47 @@ export default function ArtistDetailScreen() {
           .then((deezerAlbums) => {
             if (!isMounted || deezerAlbums.length === 0) return;
             deezerIndex = buildDeezerCoverIndex(deezerAlbums);
+
+            const toCatalog = (alb: DeezerAlbumCover): CatalogAlbum => ({
+              id: `dz-album-${alb.id}`,
+              title: alb.title,
+              cover_xl: alb.cover_xl,
+              cover_big: alb.cover_big,
+              cover_medium: alb.cover_medium,
+              cover_small: alb.cover_small,
+              artist: { id: id || '', name: trimmed },
+              release_date: alb.release_date || '',
+              record_type: alb.record_type,
+              genreName: 'Música',
+              label: 'Oficial',
+              communityRating: 0,
+              totalReviews: 0,
+              listenersCount: 0,
+              listenedByMe: false,
+              isFavorite: false,
+              tracks: { data: [] },
+              reviews: [],
+            });
+
+            const dzOfficialAlbums = deezerAlbums
+              .filter((a) => a.record_type === 'album')
+              .map(toCatalog);
+            const dzOfficialEpsAndSingles = deezerAlbums
+              .filter((a) => a.record_type === 'ep' || a.record_type === 'single')
+              .map(toCatalog);
+
             setAlbums((prev) => {
-              const enriched = applyDeezerCovers(prev, deezerIndex!);
-              const urls = enriched
+              const merged = mergeDiscography(prev, dzOfficialAlbums, deezerIndex);
+              const urls = merged
                 .slice(0, 10)
                 .map((a) => a.cover_medium || a.cover_big)
                 .filter(Boolean);
               if (urls.length > 0) Image.prefetch(urls).catch(() => {});
-              return enriched;
+              return merged;
             });
-            setEpsAndSingles((prev) => applyDeezerCovers(prev, deezerIndex!));
+            setEpsAndSingles((prev) =>
+              mergeDiscography(prev, dzOfficialEpsAndSingles, deezerIndex)
+            );
           })
           .catch(() => {});
       };
@@ -292,18 +391,20 @@ export default function ArtistDetailScreen() {
         setAlbums(dbData.albums);
         setEpsAndSingles(dbData.epsAndSingles);
         setRelatedArtists(dbData.related);
-        setArtistInfo({
+        setArtistInfo((prev) => ({
+          ...prev,
           bio: hasDbBio ? dbData.bio : '',
-          label: dbData.labelName || '',
-          activeYears: dbData.activeYears || '',
+          label: dbData.labelName || prev.label || '',
+          activeYears: formatStrictActiveYears(dbData.activeYears) || prev.activeYears || '',
           type: dbData.artist.type || '',
           source: 'Catálogo Musicpostr & MusicBrainz',
-        });
+        }));
         setIsLoading(false);
         setIsSyncing(true);
         if (!hasDbBio) setIsSyncingBio(true);
 
         triggerDeezerEnrichment(dbData.artist.name, dbData.artist.nbFans > 0);
+        triggerOfficialFactsEnrichment(dbData.artist.name);
       }
 
       const mbDetails = await mbPromise;
@@ -317,13 +418,15 @@ export default function ArtistDetailScreen() {
           setArtistBanner(mbDetails.bannerUrl);
           if (mbDetails.genre) setArtistGenre(mbDetails.genre);
           if (mbDetails.country) setArtistCountry(mbDetails.country);
-          setArtistInfo({
+          setArtistInfo((prev) => ({
+            ...prev,
             bio: '',
-            label: mbDetails.label || 'Não informada',
-            activeYears: mbDetails.activeYears || '',
+            label: mbDetails.label || prev.label || 'Não informada',
+            activeYears: formatStrictActiveYears(mbDetails.activeYears) || prev.activeYears || '',
             type: mbDetails.type || '',
-            source: 'MusicBrainz',
-          });
+            officialWebsite: mbDetails.officialWebsite || prev.officialWebsite || '',
+            source: 'MusicBrainz & Wikidata',
+          }));
           setIsLoading(false);
           setIsSyncingBio(true);
         } else {
@@ -342,9 +445,13 @@ export default function ArtistDetailScreen() {
               : dbData.labelName || 'Não informada';
           setArtistInfo((prev) => ({
             ...prev,
-            label: resolvedLabel,
-            activeYears: mbDetails.activeYears || prev.activeYears || '',
+            label: resolvedLabel !== 'Não informada' ? resolvedLabel : prev.label || resolvedLabel,
+            activeYears:
+              formatStrictActiveYears(mbDetails.activeYears) ||
+              formatStrictActiveYears(prev.activeYears) ||
+              '',
             type: prev.type || mbDetails.type || '',
+            officialWebsite: mbDetails.officialWebsite || prev.officialWebsite || '',
           }));
           if (
             mbDetails.label &&
@@ -357,6 +464,7 @@ export default function ArtistDetailScreen() {
         }
 
         triggerDeezerEnrichment(resolvedName, Boolean(dbData && dbData.artist.nbFans > 0));
+        triggerOfficialFactsEnrichment(resolvedName, mbDetails.wikidataId);
 
         // Mescla discografia do Supabase com MusicBrainz sem duplicar e aplica capas do Deezer
         setAlbums((prev) => mergeDiscography(prev, mbDetails.albums, deezerIndex));
@@ -405,6 +513,13 @@ export default function ArtistDetailScreen() {
 
   const isFollowing = Boolean(id && followedIds.includes(id));
   const isSuperfan = Boolean(id && superfanIds.includes(id));
+
+  const translatedArtistBio = useTranslatedText(artistInfo.bio);
+  const formattedActiveYears = (() => {
+    const strict = formatStrictActiveYears(artistInfo.activeYears);
+    if (!strict) return '';
+    return strict.replace(/Presente/g, tr('Presente'));
+  })();
 
   const handleToggleFollow = async () => {
     if (!id) return;
@@ -526,7 +641,7 @@ export default function ArtistDetailScreen() {
         {isSyncing && (
           <View style={styles.syncPill}>
             <ActivityIndicator size="small" color="#fff" />
-            <Text style={styles.syncPillText}>Sincronizando...</Text>
+            <Text style={styles.syncPillText}>{tr('Sincronizando...')}</Text>
           </View>
         )}
 
@@ -685,7 +800,7 @@ export default function ArtistDetailScreen() {
                     !isFollowing && !isDark && { color: colors.foreground },
                   ]}
                 >
-                  {isFollowing ? 'Seguindo' : 'Seguir'}
+                  {isFollowing ? t('artist.following') : t('artist.follow')}
                 </Text>
               </TouchableOpacity>
 
@@ -723,7 +838,7 @@ export default function ArtistDetailScreen() {
                       { color: isSuperfan ? '#fbbf24' : isDark ? '#fde68a' : '#b45309' },
                     ]}
                   >
-                    Superfã
+                    {tr('Superfã')}
                   </Text>
                 </TouchableOpacity>
               </Animated.View>
@@ -752,7 +867,7 @@ export default function ArtistDetailScreen() {
               <Text
                 style={[styles.statLabel, { color: colors.mutedForeground }]}
               >
-                Álbuns
+                {tr('Álbuns')}
               </Text>
             </View>
 
@@ -772,7 +887,7 @@ export default function ArtistDetailScreen() {
               <Text
                 style={[styles.statLabel, { color: colors.mutedForeground }]}
               >
-                EPs & Singles
+                {tr('EPs & Singles')}
               </Text>
             </View>
 
@@ -787,128 +902,15 @@ export default function ArtistDetailScreen() {
               <Text
                 style={[styles.statValue, { color: colors.foreground }]}
               >
-                {artistFans.toLocaleString('pt-BR')}
+                {artistFans.toLocaleString()}
               </Text>
               <Text
                 style={[styles.statLabel, { color: colors.mutedForeground }]}
               >
-                Fãs na Comunidade
+                {tr('Fãs na Comunidade')}
               </Text>
             </View>
           </View>
-
-          {/* Biografia Resumida do Artista */}
-          {(isSyncingBio || Boolean(artistInfo.bio)) && (
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => setIsInfoModalOpen(true)}
-              style={{
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-                borderWidth: 1,
-                borderRadius: 16,
-                padding: 14,
-                gap: 6,
-              }}
-            >
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Info size={15} color={colors.primary} />
-                  <Text
-                    style={{
-                      fontSize: 13.5,
-                      fontWeight: '800',
-                      color: colors.foreground,
-                    }}
-                  >
-                    Sobre {artistName}
-                  </Text>
-                </View>
-                <Text
-                  style={{
-                    fontSize: 11.5,
-                    fontWeight: '700',
-                    color: colors.primary,
-                  }}
-                >
-                  Ver mais
-                </Text>
-              </View>
-
-              {isSyncingBio && !artistInfo.bio ? (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 }}>
-                  <ActivityIndicator size="small" color={colors.foreground} />
-                  <Text style={{ fontSize: 12.5, color: colors.mutedForeground }}>
-                    Carregando biografia...
-                  </Text>
-                </View>
-              ) : (
-                <Text
-                  style={{
-                    fontSize: 12.5,
-                    lineHeight: 19,
-                    color: colors.mutedForeground,
-                  }}
-                  numberOfLines={4}
-                >
-                  {artistInfo.bio}
-                </Text>
-              )}
-
-              {Boolean(
-                artistInfo.label &&
-                  artistInfo.label !== 'Não informada' &&
-                  artistInfo.label !== 'Oficial'
-              ) && (
-                <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={() =>
-                    router.push(`/label/${encodeURIComponent(artistInfo.label)}` as any)
-                  }
-                  style={{
-                    marginTop: 6,
-                    paddingTop: 10,
-                    borderTopWidth: 1,
-                    borderTopColor: colors.border,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 10,
-                  }}
-                >
-                  <RecordLabelLogo name={artistInfo.label} size={28} />
-                  <View style={{ flex: 1 }}>
-                    <Text
-                      style={{
-                        fontSize: 10,
-                        fontWeight: '700',
-                        color: colors.mutedForeground,
-                        textTransform: 'uppercase',
-                      }}
-                    >
-                      Gravadora Oficial
-                    </Text>
-                    <Text
-                      style={{
-                        fontSize: 12.5,
-                        fontWeight: '800',
-                        color: colors.foreground,
-                      }}
-                      numberOfLines={1}
-                    >
-                      {artistInfo.label}
-                    </Text>
-                  </View>
-                  <ChevronRight size={15} color={colors.primary} />
-                </TouchableOpacity>
-              )}
-            </TouchableOpacity>
-          )}
 
           {/* Seção de Álbuns */}
           {albums.length > 0 && (
@@ -916,7 +918,7 @@ export default function ArtistDetailScreen() {
               <View style={styles.sectionHeaderRow}>
                 <Disc size={20} color={colors.primary} />
                 <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-                  Álbuns de Estúdio ({albums.length})
+                  {tr(`Álbuns de Estúdio (${albums.length})`)}
                 </Text>
               </View>
 
@@ -973,7 +975,7 @@ export default function ArtistDetailScreen() {
                             color: colors.mutedForeground,
                           }}
                         >
-                          Álbum
+                          {tr('Álbum')}
                         </Text>
                       </View>
                     </View>
@@ -999,7 +1001,7 @@ export default function ArtistDetailScreen() {
                       color: colors.foreground,
                     }}
                   >
-                    Ver mais álbuns
+                    {tr('Ver mais álbuns')}
                   </Text>
                   <ChevronDown size={16} color={colors.foreground} />
                 </TouchableOpacity>
@@ -1013,7 +1015,7 @@ export default function ArtistDetailScreen() {
               <View style={styles.sectionHeaderRow}>
                 <Radio size={20} color={colors.primary} />
                 <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-                  EPs e Singles ({epsAndSingles.length})
+                  {tr(`EPs e Singles (${epsAndSingles.length})`)}
                 </Text>
               </View>
 
@@ -1096,7 +1098,7 @@ export default function ArtistDetailScreen() {
                       color: colors.foreground,
                     }}
                   >
-                    Ver mais EPs e Singles
+                    {tr('Ver mais EPs e Singles')}
                   </Text>
                   <ChevronDown size={16} color={colors.foreground} />
                 </TouchableOpacity>
@@ -1104,129 +1106,235 @@ export default function ArtistDetailScreen() {
             </View>
           )}
 
-          {/* Seção de Indicações e Premiações */}
-          {artistAwards.length > 0 && (
+          {/* Seção de Indicações e Premiações (todas as premiações e indicações da carreira) */}
+          {(isLoadingAwards || artistAwards.length > 0) && (
             <View style={styles.sectionBlock}>
               <View style={styles.sectionHeaderRow}>
                 <Award size={20} color={colors.amber} />
                 <Text
                   style={[styles.sectionTitle, { color: colors.foreground }]}
                 >
-                  Indicações e Premiações ({artistAwards.length})
+                  {tr(`Indicações e Premiações (${artistAwards.length})`)}
                 </Text>
               </View>
 
-              <View style={{ gap: 10 }}>
-                {artistAwards.slice(0, visibleAwardsCount).map((aw) => {
-                  const isWinner = Boolean(aw.isWinner);
-                  return (
-                    <View
-                      key={aw.id}
-                      style={{
-                        backgroundColor: colors.card,
-                        borderColor: isWinner ? `${colors.amber}55` : colors.border,
-                        borderWidth: 1,
-                        borderRadius: 16,
-                        padding: 12,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 12,
-                      }}
-                    >
-                      <AwardLogo
-                        ceremonyName={aw.ceremonyName || aw.category}
-                        logoUrl={aw.logoUrl}
-                        size={44}
-                        isWinner={isWinner}
-                      />
-
-                      <View style={{ flex: 1, gap: 4 }}>
-                        <View
-                          style={{
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 8,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              fontSize: 13,
-                              fontWeight: '800',
-                              color: colors.foreground,
-                              flex: 1,
-                            }}
-                            numberOfLines={1}
-                          >
-                            {aw.ceremonyName} {aw.year ? `• ${aw.year}` : ''}
-                          </Text>
+              {artistAwards.length > 0 && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {(() => {
+                    const winsCount = artistAwards.filter((a) => Boolean(a.isWinner)).length;
+                    const nomsCount = artistAwards.length - winsCount;
+                    return (
+                      <>
+                        {winsCount > 0 && (
                           <View
                             style={{
-                              paddingHorizontal: 8,
-                              paddingVertical: 2,
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 4,
+                              paddingHorizontal: 9,
+                              paddingVertical: 4,
                               borderRadius: 999,
-                              backgroundColor: isWinner
-                                ? `${colors.amber}22`
-                                : `${colors.mutedForeground}22`,
+                              backgroundColor: 'rgba(234, 179, 8, 0.16)',
+                              borderWidth: 1,
+                              borderColor: 'rgba(234, 179, 8, 0.4)',
                             }}
                           >
-                            <Text
-                              style={{
-                                fontSize: 10,
-                                fontWeight: '800',
-                                color: isWinner ? colors.amber : colors.mutedForeground,
-                              }}
-                            >
-                              {isWinner ? 'Vencedor' : 'Indicado'}
+                            <Trophy size={11} color="#eab308" />
+                            <Text style={{ fontSize: 11, fontWeight: '800', color: '#eab308' }}>
+                              {winsCount} {winsCount === 1 ? tr('Vitória') : tr('Vitórias')}
                             </Text>
                           </View>
-                        </View>
+                        )}
+                        {nomsCount > 0 && (
+                          <View
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 4,
+                              paddingHorizontal: 9,
+                              paddingVertical: 4,
+                              borderRadius: 999,
+                              backgroundColor: colors.card,
+                              borderWidth: 1,
+                              borderColor: colors.border,
+                            }}
+                          >
+                            <Award size={11} color={colors.mutedForeground} />
+                            <Text style={{ fontSize: 11, fontWeight: '700', color: colors.mutedForeground }}>
+                              {nomsCount} {nomsCount === 1 ? tr('Indicação') : tr('Indicações')}
+                            </Text>
+                          </View>
+                        )}
+                      </>
+                    );
+                  })()}
+                </View>
+              )}
 
-                        <Text
+              {isLoadingAwards && artistAwards.length === 0 ? (
+                <View
+                  style={{
+                    backgroundColor: colors.card,
+                    borderColor: colors.border,
+                    borderWidth: 1,
+                    borderRadius: 16,
+                    paddingVertical: 18,
+                    paddingHorizontal: 14,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 10,
+                  }}
+                >
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={{ fontSize: 12.5, color: colors.mutedForeground }}>
+                    {tr('Consultando premiações e indicações oficiais...')}
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  <View style={{ gap: 10 }}>
+                    {artistAwards.slice(0, visibleAwardsCount).map((aw) => {
+                      const isWinner = Boolean(aw.isWinner);
+                      return (
+                        <View
+                          key={aw.id}
                           style={{
-                            fontSize: 12,
-                            color: colors.primary,
-                            fontWeight: '700',
+                            backgroundColor: colors.card,
+                            borderColor: isWinner ? `${colors.amber}55` : colors.border,
+                            borderWidth: 1,
+                            borderRadius: 16,
+                            padding: 12,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 12,
                           }}
                         >
-                          {aw.category}
-                        </Text>
+                          <AwardLogo
+                            ceremonyName={aw.ceremonyName || aw.awardName || aw.category}
+                            logoUrl={aw.logoUrl}
+                            size={44}
+                            isWinner={isWinner}
+                          />
 
-                        {Boolean(aw.albumTitle) && (
-                          <Text
-                            style={{
-                              fontSize: 11,
-                              color: colors.mutedForeground,
-                              fontWeight: '600',
-                            }}
-                            numberOfLines={1}
-                          >
-                            Obra: {aw.albumTitle}
+                          <View style={{ flex: 1, gap: 4 }}>
+                            <View
+                              style={{
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 8,
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  fontSize: 13,
+                                  fontWeight: '800',
+                                  color: colors.foreground,
+                                  flex: 1,
+                                }}
+                                numberOfLines={1}
+                              >
+                                {aw.ceremonyName} {aw.year ? `• ${aw.year}` : ''}
+                              </Text>
+                              <View
+                                style={{
+                                  paddingHorizontal: 8,
+                                  paddingVertical: 2,
+                                  borderRadius: 999,
+                                  backgroundColor: isWinner
+                                    ? `${colors.amber}22`
+                                    : `${colors.mutedForeground}22`,
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    fontSize: 10,
+                                    fontWeight: '800',
+                                    color: isWinner ? colors.amber : colors.mutedForeground,
+                                  }}
+                                >
+                                  {isWinner ? tr('Vencedor') : tr('Indicado')}
+                                </Text>
+                              </View>
+                            </View>
+
+                            <Text
+                              style={{
+                                fontSize: 12,
+                                color: colors.primary,
+                                fontWeight: '700',
+                              }}
+                            >
+                              {aw.category}
+                            </Text>
+
+                            {Boolean(aw.albumTitle) && (
+                              <Text
+                                style={{
+                                  fontSize: 11,
+                                  color: colors.mutedForeground,
+                                  fontWeight: '600',
+                                }}
+                                numberOfLines={1}
+                              >
+                                {tr('Obra:')} {aw.albumTitle}
+                              </Text>
+                            )}
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+
+                  {artistAwards.length > 5 && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      {visibleAwardsCount < artistAwards.length && (
+                        <TouchableOpacity
+                          onPress={() =>
+                            setVisibleAwardsCount((prev) =>
+                              Math.min(artistAwards.length, prev + 5)
+                            )
+                          }
+                          style={[
+                            styles.loadMoreBtn,
+                            {
+                              flex: 1,
+                              backgroundColor: colors.card,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.primary }}>
+                            {tr(
+                              `Ver mais (+${Math.min(5, artistAwards.length - visibleAwardsCount)})`
+                            )}
                           </Text>
-                        )}
-                      </View>
+                          <ChevronDown size={15} color={colors.primary} />
+                        </TouchableOpacity>
+                      )}
+                      {visibleAwardsCount > 5 && (
+                        <TouchableOpacity
+                          onPress={() => setVisibleAwardsCount(5)}
+                          style={[
+                            styles.loadMoreBtn,
+                            {
+                              flex: visibleAwardsCount < artistAwards.length ? 0.65 : 1,
+                              backgroundColor: colors.secondary,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.foreground }}>
+                            {tr('Ver menos')}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
-                  );
-                })}
-              </View>
-
-              {visibleAwardsCount < artistAwards.length && (
-                <TouchableOpacity
-                  onPress={() => setVisibleAwardsCount((prev) => prev + 10)}
-                  style={[
-                    styles.loadMoreBtn,
-                    {
-                      backgroundColor: colors.card,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                  activeOpacity={0.8}
-                >
-                  <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.primary }}>
-                    Ver mais premiações ({artistAwards.length - visibleAwardsCount} restantes)
-                  </Text>
-                  <ChevronDown size={15} color={colors.primary} />
-                </TouchableOpacity>
+                  )}
+                </>
               )}
             </View>
           )}
@@ -1240,7 +1348,7 @@ export default function ArtistDetailScreen() {
                   style={[styles.sectionTitle, { color: colors.foreground, flex: 1 }]}
                   numberOfLines={1}
                 >
-                  Artistas parecidos com {artistName}
+                  {tr('Artistas parecidos com')} {artistName}
                 </Text>
               </View>
 
@@ -1365,7 +1473,7 @@ export default function ArtistDetailScreen() {
                   <Text
                     style={{ fontSize: 11, color: colors.mutedForeground }}
                   >
-                    Perfil Verificado • {artistGenre}
+                    {tr('Perfil Verificado •')} {tr(artistGenre)}
                   </Text>
                 </View>
               </View>
@@ -1408,7 +1516,7 @@ export default function ArtistDetailScreen() {
                   size={28}
                 />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.factLabel}>Gravadora Oficial</Text>
+                  <Text style={styles.factLabel}>{t('artist.label')}</Text>
                   <Text
                     style={[
                       styles.factValue,
@@ -1437,7 +1545,7 @@ export default function ArtistDetailScreen() {
               >
                 <Globe size={15} color="#38bdf8" />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.factLabel}>País / Origem</Text>
+                  <Text style={styles.factLabel}>{tr('País / Origem')}</Text>
                   <Text
                     style={[
                       styles.factValue,
@@ -1461,7 +1569,7 @@ export default function ArtistDetailScreen() {
               >
                 <Calendar size={15} color="#a855f7" />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.factLabel}>Período de Atividade</Text>
+                  <Text style={styles.factLabel}>{t('artist.activeYears')}</Text>
                   <Text
                     style={[
                       styles.factValue,
@@ -1469,11 +1577,57 @@ export default function ArtistDetailScreen() {
                     ]}
                     numberOfLines={1}
                   >
-                    {artistInfo.activeYears || 'Carreira Ativa'}
-                    {artistInfo.type ? ` • ${artistInfo.type}` : ''}
+                    {formattedActiveYears || (isLoadingOfficialFacts ? '...' : '—')}
                   </Text>
                 </View>
               </View>
+
+              {/* Site Oficial */}
+              <TouchableOpacity
+                activeOpacity={0.8}
+                disabled={!artistInfo.officialWebsite}
+                onPress={() => {
+                  if (!artistInfo.officialWebsite) return;
+                  Linking.openURL(artistInfo.officialWebsite).catch(() => {});
+                }}
+                style={[
+                  styles.factCard,
+                  {
+                    backgroundColor: colors.secondary,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <ExternalLink
+                  size={15}
+                  color={artistInfo.officialWebsite ? colors.primary : colors.mutedForeground}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.factLabel}>{tr('Site Oficial')}</Text>
+                  <Text
+                    style={[
+                      styles.factValue,
+                      {
+                        color: artistInfo.officialWebsite
+                          ? colors.primary
+                          : colors.mutedForeground,
+                      },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {artistInfo.officialWebsite
+                      ? artistInfo.officialWebsite
+                          .replace(/^https?:\/\/(www\.)?/i, '')
+                          .replace(/\/$/, '')
+                      : isLoadingOfficialFacts
+                        ? '...'
+                        : tr('Não informado')}
+                  </Text>
+                </View>
+                {Boolean(artistInfo.officialWebsite) && (
+                  <ChevronRight size={15} color={colors.primary} />
+                )}
+              </TouchableOpacity>
             </View>
 
             {/* Descrição / Biografia */}
@@ -1485,19 +1639,20 @@ export default function ArtistDetailScreen() {
                   color: colors.foreground,
                 }}
               >
-                Biografia e Trajetória
+                {t('artist.biography')}
               </Text>
               {isSyncingBio && !artistInfo.bio ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 }}>
                   <ActivityIndicator size="small" color={colors.primary} />
                   <Text style={{ fontSize: 12.5, color: colors.mutedForeground }}>
-                    Carregando biografia...
+                    ...
                   </Text>
                 </View>
               ) : (() => {
                 const bioText =
+                  translatedArtistBio?.trim() ||
                   artistInfo.bio?.trim() ||
-                  'Informações biográficas ainda não disponíveis para este artista.';
+                  t('artist.noBio');
                 const canExpand = bioText.length > 160;
                 return (
                   <View style={{ gap: 6 }}>
@@ -1562,7 +1717,7 @@ export default function ArtistDetailScreen() {
                   fontStyle: 'italic',
                 }}
               >
-                Fonte: {artistInfo.source}
+                {tr('Fonte:')} {artistInfo.source}
               </Text>
             </View>
           </View>

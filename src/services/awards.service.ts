@@ -1,175 +1,665 @@
 import { type ArtistAwardRecord } from './catalog.service';
 import { type AlbumAward } from './musicBrainz.service';
 
-const WIKI_HEADERS = {
+export const WIKI_HEADERS = {
   Accept: 'application/json',
+  'User-Agent': 'MusicpostrMobile/1.0 (https://musicpostr.app)',
+};
+
+export const WIKI_IMAGE_HEADERS = {
   'User-Agent': 'MusicpostrMobile/1.0 (https://musicpostr.app)',
 };
 
 const awardLogoCache = new Map<string, string | null>();
 const inflightAwardLogo = new Map<string, Promise<string | null>>();
 const artistAwardsCache = new Map<string, ArtistAwardRecord[]>();
+const allArtistAwardsCache = new Map<string, ArtistAwardRecord[]>();
+const inflightAllArtistAwards = new Map<string, Promise<ArtistAwardRecord[]>>();
 const albumAwardsCache = new Map<string, AlbumAward[]>();
 const inflightAlbumAwards = new Map<string, Promise<AlbumAward[]>>();
 
 interface CeremonyDefinition {
   key: string;
   name: string;
-  enWikiTitle: string;
+  wikiTitle: string;
+  wikiSite?: 'en' | 'pt' | 'es';
+  officialDomain?: string;
   keywords: string[];
 }
 
 const CEREMONY_DEFINITIONS: CeremonyDefinition[] = [
   {
     key: 'latin_grammy',
-    name: 'Grammy Latino',
-    enWikiTitle: 'Latin_Grammy_Award',
+    name: 'Latin Grammy Awards',
+    wikiTitle: 'Latin_Grammy_Award',
+    wikiSite: 'en',
+    officialDomain: 'latingrammy.com',
     keywords: ['latin grammy', 'grammy latino'],
   },
   {
     key: 'grammy',
     name: 'Grammy Awards',
-    enWikiTitle: 'Grammy_Award',
+    wikiTitle: 'Grammy_Award',
+    wikiSite: 'en',
+    officialDomain: 'grammy.com',
     keywords: ['grammy'],
+  },
+  {
+    key: 'vma_japan',
+    name: 'MTV Video Music Awards Japan',
+    wikiTitle: 'MTV_Video_Music_Awards_Japan',
+    wikiSite: 'en',
+    officialDomain: 'mtvjapan.com',
+    keywords: ['video music awards japan', 'vmaj', 'mtv japan'],
+  },
+  {
+    key: 'vmb',
+    name: 'MTV Video Music Brasil',
+    wikiTitle: 'MTV_Video_Music_Brasil',
+    wikiSite: 'pt',
+    officialDomain: 'mtv.com.br',
+    keywords: ['video music brasil', 'mtv vmb', 'vmb'],
   },
   {
     key: 'vma',
     name: 'MTV Video Music Awards',
-    enWikiTitle: 'MTV_Video_Music_Award',
+    wikiTitle: 'MTV_Video_Music_Award',
+    wikiSite: 'en',
+    officialDomain: 'mtv.com',
     keywords: ['video music award', 'vma', 'mtv video'],
   },
   {
     key: 'ema',
     name: 'MTV Europe Music Awards',
-    enWikiTitle: 'MTV_Europe_Music_Award',
+    wikiTitle: 'MTV_Europe_Music_Award',
+    wikiSite: 'en',
+    officialDomain: 'mtvema.com',
     keywords: ['europe music award', 'ema', 'mtv europe'],
+  },
+  {
+    key: 'mtv_miaw',
+    name: 'MTV MIAW',
+    wikiTitle: 'MTV_Millennial_Awards',
+    wikiSite: 'en',
+    officialDomain: 'mtvla.com',
+    keywords: ['miaw', 'millennial award'],
   },
   {
     key: 'brit',
     name: 'BRIT Awards',
-    enWikiTitle: 'Brit_Awards',
+    wikiTitle: 'Brit_Awards',
+    wikiSite: 'en',
+    officialDomain: 'brits.co.uk',
     keywords: ['brit award', 'brits'],
+  },
+  {
+    key: 'latin_billboard',
+    name: 'Billboard Latin Music Awards',
+    wikiTitle: 'Billboard_Latin_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'billboard.com',
+    keywords: ['billboard latin', 'latino da billboard'],
   },
   {
     key: 'bbma',
     name: 'Billboard Music Awards',
-    enWikiTitle: 'Billboard_Music_Award',
+    wikiTitle: 'Billboard_Music_Award',
+    wikiSite: 'en',
+    officialDomain: 'billboard.com',
     keywords: ['billboard'],
+  },
+  {
+    key: 'latin_ama',
+    name: 'Latin American Music Awards',
+    wikiTitle: 'Latin_American_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'telemundo.com',
+    keywords: ['latin american music award'],
   },
   {
     key: 'ama',
     name: 'American Music Awards',
-    enWikiTitle: 'American_Music_Awards',
-    keywords: ['american music award'],
+    wikiTitle: 'American_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'theamas.com',
+    keywords: ['american music award', 'amas'],
   },
   {
     key: 'oscar',
     name: 'Academy Awards (Oscar)',
-    enWikiTitle: 'Academy_Awards',
+    wikiTitle: 'Academy_Awards',
+    wikiSite: 'en',
+    officialDomain: 'oscars.org',
     keywords: ['academy award', 'oscar'],
   },
   {
     key: 'golden_globe',
     name: 'Golden Globe Awards',
-    enWikiTitle: 'Golden_Globe_Awards',
+    wikiTitle: 'Golden_Globe_Awards',
+    wikiSite: 'en',
+    officialDomain: 'goldenglobes.com',
     keywords: ['golden globe', 'globo de ouro'],
+  },
+  {
+    key: 'critics_choice',
+    name: "Critics' Choice Awards",
+    wikiTitle: "Critics'_Choice_Awards",
+    wikiSite: 'en',
+    officialDomain: 'criticschoice.com',
+    keywords: ["critics' choice", 'critics choice'],
+  },
+  {
+    key: 'bet_hiphop',
+    name: 'BET Hip Hop Awards',
+    wikiTitle: 'BET_Hip_Hop_Awards',
+    wikiSite: 'en',
+    officialDomain: 'bet.com',
+    keywords: ['bet hip hop'],
   },
   {
     key: 'bet',
     name: 'BET Awards',
-    enWikiTitle: 'BET_Awards',
-    keywords: ['bet award', 'bet hip hop'],
+    wikiTitle: 'BET_Awards',
+    wikiSite: 'en',
+    officialDomain: 'bet.com',
+    keywords: ['bet award'],
   },
   {
     key: 'iheart',
     name: 'iHeartRadio Music Awards',
-    enWikiTitle: 'IHeartRadio_Music_Awards',
+    wikiTitle: 'IHeartRadio_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'iheart.com',
     keywords: ['iheartradio', 'iheart'],
   },
   {
     key: 'mercury',
     name: 'Mercury Prize',
-    enWikiTitle: 'Mercury_Prize',
+    wikiTitle: 'Mercury_Prize',
+    wikiSite: 'en',
+    officialDomain: 'mercuryprize.com',
     keywords: ['mercury prize', 'mercury music'],
+  },
+  {
+    key: 'polaris',
+    name: 'Polaris Music Prize',
+    wikiTitle: 'Polaris_Music_Prize',
+    wikiSite: 'en',
+    officialDomain: 'polarismusicprize.ca',
+    keywords: ['polaris music prize', 'polaris prize'],
   },
   {
     key: 'juno',
     name: 'Juno Awards',
-    enWikiTitle: 'Juno_Award',
+    wikiTitle: 'Juno_Award',
+    wikiSite: 'en',
+    officialDomain: 'junoawards.ca',
     keywords: ['juno award'],
   },
   {
     key: 'aria',
     name: 'ARIA Music Awards',
-    enWikiTitle: 'ARIA_Music_Awards',
+    wikiTitle: 'ARIA_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'aria.com.au',
     keywords: ['aria music', 'aria award'],
   },
   {
     key: 'mama',
     name: 'MAMA Awards',
-    enWikiTitle: 'MAMA_Awards',
+    wikiTitle: 'MAMA_Awards',
+    wikiSite: 'en',
+    officialDomain: 'mnetplus.world',
     keywords: ['mama award', 'mnet asian'],
   },
   {
     key: 'mma',
     name: 'Melon Music Awards',
-    enWikiTitle: 'Melon_Music_Awards',
+    wikiTitle: 'Melon_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'melon.com',
     keywords: ['melon music'],
+  },
+  {
+    key: 'golden_disc',
+    name: 'Golden Disc Awards',
+    wikiTitle: 'Golden_Disc_Awards',
+    wikiSite: 'en',
+    officialDomain: 'goldendisc.co.kr',
+    keywords: ['golden disc'],
+  },
+  {
+    key: 'circle_chart',
+    name: 'Circle Chart Music Awards',
+    wikiTitle: 'Circle_Chart_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'circlechart.kr',
+    keywords: ['circle chart', 'gaon chart'],
+  },
+  {
+    key: 'seoul_music',
+    name: 'Seoul Music Awards',
+    wikiTitle: 'Seoul_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'seoulmusicawards.com',
+    keywords: ['seoul music'],
+  },
+  {
+    key: 'korean_music',
+    name: 'Korean Music Awards',
+    wikiTitle: 'Korean_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'koreanmusicawards.com',
+    keywords: ['korean music award'],
+  },
+  {
+    key: 'japan_gold_disc',
+    name: 'Japan Gold Disc Award',
+    wikiTitle: 'Japan_Gold_Disc_Award',
+    wikiSite: 'en',
+    officialDomain: 'golddisc.jp',
+    keywords: ['japan gold disc'],
   },
   {
     key: 'multishow',
     name: 'Prêmio Multishow',
-    enWikiTitle: 'Prêmio_Multishow_de_Música_Brasileira',
+    wikiTitle: 'Prêmio_Multishow_de_Música_Brasileira',
+    wikiSite: 'pt',
+    officialDomain: 'multishow.globo.com',
     keywords: ['multishow'],
   },
   {
     key: 'pmb',
     name: 'Prêmio da Música Brasileira',
-    enWikiTitle: 'Prêmio_da_Música_Brasileira',
-    keywords: ['música brasileira', 'premio da musica'],
+    wikiTitle: 'Prêmio_da_Música_Brasileira',
+    wikiSite: 'pt',
+    officialDomain: 'premiodamusica.com.br',
+    keywords: ['música brasileira', 'musica brasileira', 'premio da musica'],
+  },
+  {
+    key: 'apca',
+    name: 'Prêmio APCA',
+    wikiTitle: 'Prêmio_APCA',
+    wikiSite: 'pt',
+    officialDomain: 'apca.org.br',
+    keywords: ['apca', 'críticos de arte de são paulo'],
+  },
+  {
+    key: 'wme',
+    name: 'WME Awards',
+    wikiTitle: "Women's_Music_Event_Awards",
+    wikiSite: 'pt',
+    officialDomain: 'womensmusicevent.com.br',
+    keywords: ['wme award', "women's music event"],
+  },
+  {
+    key: 'breaktudo',
+    name: 'BreakTudo Awards',
+    wikiTitle: 'BreakTudo_Awards',
+    wikiSite: 'pt',
+    officialDomain: 'breaktudoawards.com',
+    keywords: ['breaktudo'],
+  },
+  {
+    key: 'meus_premios_nick',
+    name: 'Meus Prêmios Nick',
+    wikiTitle: 'Meus_Prêmios_Nick',
+    wikiSite: 'pt',
+    officialDomain: 'nickelodeon.com.br',
+    keywords: ['meus prêmios nick', 'meus premios nick'],
+  },
+  {
+    key: 'trofeu_imprensa',
+    name: 'Troféu Imprensa',
+    wikiTitle: 'Troféu_Imprensa',
+    wikiSite: 'pt',
+    officialDomain: 'sbt.com.br',
+    keywords: ['troféu imprensa', 'trofeu imprensa'],
+  },
+  {
+    key: 'melhores_do_ano',
+    name: 'Melhores do Ano',
+    wikiTitle: 'Melhores_do_Ano',
+    wikiSite: 'pt',
+    officialDomain: 'gshow.globo.com',
+    keywords: ['melhores do ano'],
+  },
+  {
+    key: 'premio_jovem',
+    name: 'Prêmio Jovem Brasileiro',
+    wikiTitle: 'Prêmio_Jovem_Brasileiro',
+    wikiSite: 'pt',
+    officialDomain: 'premiojovem.com.br',
+    keywords: ['jovem brasileiro'],
+  },
+  {
+    key: 'los40',
+    name: 'LOS40 Music Awards',
+    wikiTitle: 'LOS40_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'los40.com',
+    keywords: ['los40', 'los 40'],
+  },
+  {
+    key: 'premios_gardel',
+    name: 'Premios Gardel',
+    wikiTitle: 'Premios_Gardel',
+    wikiSite: 'es',
+    officialDomain: 'premiosgardel.org.ar',
+    keywords: ['premios gardel', 'gardel award'],
+  },
+  {
+    key: 'lo_nuestro',
+    name: 'Premio Lo Nuestro',
+    wikiTitle: 'Lo_Nuestro_Awards',
+    wikiSite: 'en',
+    officialDomain: 'univision.com',
+    keywords: ['lo nuestro'],
+  },
+  {
+    key: 'juventud',
+    name: 'Premios Juventud',
+    wikiTitle: 'Premios_Juventud',
+    wikiSite: 'en',
+    officialDomain: 'univision.com',
+    keywords: ['premios juventud'],
+  },
+  {
+    key: 'premios_odeon',
+    name: 'Premios Odeón',
+    wikiTitle: 'Premios_Odeón',
+    wikiSite: 'es',
+    officialDomain: 'premiosodeon.com',
+    keywords: ['odeón', 'odeon'],
   },
   {
     key: 'nme',
     name: 'NME Awards',
-    enWikiTitle: 'NME_Awards',
+    wikiTitle: 'NME_Awards',
+    wikiSite: 'en',
+    officialDomain: 'nme.com',
     keywords: ['nme award'],
   },
   {
     key: 'nrj',
     name: 'NRJ Music Awards',
-    enWikiTitle: 'NRJ_Music_Award',
+    wikiTitle: 'NRJ_Music_Award',
+    wikiSite: 'en',
+    officialDomain: 'nrj.fr',
     keywords: ['nrj music'],
+  },
+  {
+    key: 'victoires',
+    name: 'Victoires de la Musique',
+    wikiTitle: 'Victoires_de_la_Musique',
+    wikiSite: 'en',
+    officialDomain: 'lesvictoiresdelamusique.fr',
+    keywords: ['victoires de la musique'],
+  },
+  {
+    key: 'echo',
+    name: 'Echo Music Prize',
+    wikiTitle: 'Echo_Music_Prize',
+    wikiSite: 'en',
+    officialDomain: 'echopop.de',
+    keywords: ['echo music', 'echo award', 'echo pop'],
+  },
+  {
+    key: 'grammis',
+    name: 'Grammis Awards',
+    wikiTitle: 'Grammis',
+    wikiSite: 'en',
+    officialDomain: 'grammis.se',
+    keywords: ['grammis'],
+  },
+  {
+    key: 'danish_music',
+    name: 'Danish Music Awards',
+    wikiTitle: 'Danish_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'ifpi.dk',
+    keywords: ['danish music'],
+  },
+  {
+    key: 'mobo',
+    name: 'MOBO Awards',
+    wikiTitle: 'MOBO_Awards',
+    wikiSite: 'en',
+    officialDomain: 'mobo.com',
+    keywords: ['mobo award'],
   },
   {
     key: 'soul_train',
     name: 'Soul Train Music Awards',
-    enWikiTitle: 'Soul_Train_Music_Awards',
+    wikiTitle: 'Soul_Train_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'bet.com',
     keywords: ['soul train'],
+  },
+  {
+    key: 'naacp',
+    name: 'NAACP Image Awards',
+    wikiTitle: 'NAACP_Image_Awards',
+    wikiSite: 'en',
+    officialDomain: 'naacpimageawards.net',
+    keywords: ['naacp image'],
+  },
+  {
+    key: 'glaad',
+    name: 'GLAAD Media Awards',
+    wikiTitle: 'GLAAD_Media_Awards',
+    wikiSite: 'en',
+    officialDomain: 'glaad.org',
+    keywords: ['glaad'],
   },
   {
     key: 'peoples_choice',
     name: "People's Choice Awards",
-    enWikiTitle: "People's_Choice_Awards",
+    wikiTitle: "People's_Choice_Awards",
+    wikiSite: 'en',
+    officialDomain: 'votepca.com',
     keywords: ["people's choice", 'peoples choice'],
   },
   {
     key: 'teen_choice',
     name: 'Teen Choice Awards',
-    enWikiTitle: 'Teen_Choice_Awards',
+    wikiTitle: 'Teen_Choice_Awards',
+    wikiSite: 'en',
+    officialDomain: 'fox.com',
     keywords: ['teen choice'],
   },
   {
-    key: 'mtv_miaw',
-    name: 'MTV MIAW',
-    enWikiTitle: 'MTV_Millennial_Awards',
-    keywords: ['miaw', 'millennial award'],
+    key: 'kids_choice',
+    name: "Nickelodeon Kids' Choice Awards",
+    wikiTitle: "Nickelodeon_Kids'_Choice_Awards",
+    wikiSite: 'en',
+    officialDomain: 'nick.com',
+    keywords: ["kids' choice", 'kids choice'],
+  },
+  {
+    key: 'cma',
+    name: 'Country Music Association Awards',
+    wikiTitle: 'Country_Music_Association_Awards',
+    wikiSite: 'en',
+    officialDomain: 'cmaawards.com',
+    keywords: ['country music association', 'cma award'],
+  },
+  {
+    key: 'acm',
+    name: 'Academy of Country Music Awards',
+    wikiTitle: 'Academy_of_Country_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'acmcountry.com',
+    keywords: ['academy of country music', 'acm award'],
+  },
+  {
+    key: 'cmt',
+    name: 'CMT Music Awards',
+    wikiTitle: 'CMT_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'cmt.com',
+    keywords: ['cmt music'],
+  },
+  {
+    key: 'dove',
+    name: 'GMA Dove Awards',
+    wikiTitle: 'GMA_Dove_Awards',
+    wikiSite: 'en',
+    officialDomain: 'doveawards.com',
+    keywords: ['dove award'],
+  },
+  {
+    key: 'kerrang',
+    name: 'Kerrang! Awards',
+    wikiTitle: 'Kerrang!_Awards',
+    wikiSite: 'en',
+    officialDomain: 'kerrang.com',
+    keywords: ['kerrang'],
+  },
+  {
+    key: 'q_awards',
+    name: 'Q Awards',
+    wikiTitle: 'Q_Awards',
+    wikiSite: 'en',
+    officialDomain: 'qthemusic.com',
+    keywords: ['q awards', 'q award'],
+  },
+  {
+    key: 'ukmva',
+    name: 'UK Music Video Awards',
+    wikiTitle: 'UK_Music_Video_Awards',
+    wikiSite: 'en',
+    officialDomain: 'ukmva.com',
+    keywords: ['uk music video'],
+  },
+  {
+    key: 'apple_music',
+    name: 'Apple Music Awards',
+    wikiTitle: 'Apple_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'music.apple.com',
+    keywords: ['apple music award'],
+  },
+  {
+    key: 'spotify',
+    name: 'Spotify Awards',
+    wikiTitle: 'Spotify_Awards',
+    wikiSite: 'en',
+    officialDomain: 'open.spotify.com',
+    keywords: ['spotify award'],
+  },
+  {
+    key: 'webby',
+    name: 'Webby Awards',
+    wikiTitle: 'Webby_Awards',
+    wikiSite: 'en',
+    officialDomain: 'webbyawards.com',
+    keywords: ['webby'],
+  },
+  {
+    key: 'world_music',
+    name: 'World Music Awards',
+    wikiTitle: 'World_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'worldmusicawards.com',
+    keywords: ['world music award'],
+  },
+  {
+    key: 'global_awards',
+    name: 'Global Awards',
+    wikiTitle: 'Global_Awards',
+    wikiSite: 'en',
+    officialDomain: 'global.com',
+    keywords: ['global award'],
+  },
+  {
+    key: 'ifpi',
+    name: 'IFPI Global Recording Awards',
+    wikiTitle: 'International_Federation_of_the_Phonographic_Industry',
+    wikiSite: 'en',
+    officialDomain: 'ifpi.org',
+    keywords: ['ifpi'],
+  },
+  {
+    key: 'guinness',
+    name: 'Guinness World Records',
+    wikiTitle: 'Guinness_World_Records',
+    wikiSite: 'en',
+    officialDomain: 'guinnessworldrecords.com',
+    keywords: ['guinness'],
+  },
+  {
+    key: 'ivor_novello',
+    name: 'Ivor Novello Awards',
+    wikiTitle: 'Ivor_Novello_Awards',
+    wikiSite: 'en',
+    officialDomain: 'ivorsacademy.com',
+    keywords: ['ivor novello'],
+  },
+  {
+    key: 'ascap',
+    name: 'ASCAP Music Awards',
+    wikiTitle: 'American_Society_of_Composers,_Authors_and_Publishers',
+    wikiSite: 'en',
+    officialDomain: 'ascap.com',
+    keywords: ['ascap'],
+  },
+  {
+    key: 'bmi',
+    name: 'BMI Music Awards',
+    wikiTitle: 'Broadcast_Music,_Inc.',
+    wikiSite: 'en',
+    officialDomain: 'bmi.com',
+    keywords: ['bmi pop', 'bmi music', 'bmi r&b', 'bmi london', 'bmi latin', 'bmi award'],
+  },
+  {
+    key: 'radio_disney',
+    name: 'Radio Disney Music Awards',
+    wikiTitle: 'Radio_Disney_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'disney.com',
+    keywords: ['radio disney'],
+  },
+  {
+    key: 'mtv_africa',
+    name: 'MTV Africa Music Awards',
+    wikiTitle: 'MTV_Africa_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'mtvbase.com',
+    keywords: ['mtv africa'],
+  },
+  {
+    key: 'headies',
+    name: 'The Headies',
+    wikiTitle: 'The_Headies',
+    wikiSite: 'en',
+    officialDomain: 'theheadies.com',
+    keywords: ['headies'],
+  },
+  {
+    key: 'swiss_music',
+    name: 'Swiss Music Awards',
+    wikiTitle: 'Swiss_Music_Awards',
+    wikiSite: 'en',
+    officialDomain: 'swissmusicawards.ch',
+    keywords: ['swiss music'],
+  },
+  {
+    key: 'edison',
+    name: 'Edison Award',
+    wikiTitle: 'Edison_Award',
+    wikiSite: 'en',
+    officialDomain: 'edisons.nl',
+    keywords: ['edison award', 'edison pop'],
   },
 ];
 
 export function detectAwardCeremony(rawText: string): {
   ceremonyKey: string;
   ceremonyName: string;
-  enWikiTitle?: string;
+  wikiTitle?: string;
+  wikiSite?: 'en' | 'pt' | 'es';
+  officialDomain?: string;
 } {
   const lower = (rawText || '').toLowerCase().trim();
   for (const def of CEREMONY_DEFINITIONS) {
@@ -177,7 +667,9 @@ export function detectAwardCeremony(rawText: string): {
       return {
         ceremonyKey: def.key,
         ceremonyName: def.name,
-        enWikiTitle: def.enWikiTitle,
+        wikiTitle: def.wikiTitle,
+        wikiSite: def.wikiSite || 'en',
+        officialDomain: def.officialDomain,
       };
     }
   }
@@ -187,6 +679,27 @@ export function detectAwardCeremony(rawText: string): {
   };
 }
 
+/**
+ * URL oficial de fallback (favicon HD do domínio oficial da cerimônia) caso a logo do Commons/Wikidata falhe.
+ */
+export function getAwardFallbackLogoUrl(ceremonyOrName: string): string | null {
+  const detected = detectAwardCeremony(ceremonyOrName);
+  if (detected.officialDomain) {
+    return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(
+      detected.officialDomain
+    )}&sz=128`;
+  }
+  return null;
+}
+
+function isUsableRasterImageUrl(url: string): boolean {
+  if (!url || !/^https?:\/\//i.test(url)) return false;
+  // Evita SVGs puros (expo-image no Android falha em alguns SVGs externos sem rasterização)
+  if (/\.svg(\?.*)?$/i.test(url) && !/\.svg\.png/i.test(url)) return false;
+  if (/\.ogv|\.webm|\.pdf|\.djvu|\.tiff?$/i.test(url)) return false;
+  return true;
+}
+
 async function resolveCommonsThumbUrl(fileName: string): Promise<string | null> {
   const cleanName = fileName.replace(/^File:/i, '').trim();
   if (!cleanName) return null;
@@ -194,26 +707,37 @@ async function resolveCommonsThumbUrl(fileName: string): Promise<string | null> 
     const res = await fetch(
       `https://commons.wikimedia.org/w/api.php?action=query&titles=${encodeURIComponent(
         `File:${cleanName}`
-      )}&prop=imageinfo&iiprop=url&iiurlwidth=300&format=json&origin=*`
+      )}&prop=imageinfo&iiprop=url&iiurlwidth=240&format=json&origin=*`,
+      { headers: WIKI_HEADERS }
     );
     if (!res.ok) return null;
     const json = await res.json();
     const pages = json?.query?.pages || {};
     const firstPage: any = Object.values(pages)[0];
     const info = firstPage?.imageinfo?.[0];
-    return info?.thumburl || info?.url || null;
+    if (info?.thumburl && isUsableRasterImageUrl(String(info.thumburl))) {
+      return String(info.thumburl);
+    }
+    if (info?.url && isUsableRasterImageUrl(String(info.url))) {
+      return String(info.url);
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
-async function fetchAwardLogoFromWikiTitle(enWikiTitle: string): Promise<string | null> {
+async function fetchAwardLogoFromWikiTitle(
+  wikiTitle: string,
+  wikiSite: 'en' | 'pt' | 'es' = 'en'
+): Promise<string | null> {
   try {
-    // 1. Tenta propriedade oficial P154 (logo image) ou P18 (image) no Wikidata
+    // 1. Propriedade oficial P154 (logo image) ou P18 (image) no Wikidata no site correto
     const wdRes = await fetch(
-      `https://www.wikidata.org/w/api.php?action=wbgetentities&sites=enwiki&titles=${encodeURIComponent(
-        enWikiTitle
-      )}&props=claims&format=json&origin=*`
+      `https://www.wikidata.org/w/api.php?action=wbgetentities&sites=${wikiSite}wiki&titles=${encodeURIComponent(
+        wikiTitle
+      )}&props=claims&format=json&origin=*`,
+      { headers: WIKI_HEADERS }
     );
     if (wdRes.ok) {
       const wdJson = await wdRes.json();
@@ -230,15 +754,42 @@ async function fetchAwardLogoFromWikiTitle(enWikiTitle: string): Promise<string 
       }
     }
 
-    // 2. Fallback para a imagem oficial do resumo da Wikipedia
+    // 2. Fallback para a imagem oficial do resumo da Wikipedia (no site da premiação)
     const sumRes = await fetch(
-      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(enWikiTitle)}`
+      `https://${wikiSite}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiTitle)}`,
+      { headers: WIKI_HEADERS }
     );
     if (sumRes.ok) {
       const sumJson = await sumRes.json();
-      if (sumJson?.thumbnail?.source) {
-        return String(sumJson.thumbnail.source);
+      const src = sumJson?.thumbnail?.source ? String(sumJson.thumbnail.source) : '';
+      if (isUsableRasterImageUrl(src)) {
+        return src;
       }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+async function searchCommonsLogoByCeremonyName(ceremonyName: string): Promise<string | null> {
+  try {
+    const clean = ceremonyName.replace(/[()]/g, '').trim();
+    if (!clean) return null;
+    const res = await fetch(
+      `https://commons.wikimedia.org/w/api.php?action=query&list=search&srnamespace=6&srsearch=${encodeURIComponent(
+        `"${clean}" logo`
+      )}&srlimit=3&format=json&origin=*`,
+      { headers: WIKI_HEADERS }
+    );
+    if (!res.ok) return null;
+    const json = await res.json();
+    const hits: any[] = Array.isArray(json?.query?.search) ? json.query.search : [];
+    for (const hit of hits) {
+      const title = String(hit?.title || '');
+      if (!title) continue;
+      const thumb = await resolveCommonsThumbUrl(title);
+      if (thumb) return thumb;
     }
   } catch {
     // ignore
@@ -266,21 +817,27 @@ export async function resolveOfficialAwardLogo(ceremonyOrName: string): Promise<
 
   const promise = (async (): Promise<string | null> => {
     try {
-      if (detected.enWikiTitle) {
-        const url = await fetchAwardLogoFromWikiTitle(detected.enWikiTitle);
+      // Camada 1: Wikipedia/Wikidata mapeado oficialmente
+      if (detected.wikiTitle) {
+        const url = await fetchAwardLogoFromWikiTitle(
+          detected.wikiTitle,
+          detected.wikiSite || 'en'
+        );
         if (url) {
           awardLogoCache.set(key, url);
           return url;
         }
       }
 
-      // Busca dinâmica no Wikidata pelo nome da premiação
-      const searchRes = await fetch(
-        `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(
-          detected.ceremonyName
-        )}&language=en&limit=2&format=json&origin=*`
-      );
-      if (searchRes.ok) {
+      // Camada 2: Busca dinâmica no Wikidata (EN e PT) pelo nome da premiação
+      for (const lang of ['en', 'pt'] as const) {
+        const searchRes = await fetch(
+          `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(
+            detected.ceremonyName
+          )}&language=${lang}&limit=3&format=json&origin=*`,
+          { headers: WIKI_HEADERS }
+        );
+        if (!searchRes.ok) continue;
         const searchJson = await searchRes.json();
         const items: any[] = Array.isArray(searchJson?.search) ? searchJson.search : [];
         for (const item of items) {
@@ -288,7 +845,8 @@ export async function resolveOfficialAwardLogo(ceremonyOrName: string): Promise<
           const entRes = await fetch(
             `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(
               item.id
-            )}&props=claims&format=json&origin=*`
+            )}&props=claims&format=json&origin=*`,
+            { headers: WIKI_HEADERS }
           );
           if (!entRes.ok) continue;
           const entJson = await entRes.json();
@@ -303,14 +861,45 @@ export async function resolveOfficialAwardLogo(ceremonyOrName: string): Promise<
               return url;
             }
           }
+          // Tenta também o site oficial (P856) no Wikidata para obter o ícone oficial do site!
+          const officialSite = entity?.claims?.P856?.[0]?.mainsnak?.datavalue?.value;
+          if (typeof officialSite === 'string' && /^https?:\/\//i.test(officialSite)) {
+            try {
+              const host = new URL(officialSite).hostname.replace(/^www\./, '');
+              if (host) {
+                const fav = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(
+                  host
+                )}&sz=128`;
+                awardLogoCache.set(key, fav);
+                return fav;
+              }
+            } catch {
+              // ignore
+            }
+          }
         }
+      }
+
+      // Camada 3: Busca direta de logo no Wikimedia Commons
+      const commonsLogo = await searchCommonsLogoByCeremonyName(detected.ceremonyName);
+      if (commonsLogo) {
+        awardLogoCache.set(key, commonsLogo);
+        return commonsLogo;
+      }
+
+      // Camada 4: Fallback pelo domínio oficial da cerimônia (favicon HD 128px)
+      const fallback = getAwardFallbackLogoUrl(ceremonyOrName);
+      if (fallback) {
+        awardLogoCache.set(key, fallback);
+        return fallback;
       }
 
       awardLogoCache.set(key, null);
       return null;
     } catch {
-      awardLogoCache.set(key, null);
-      return null;
+      const fallback = getAwardFallbackLogoUrl(ceremonyOrName);
+      awardLogoCache.set(key, fallback);
+      return fallback;
     } finally {
       inflightAwardLogo.delete(key);
     }
@@ -328,7 +917,8 @@ async function resolveArtistWikidataQid(artistName: string): Promise<string | nu
     const res = await fetch(
       `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(
         clean
-      )}&language=en&limit=5&format=json&origin=*`
+      )}&language=en&limit=5&format=json&origin=*`,
+      { headers: WIKI_HEADERS }
     );
     if (!res.ok) return null;
     const json = await res.json();
@@ -395,6 +985,42 @@ function extractAwardClaimsFromEntity(
   return results;
 }
 
+async function fetchWikidataLabelsBatch(qids: string[]): Promise<Map<string, string>> {
+  const labelMap = new Map<string, string>();
+  const unique = Array.from(new Set(qids.filter(Boolean)));
+  const BATCH = 48;
+
+  for (let i = 0; i < unique.length; i += BATCH) {
+    const slice = unique.slice(i, i + BATCH);
+    try {
+      const lblRes = await fetch(
+        `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(
+          slice.join('|')
+        )}&props=labels&languages=pt|pt-br|en|es&format=json&origin=*`,
+        { headers: WIKI_HEADERS }
+      );
+      if (!lblRes.ok) continue;
+      const lblJson = await lblRes.json();
+      const entities = lblJson?.entities || {};
+      for (const id of slice) {
+        const labels = entities?.[id]?.labels;
+        const label =
+          labels?.pt?.value ||
+          labels?.['pt-br']?.value ||
+          labels?.en?.value ||
+          labels?.es?.value ||
+          '';
+        if (label) {
+          labelMap.set(id, String(label));
+        }
+      }
+    } catch {
+      // ignore batch error
+    }
+  }
+  return labelMap;
+}
+
 /**
  * Busca todas as premiações e indicações oficiais do artista diretamente na API do Wikidata
  * (propriedades P166 = prêmio recebido e P1411 = indicado a, incluindo obras notáveis P800).
@@ -416,7 +1042,8 @@ export async function fetchArtistAwardsFromWikidata(
     const entityRes = await fetch(
       `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(
         qid
-      )}&props=claims&format=json&origin=*`
+      )}&props=claims&format=json&origin=*`,
+      { headers: WIKI_HEADERS }
     );
     if (!entityRes.ok) return [];
     const entityJson = await entityRes.json();
@@ -425,19 +1052,20 @@ export async function fetchArtistAwardsFromWikidata(
 
     const rawClaims = extractAwardClaimsFromEntity(artistEntity);
 
-    // Também inspeciona obras notáveis (P800 - álbuns e singles principais do artista) para capturar Grammys/VMAs de álbuns
+    // Também inspeciona obras notáveis (P800) do artista
     const notableWorkQids: string[] = Array.isArray(artistEntity?.claims?.P800)
       ? artistEntity.claims.P800
           .map((s: any) => s?.mainsnak?.datavalue?.value?.id)
           .filter(Boolean)
-          .slice(0, 12)
+          .slice(0, 15)
       : [];
 
     if (notableWorkQids.length > 0) {
       const worksRes = await fetch(
         `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(
           notableWorkQids.join('|')
-        )}&props=claims|labels&languages=pt|en&format=json&origin=*`
+        )}&props=claims|labels&languages=pt|en&format=json&origin=*`,
+        { headers: WIKI_HEADERS }
       );
       if (worksRes.ok) {
         const worksJson = await worksRes.json();
@@ -456,40 +1084,10 @@ export async function fetchArtistAwardsFromWikidata(
       return [];
     }
 
-    // Resolve os nomes (labels em PT/EN) de todos os prêmios e obras em lote (máximo 50 IDs por chamada)
-    const uniqueQidsToLabel = Array.from(
-      new Set(
-        rawClaims
-          .flatMap((c) => [c.awardQid, c.workQid])
-          .filter((x): x is string => Boolean(x))
-      )
-    ).slice(0, 48);
+    const labelMap = await fetchWikidataLabelsBatch(
+      rawClaims.flatMap((c) => [c.awardQid, c.workQid || ''])
+    );
 
-    const labelMap = new Map<string, string>();
-    if (uniqueQidsToLabel.length > 0) {
-      const lblRes = await fetch(
-        `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(
-          uniqueQidsToLabel.join('|')
-        )}&props=labels&languages=pt|pt-br|en&format=json&origin=*`
-      );
-      if (lblRes.ok) {
-        const lblJson = await lblRes.json();
-        const entities = lblJson?.entities || {};
-        for (const id of uniqueQidsToLabel) {
-          const labels = entities?.[id]?.labels;
-          const label =
-            labels?.pt?.value ||
-            labels?.['pt-br']?.value ||
-            labels?.en?.value ||
-            '';
-          if (label) {
-            labelMap.set(id, String(label));
-          }
-        }
-      }
-    }
-
-    // Filtra honrarias não musicais genéricas se houver e monta os registros padronizados
     const seenKeys = new Set<string>();
     const awards: ArtistAwardRecord[] = [];
 
@@ -514,7 +1112,7 @@ export async function fetchArtistAwardsFromWikidata(
         ) as ArtistAwardRecord['ceremony'],
         ceremonyName: detected.ceremonyName,
         awardName: detected.ceremonyName,
-        category: fullAwardLabel,
+        category: cleanCategoryFromCeremony(fullAwardLabel, detected.ceremonyName),
         year: claim.year,
         isWinner: claim.isWinner,
         result: claim.isWinner ? 'winner' : 'nominee',
@@ -522,7 +1120,6 @@ export async function fetchArtistAwardsFromWikidata(
       });
     }
 
-    // Ordena: mais recentes primeiro, vencedores antes de indicados no mesmo ano
     awards.sort((a, b) => {
       const yearDiff = Number(b.year || 0) - Number(a.year || 0);
       if (yearDiff !== 0) return yearDiff;
@@ -535,6 +1132,22 @@ export async function fetchArtistAwardsFromWikidata(
   } catch {
     return [];
   }
+}
+
+function cleanCategoryFromCeremony(rawCategory: string, ceremonyName: string): string {
+  const trimmed = (rawCategory || '').trim();
+  if (!trimmed) return ceremonyName;
+  const cleaned = trimmed
+    .replace(/^(latin\s+)?grammy\s+award\s+for\s+/i, '')
+    .replace(/^pr[eê]mio\s+grammy(\s+latino)?\s+(de|para)\s+/i, '')
+    .replace(/^brit\s+award\s+for\s+/i, '')
+    .replace(/^mtv\s+(video|europe)\s+music\s+award\s+for\s+/i, '')
+    .replace(/^billboard\s+(latin\s+)?music\s+award\s+for\s+/i, '')
+    .replace(/^american\s+music\s+award\s+for\s+/i, '')
+    .replace(/^academy\s+award\s+for\s+/i, '')
+    .replace(/^golden\s+globe\s+award\s+for\s+/i, '')
+    .trim();
+  return cleaned || trimmed;
 }
 
 function splitTopLevel(str: string, sep: string): string[] {
@@ -603,7 +1216,7 @@ function cleanWikiText(input: string): string {
       const parts = String(inner).split('|').map((p) => p.trim());
       const name = (parts[0] || '').toLowerCase();
       const positional = parts.slice(1).filter((p) => !/^[a-z0-9_-]+\s*=/i.test(p));
-      if (/^(efn|refn|ref|citation needed|cn|sfn|r)\b/.test(name)) return '';
+      if (/^(efn|refn|ref|citation needed|cn|sfn|r|note|notetag)\b/.test(name)) return '';
       if (name === 'sortname') return [positional[0], positional[1]].filter(Boolean).join(' ');
       if (name === 'sort') return positional[1] || positional[0] || '';
       if (name === 'lang') return positional[1] || '';
@@ -625,15 +1238,31 @@ function cleanWikiText(input: string): string {
 }
 
 function detectWikiAwardResult(raw: string): 'winner' | 'nominee' | null {
-  if (/\{\{\s*(won|win|winner|award|honoree|venceu|vencedor|ganhou)\b/i.test(raw)) {
+  if (
+    /\{\{\s*(won|win|winner|award|awarded|honoree|venceu|vencedor|vencedora|ganhou|ganador|ganadora)\b/i.test(
+      raw
+    )
+  ) {
     return 'winner';
   }
-  if (/\{\{\s*(nom|nominated|nominee|pending|shortlisted|runner-up|lost|indicad[oa]|indica[çc][ãa]o)\b/i.test(raw)) {
+  if (
+    /\{\{\s*(nom|nominated|nominee|pending|shortlisted|longlisted|runner-up|lost|indicad[oa]|indica[çc][ãa]o|nominad[oa]|finalist)\b/i.test(
+      raw
+    )
+  ) {
     return 'nominee';
   }
   const t = cleanWikiText(raw).toLowerCase();
-  if (/^(won|winner|venceu|vencedor|ganhou)$/.test(t)) return 'winner';
-  if (/^(nominated|nominee|indicad[oa]|shortlisted)$/.test(t)) return 'nominee';
+  if (/^(won|winner|awarded|honoree|venceu|vencedor|vencedora|ganhou|ganador|ganadora)$/.test(t)) {
+    return 'winner';
+  }
+  if (
+    /^(nominated|nominee|indicad[oa]|nominad[oa]|shortlisted|longlisted|pending|runner-up|finalist|2nd place|3rd place)$/.test(
+      t
+    )
+  ) {
+    return 'nominee';
+  }
   return null;
 }
 
@@ -643,12 +1272,42 @@ function normAwardTitle(s: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/\([^)]*\)/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 }
 
+function stripAlbumEditionSuffix(title: string): string {
+  return title
+    .replace(/\s*\([^)]*(deluxe|edition|version|remaster|anniversary|expanded|bonus|live|explicit|clean|complete|special|collector|soundtrack|ep|lp)[^)]*\)/gi, '')
+    .replace(/\s*\[[^\]]*\]/g, '')
+    .replace(/\s*[-–:]\s*(deluxe|expanded|remastered|special|collector'?s?|anniversary|super deluxe|complete|bonus track).*$/i, '')
+    .replace(/\s*\([^)]*\)\s*$/g, '')
+    .trim();
+}
+
+function matchesTargetAlbum(workText: string, targets: string[]): boolean {
+  const nw = normAwardTitle(workText);
+  if (!nw) return false;
+  const nwNoThe = nw.replace(/^the\s+/, '');
+
+  for (const rawTarget of targets) {
+    if (!rawTarget) continue;
+    const tNoThe = rawTarget.replace(/^the\s+/, '');
+    if (nw === rawTarget || nwNoThe === tNoThe) return true;
+
+    // Permite match com subtítulo/colaboração na célula da Wikipedia (ex: "Midnights (3am Edition)")
+    if (tNoThe.length >= 4) {
+      const escaped = tNoThe.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const boundaryRe = new RegExp(`(^|\\s)${escaped}(\\s|$)`);
+      if (boundaryRe.test(nw) || boundaryRe.test(nwNoThe)) return true;
+    }
+  }
+  return false;
+}
+
 const GENERIC_AWARD_HEADING =
-  /^(awards?( and nominations)?|accolades|other awards|miscellaneous( awards)?|music awards|industry awards|notes|references|see also|external links|honou?rs|pr[eê]mios( e indica[cç][oõ]es)?|outros pr[eê]mios)$/i;
+  /^(awards?( and nominations)?|accolades|other awards|miscellaneous( awards)?|music awards|industry awards|major awards|notes|references|see also|external links|honou?rs|pr[eê]mios( e indica[cç][oõ]es)?|outros pr[eê]mios|premios( y nominaciones)?|reconocimientos)$/i;
 
 interface MappedAwardColumns {
   year: number;
@@ -657,6 +1316,7 @@ interface MappedAwardColumns {
   category: number;
   result: number;
   award: number;
+  isMagazineRankingTable: boolean;
 }
 
 function mapWikiAwardColumns(headers: string[]): MappedAwardColumns {
@@ -667,34 +1327,61 @@ function mapWikiAwardColumns(headers: string[]): MappedAwardColumns {
     category: -1,
     result: -1,
     award: -1,
+    isMagazineRankingTable: false,
   };
+  let hasPublication = false;
+  let hasRank = false;
+
   headers.forEach((h, i) => {
     const t = h.toLowerCase();
+    if (/publication|critic|magazine|website|revista|publica/.test(t)) hasPublication = true;
+    if (/\brank\b|position|posici[oó]n|posi[cç][aã]o|\blist\b/.test(t)) hasRank = true;
+
     if (idx.result < 0 && /result|outcome|resultado/.test(t)) idx.result = i;
     else if (idx.category < 0 && /categor/.test(t)) idx.category = i;
-    else if (idx.year < 0 && /\byear\b|\bano\b|^date|^data/.test(t)) idx.year = i;
-    else if (idx.work < 0 && /nominee|recipient|work|nominated|title|obra|indicad|trabalho|for$/.test(t)) {
+    else if (idx.year < 0 && /\byear\b|\bano\b|\baño\b|^date|^data/.test(t)) idx.year = i;
+    else if (
+      idx.work < 0 &&
+      /nominee|recipient|work|nominated|title|obra|indicad|trabalho|for$|nominad/.test(t)
+    ) {
       idx.work = i;
-    } else if (idx.ceremony < 0 && /organi[sz]ation|ceremony|association|event|cerim|organiza|institui/.test(t)) {
+    } else if (
+      idx.ceremony < 0 &&
+      /organi[sz]ation|ceremony|association|event|cerim|organiza|institui|premia[cç]|gala/.test(t)
+    ) {
       idx.ceremony = i;
-    } else if (idx.award < 0 && /award|prize|pr[eê]mio|premia[cç]/.test(t)) {
+    } else if (idx.award < 0 && /award|prize|pr[eê]mio|premio/.test(t)) {
       idx.award = i;
     }
   });
+
   if (idx.category < 0 && idx.award >= 0) {
     idx.category = idx.award;
   } else if (idx.ceremony < 0 && idx.award >= 0) {
     idx.ceremony = idx.award;
   }
+
+  idx.isMagazineRankingTable = hasPublication && hasRank && idx.result < 0;
   return idx;
 }
 
 function parseWikiAwardTables(
   wikitext: string,
-  options: { albumTitle: string; requireWorkMatch: boolean; fallbackYear?: string }
-): AlbumAward[] {
-  const target = normAwardTitle(options.albumTitle);
-  const results: AlbumAward[] = [];
+  options: {
+    albumTitle: string;
+    altAlbumTitles?: string[];
+    requireWorkMatch: boolean;
+    fallbackYear?: string;
+  }
+): ArtistAwardRecord[] {
+  const targets = Array.from(
+    new Set(
+      [options.albumTitle, ...(options.altAlbumTitles || [])]
+        .map((t) => normAwardTitle(t))
+        .filter(Boolean)
+    )
+  );
+  const results: ArtistAwardRecord[] = [];
   const lines = wikitext.split('\n');
 
   let heading = '';
@@ -719,7 +1406,7 @@ function parseWikiAwardTables(
       pending = new Array(headers.length).fill(null);
       return;
     }
-    if (!headers || !cols) return;
+    if (!headers || !cols || cols.isMagazineRankingTable) return;
 
     const n = headers.length;
     const values: (string | null)[] = new Array(n).fill(null);
@@ -756,32 +1443,45 @@ function parseWikiAwardTables(
     if (!result) return;
 
     const work = cols.work >= 0 && values[cols.work] ? cleanWikiText(values[cols.work]!) : '';
-    if (options.requireWorkMatch || (cols.work >= 0 && work)) {
-      const nw = normAwardTitle(work);
-      if (!nw || (nw !== target && !options.requireWorkMatch ? false : nw !== target)) {
-        if (options.requireWorkMatch) return;
+    if (options.requireWorkMatch) {
+      if (!matchesTargetAlbum(work, targets)) return;
+    }
+
+    const rawCategory =
+      cols.category >= 0 && values[cols.category] ? cleanWikiText(values[cols.category]!) : '';
+    const yearText = cols.year >= 0 && values[cols.year] ? cleanWikiText(values[cols.year]!) : '';
+    let yearMatch = yearText.match(/(19\d{2}|20\d{2})/);
+    if (!yearMatch) {
+      // Procura ano em qualquer célula (ex: "66th Annual Grammy Awards (2024)")
+      for (const v of values) {
+        if (!v) continue;
+        const m = cleanWikiText(v).match(/\b(19\d{2}|20\d{2})\b/);
+        if (m) {
+          yearMatch = m;
+          break;
+        }
       }
     }
 
-    const category =
-      cols.category >= 0 && values[cols.category] ? cleanWikiText(values[cols.category]!) : '';
-    const yearText = cols.year >= 0 && values[cols.year] ? cleanWikiText(values[cols.year]!) : '';
-    const yearMatch = yearText.match(/(19\d{2}|20\d{2})/);
     let ceremony =
       cols.ceremony >= 0 && values[cols.ceremony] ? cleanWikiText(values[cols.ceremony]!) : '';
     if (!ceremony) {
       ceremony = GENERIC_AWARD_HEADING.test(tableHeading) ? '' : tableHeading;
     }
     ceremony = ceremony
+      .replace(/^\d{1,3}(st|nd|rd|th|ª|º)?\s+(annual\s+)?/i, '')
       .replace(/^\d{4}\s+/, '')
       .replace(/\s*\(\d{4}\)$/, '')
       .replace(/\s+[A-Z]$/, '')
       .trim();
 
-    if (!category && !ceremony) return;
+    if (!rawCategory && !ceremony) return;
 
-    const detected = detectAwardCeremony(ceremony || category);
-    const displayCeremony = ceremony || detected.ceremonyName;
+    const detected = detectAwardCeremony(ceremony || rawCategory);
+    const displayCeremony = ceremony ? detected.ceremonyName || ceremony : detected.ceremonyName;
+    // Se a cerimônia não foi reconhecida no dicionário, preserva o nome real da Wikipedia
+    const finalCeremonyName = detected.wikiTitle ? detected.ceremonyName : ceremony || detected.ceremonyName;
+    const finalCategory = cleanCategoryFromCeremony(rawCategory || finalCeremonyName, finalCeremonyName);
     const cKey = (
       ['grammy', 'vma', 'billboard', 'oscar', 'brit'].includes(detected.ceremonyKey)
         ? detected.ceremonyKey
@@ -791,12 +1491,15 @@ function parseWikiAwardTables(
     results.push({
       id: `wiki-tbl-${detected.ceremonyKey}-${results.length}-${yearMatch?.[1] || '0'}`,
       ceremony: cKey,
-      ceremonyName: displayCeremony,
-      awardName: displayCeremony,
-      category: category || displayCeremony,
+      ceremonyName: finalCeremonyName || displayCeremony,
+      awardName: finalCeremonyName || displayCeremony,
+      category: finalCategory,
       year: yearMatch ? yearMatch[1] : options.fallbackYear || '',
       isWinner: result === 'winner',
       result,
+      albumTitle: work && !/^(himself|herself|themselves|ele mesmo|ela mesma|eles mesmos|o próprio|a própria|n\/a|—|-)$/i.test(work)
+        ? work
+        : undefined,
     });
   };
 
@@ -833,7 +1536,13 @@ function parseWikiAwardTables(
     }
     if (trimmed.startsWith('!')) {
       const parts = splitTopLevel(trimmed.slice(1), '!!').flatMap((p) => splitTopLevel(p, '||'));
-      for (const p of parts) rowCells.push({ text: p.trim(), header: true });
+      for (const p of parts) {
+        const pt = p.trim();
+        // Em tabelas da Wikipedia, "! scope='row' | ..." é célula de DADOS, não linha de cabeçalho!
+        const isRowHeaderData = /scope\s*=\s*["']?row\b/i.test(pt);
+        if (isRowHeaderData) rowAllHeader = false;
+        rowCells.push({ text: pt, header: !isRowHeaderData });
+      }
       continue;
     }
     if (trimmed.startsWith('|')) {
@@ -852,27 +1561,31 @@ function parseWikiAwardTables(
 }
 
 async function searchWikipediaPageTitle(
-  lang: 'en' | 'pt',
+  lang: 'en' | 'pt' | 'es',
   query: string,
-  predicate: (title: string) => boolean
+  predicate: (title: string, snippet: string) => boolean
 ): Promise<string | null> {
   try {
     const res = await fetch(
       `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
         query
-      )}&srlimit=6&format=json&origin=*`,
+      )}&srlimit=8&format=json&origin=*`,
       { headers: WIKI_HEADERS }
     );
     if (!res.ok) return null;
     const json = await res.json();
-    const hits: string[] = (json?.query?.search || []).map((h: any) => String(h.title || ''));
-    return hits.find(predicate) || null;
+    const hits: { title: string; snippet: string }[] = (json?.query?.search || []).map((h: any) => ({
+      title: String(h.title || ''),
+      snippet: String(h.snippet || '').replace(/<[^>]+>/g, ''),
+    }));
+    const match = hits.find((h) => predicate(h.title, h.snippet));
+    return match ? match.title : null;
   } catch {
     return null;
   }
 }
 
-async function fetchWikipediaWikitext(lang: 'en' | 'pt', title: string): Promise<string> {
+async function fetchWikipediaWikitext(lang: 'en' | 'pt' | 'es', title: string): Promise<string> {
   try {
     const res = await fetch(
       `https://${lang}.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(
@@ -888,18 +1601,46 @@ async function fetchWikipediaWikitext(lang: 'en' | 'pt', title: string): Promise
   }
 }
 
+function isMatchingAlbumPageTitle(
+  pageTitle: string,
+  snippet: string,
+  normAlbum: string,
+  normArtist: string
+): boolean {
+  const nt = normAwardTitle(pageTitle);
+  const ntNoThe = nt.replace(/^the\s+/, '');
+  const naNoThe = normAlbum.replace(/^the\s+/, '');
+
+  const titleMatches =
+    nt === normAlbum ||
+    ntNoThe === naNoThe ||
+    nt.startsWith(normAlbum) ||
+    ntNoThe.startsWith(naNoThe);
+
+  if (!titleMatches) return false;
+
+  // Confirma que é página de álbum ou menciona o artista (evita pegar filme/livro homônimo)
+  const combined = `${pageTitle} ${snippet}`.toLowerCase();
+  const isMusicPage =
+    /album|álbum|disco|extended play|\bep\b|mixtape|studio|soundtrack|trilha sonora/i.test(combined);
+  const mentionsArtist = normArtist ? normAwardTitle(combined).includes(normArtist) : true;
+  return isMusicPage || mentionsArtist;
+}
+
 async function fetchAlbumAwardsFromWikipediaTables(
   albumTitle: string,
+  rawOriginalTitle: string,
   artistName?: string,
   releaseYear?: string
 ): Promise<AlbumAward[]> {
-  const cleanBase = albumTitle.replace(/\s*\([^)]*\)\s*/g, '').trim();
+  const cleanBase = stripAlbumEditionSuffix(albumTitle) || albumTitle.trim();
   const normAlbum = normAwardTitle(cleanBase);
   const normArtist = artistName ? normAwardTitle(artistName) : '';
+  const altTitles = Array.from(new Set([rawOriginalTitle, albumTitle, cleanBase].filter(Boolean)));
 
   const tasks: Promise<AlbumAward[]>[] = [];
 
-  // 1. Página dedicada de prêmios do artista na Wikipedia EN (fonte mais completa para álbuns)
+  // 1. Página dedicada de prêmios do artista na Wikipedia EN
   if (artistName && normArtist) {
     tasks.push(
       (async () => {
@@ -913,6 +1654,29 @@ async function fetchAlbumAwardsFromWikipediaTables(
         return wt
           ? parseWikiAwardTables(wt, {
               albumTitle: cleanBase,
+              altAlbumTitles: altTitles,
+              requireWorkMatch: true,
+              fallbackYear: releaseYear,
+            })
+          : [];
+      })()
+    );
+
+    // 2. Página dedicada de prêmios do artista na Wikipedia PT (essencial para artistas brasileiros)
+    tasks.push(
+      (async () => {
+        const listTitle = await searchWikipediaPageTitle(
+          'pt',
+          `Lista de prêmios e indicações recebidos por ${artistName}`,
+          (t) =>
+            /pr[eê]mios e indica[cç][oõ]es/i.test(t) && normAwardTitle(t).includes(normArtist)
+        );
+        if (!listTitle) return [];
+        const wt = await fetchWikipediaWikitext('pt', listTitle);
+        return wt
+          ? parseWikiAwardTables(wt, {
+              albumTitle: cleanBase,
+              altAlbumTitles: altTitles,
               requireWorkMatch: true,
               fallbackYear: releaseYear,
             })
@@ -921,18 +1685,19 @@ async function fetchAlbumAwardsFromWikipediaTables(
     );
   }
 
-  // 2. Artigo oficial do álbum na Wikipedia EN
+  // 3. Artigo oficial do álbum na Wikipedia EN
   tasks.push(
     (async () => {
-      const query = artistName ? `${cleanBase} ${artistName} album` : `${cleanBase} album`;
-      const albTitle = await searchWikipediaPageTitle('en', query, (t) =>
-        normAwardTitle(t).startsWith(normAlbum)
+      const query = artistName ? `"${cleanBase}" ${artistName} album` : `"${cleanBase}" album`;
+      const albTitle = await searchWikipediaPageTitle('en', query, (t, s) =>
+        isMatchingAlbumPageTitle(t, s, normAlbum, normArtist)
       );
       if (!albTitle) return [];
       const wt = await fetchWikipediaWikitext('en', albTitle);
       return wt
         ? parseWikiAwardTables(wt, {
             albumTitle: cleanBase,
+            altAlbumTitles: altTitles,
             requireWorkMatch: false,
             fallbackYear: releaseYear,
           })
@@ -940,18 +1705,39 @@ async function fetchAlbumAwardsFromWikipediaTables(
     })()
   );
 
-  // 3. Artigo oficial do álbum na Wikipedia PT (útil para álbuns brasileiros/lusófonos)
+  // 4. Artigo oficial do álbum na Wikipedia PT
   tasks.push(
     (async () => {
-      const query = artistName ? `${cleanBase} ${artistName} álbum` : `${cleanBase} álbum`;
-      const albTitle = await searchWikipediaPageTitle('pt', query, (t) =>
-        normAwardTitle(t).startsWith(normAlbum)
+      const query = artistName ? `"${cleanBase}" ${artistName} álbum` : `"${cleanBase}" álbum`;
+      const albTitle = await searchWikipediaPageTitle('pt', query, (t, s) =>
+        isMatchingAlbumPageTitle(t, s, normAlbum, normArtist)
       );
       if (!albTitle) return [];
       const wt = await fetchWikipediaWikitext('pt', albTitle);
       return wt
         ? parseWikiAwardTables(wt, {
             albumTitle: cleanBase,
+            altAlbumTitles: altTitles,
+            requireWorkMatch: false,
+            fallbackYear: releaseYear,
+          })
+        : [];
+    })()
+  );
+
+  // 5. Artigo oficial do álbum na Wikipedia ES (álbuns latinos/espanhóis)
+  tasks.push(
+    (async () => {
+      const query = artistName ? `"${cleanBase}" ${artistName} álbum` : `"${cleanBase}" álbum`;
+      const albTitle = await searchWikipediaPageTitle('es', query, (t, s) =>
+        isMatchingAlbumPageTitle(t, s, normAlbum, normArtist)
+      );
+      if (!albTitle) return [];
+      const wt = await fetchWikipediaWikitext('es', albTitle);
+      return wt
+        ? parseWikiAwardTables(wt, {
+            albumTitle: cleanBase,
+            altAlbumTitles: altTitles,
             requireWorkMatch: false,
             fallbackYear: releaseYear,
           })
@@ -965,7 +1751,7 @@ async function fetchAlbumAwardsFromWikipediaTables(
 
 /**
  * Busca todas as premiações e indicações oficiais de um álbum específico combinando:
- * 1. Tabelas oficiais de prêmios na Wikipedia (página de prêmios do artista + artigo do álbum EN/PT)
+ * 1. Tabelas oficiais de prêmios na Wikipedia (página de prêmios do artista EN/PT + artigo do álbum EN/PT/ES)
  * 2. Entidade do álbum no Wikidata (propriedades P166 = vencedor e P1411 = indicado)
  * 3. Premiações do artista no Wikidata vinculadas ao álbum (P1686 / P800)
  */
@@ -988,25 +1774,38 @@ export async function fetchAlbumAwardsFromApi(
   const promise = (async (): Promise<AlbumAward[]> => {
     const releaseYear = releaseDate ? String(releaseDate).slice(0, 4) : '';
     const collected: AlbumAward[] = [];
-    const seen = new Set<string>();
+    const indexByKey = new Map<string, number>();
 
     const pushUnique = (aw: AlbumAward) => {
-      const key = `${(aw.awardName || aw.ceremonyName).toLowerCase()}::${aw.category.toLowerCase()}::${aw.year || ''}`;
-      if (seen.has(key)) return;
-      seen.add(key);
+      const detected = detectAwardCeremony(aw.ceremonyName || aw.awardName || aw.category);
+      const normCer = detected.ceremonyKey;
+      const normCat = normAwardTitle(aw.category);
+      const key = `${normCer}::${normCat}::${aw.year || ''}`;
+      const existingIdx = indexByKey.get(key);
+      if (existingIdx !== undefined) {
+        // Se já existe como indicado e outra fonte confirma vencedor, atualiza para vencedor
+        if (aw.isWinner && !collected[existingIdx].isWinner) {
+          collected[existingIdx] = {
+            ...collected[existingIdx],
+            isWinner: true,
+            result: 'winner',
+          };
+        }
+        return;
+      }
+      indexByKey.set(key, collected.length);
       collected.push(aw);
     };
 
     try {
-      const cleanBaseTitle = cleanTitle.replace(/\s*\([^)]*\)\s*/g, '').trim();
+      const cleanBaseTitle = stripAlbumEditionSuffix(cleanTitle) || cleanTitle;
 
       const [wikiTableAwards, artistAwards, wikidataAlbumClaims] = await Promise.all([
-        fetchAlbumAwardsFromWikipediaTables(cleanBaseTitle, artistName, releaseYear),
+        fetchAlbumAwardsFromWikipediaTables(cleanBaseTitle, cleanTitle, artistName, releaseYear),
         artistName ? fetchArtistAwardsFromWikidata(artistName) : Promise.resolve([]),
         (async (): Promise<AlbumAward[]> => {
           const out: AlbumAward[] = [];
           try {
-            // Pesquisa apenas pelo título base no Wikidata (título+artista costuma retornar vazio)
             const wdSearchRes = await fetch(
               `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(
                 cleanBaseTitle
@@ -1043,24 +1842,10 @@ export async function fetchAlbumAwardsFromApi(
             const rawClaims = extractAwardClaimsFromEntity(albumEntity);
             if (rawClaims.length === 0) return out;
 
-            const qids = Array.from(new Set(rawClaims.map((c) => c.awardQid))).slice(0, 40);
-            const lblRes = await fetch(
-              `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(
-                qids.join('|')
-              )}&props=labels&languages=pt|pt-br|en&format=json&origin=*`,
-              { headers: WIKI_HEADERS }
-            );
-            if (!lblRes.ok) return out;
-            const lblJson = await lblRes.json();
-            const entities = lblJson?.entities || {};
+            const labelMap = await fetchWikidataLabelsBatch(rawClaims.map((c) => c.awardQid));
 
             for (const claim of rawClaims) {
-              const labels = entities?.[claim.awardQid]?.labels;
-              const fullLabel =
-                labels?.pt?.value ||
-                labels?.['pt-br']?.value ||
-                labels?.en?.value ||
-                '';
+              const fullLabel = labelMap.get(claim.awardQid) || '';
               if (!fullLabel) continue;
               const detected = detectAwardCeremony(fullLabel);
               const cKey = (
@@ -1070,11 +1855,11 @@ export async function fetchAlbumAwardsFromApi(
               ) as AlbumAward['ceremony'];
 
               out.push({
-                id: `wd-alb-${claim.awardQid}-${claim.year || releaseYear || '0'}`,
+                id: `wd-alb-${claim.awardQid}-${claim.year || releaseYear || '0'}-${out.length}`,
                 ceremony: cKey,
                 ceremonyName: detected.ceremonyName,
                 awardName: detected.ceremonyName,
-                category: String(fullLabel),
+                category: cleanCategoryFromCeremony(fullLabel, detected.ceremonyName),
                 year: claim.year || releaseYear,
                 isWinner: claim.isWinner,
                 result: claim.isWinner ? 'winner' : 'nominee',
@@ -1090,13 +1875,10 @@ export async function fetchAlbumAwardsFromApi(
       for (const aw of wikiTableAwards) pushUnique(aw);
       for (const aw of wikidataAlbumClaims) pushUnique(aw);
 
-      const normTitle = cleanBaseTitle.toLowerCase();
+      const targetNorms = [normAwardTitle(cleanBaseTitle), normAwardTitle(cleanTitle)].filter(Boolean);
       const minYear = releaseYear ? Number(releaseYear) : 0;
       for (const aa of artistAwards) {
-        const workMatch =
-          aa.albumTitle &&
-          (aa.albumTitle.toLowerCase().includes(normTitle) ||
-            normTitle.includes(aa.albumTitle.toLowerCase()));
+        const workMatch = aa.albumTitle ? matchesTargetAlbum(aa.albumTitle, targetNorms) : false;
         const yearNum = Number(aa.year || 0);
         const isAlbumCategoryInWindow =
           minYear > 0 &&
@@ -1133,5 +1915,151 @@ export async function fetchAlbumAwardsFromApi(
   })();
 
   inflightAlbumAwards.set(cacheKey, promise);
+  return promise;
+}
+
+/**
+ * Busca TODAS as premiações e indicações oficiais de um artista (independente de álbum,
+ * cobrindo toda a carreira, álbuns, singles, videoclipes e categorias gerais do artista),
+ * combinando Wikipedia (EN, PT, ES) + Wikidata (P166/P1411/P800).
+ */
+export async function fetchAllArtistAwardsFromApi(
+  artistName: string,
+  knownWikidataId?: string
+): Promise<ArtistAwardRecord[]> {
+  const cleanName = (artistName || '').trim();
+  if (!cleanName) return [];
+
+  const cacheKey = `${cleanName.toLowerCase()}::${knownWikidataId || ''}`;
+  if (allArtistAwardsCache.has(cacheKey)) {
+    return allArtistAwardsCache.get(cacheKey)!;
+  }
+
+  const existing = inflightAllArtistAwards.get(cacheKey);
+  if (existing) return existing;
+
+  const promise = (async (): Promise<ArtistAwardRecord[]> => {
+    const normArtist = normAwardTitle(cleanName);
+    const collected: ArtistAwardRecord[] = [];
+    const indexByKey = new Map<string, number>();
+
+    const pushUnique = (aw: ArtistAwardRecord) => {
+      const detected = detectAwardCeremony(aw.ceremonyName || aw.awardName || aw.category);
+      const normCat = normAwardTitle(aw.category);
+      const normWork = aw.albumTitle ? normAwardTitle(aw.albumTitle) : '';
+      const key = `${detected.ceremonyKey}::${normCat}::${aw.year || ''}::${normWork}`;
+      const existingIdx = indexByKey.get(key);
+      if (existingIdx !== undefined) {
+        if (aw.isWinner && !collected[existingIdx].isWinner) {
+          collected[existingIdx] = {
+            ...collected[existingIdx],
+            isWinner: true,
+            result: 'winner',
+          };
+        }
+        if (aw.albumTitle && !collected[existingIdx].albumTitle) {
+          collected[existingIdx] = {
+            ...collected[existingIdx],
+            albumTitle: aw.albumTitle,
+          };
+        }
+        return;
+      }
+      indexByKey.set(key, collected.length);
+      collected.push({
+        ...aw,
+        id: `all-art-${collected.length}-${aw.id}`,
+      });
+    };
+
+    try {
+      const [enWikiAwards, ptWikiAwards, esWikiAwards, wdAwards] = await Promise.all([
+        // 1. Wikipedia EN: página dedicada de prêmios do artista ou artigo principal
+        (async (): Promise<ArtistAwardRecord[]> => {
+          const listTitle = await searchWikipediaPageTitle(
+            'en',
+            `List of awards and nominations received by ${cleanName}`,
+            (t) => /awards and nominations/i.test(t) && normAwardTitle(t).includes(normArtist)
+          );
+          const pageTitle =
+            listTitle ||
+            (await searchWikipediaPageTitle('en', `${cleanName} musician singer band`, (t, s) => {
+              const nt = normAwardTitle(t);
+              return (
+                (nt === normArtist || nt.startsWith(normArtist)) &&
+                /singer|musician|rapper|band|artist|songwriter|album|music/i.test(`${t} ${s}`)
+              );
+            }));
+          if (!pageTitle) return [];
+          const wt = await fetchWikipediaWikitext('en', pageTitle);
+          return wt
+            ? parseWikiAwardTables(wt, { albumTitle: '', requireWorkMatch: false })
+            : [];
+        })(),
+
+        // 2. Wikipedia PT: página dedicada de prêmios do artista ou artigo principal
+        (async (): Promise<ArtistAwardRecord[]> => {
+          const listTitle = await searchWikipediaPageTitle(
+            'pt',
+            `Lista de prêmios e indicações recebidos por ${cleanName}`,
+            (t) =>
+              /pr[eê]mios e indica[cç][oõ]es/i.test(t) && normAwardTitle(t).includes(normArtist)
+          );
+          const pageTitle =
+            listTitle ||
+            (await searchWikipediaPageTitle('pt', `${cleanName} cantor banda artista`, (t, s) => {
+              const nt = normAwardTitle(t);
+              return (
+                (nt === normArtist || nt.startsWith(normArtist)) &&
+                /cantor|cantora|m[uú]sic|banda|rapper|artista|compositor|[aá]lbum/i.test(`${t} ${s}`)
+              );
+            }));
+          if (!pageTitle) return [];
+          const wt = await fetchWikipediaWikitext('pt', pageTitle);
+          return wt
+            ? parseWikiAwardTables(wt, { albumTitle: '', requireWorkMatch: false })
+            : [];
+        })(),
+
+        // 3. Wikipedia ES: página dedicada de prêmios do artista (para artistas latinos)
+        (async (): Promise<ArtistAwardRecord[]> => {
+          const listTitle = await searchWikipediaPageTitle(
+            'es',
+            `Anexo:Premios y nominaciones de ${cleanName}`,
+            (t) => /premios y nominaciones/i.test(t) && normAwardTitle(t).includes(normArtist)
+          );
+          if (!listTitle) return [];
+          const wt = await fetchWikipediaWikitext('es', listTitle);
+          return wt
+            ? parseWikiAwardTables(wt, { albumTitle: '', requireWorkMatch: false })
+            : [];
+        })(),
+
+        // 4. Wikidata (P166 + P1411 + P800)
+        fetchArtistAwardsFromWikidata(cleanName, knownWikidataId),
+      ]);
+
+      for (const aw of enWikiAwards) pushUnique(aw);
+      for (const aw of ptWikiAwards) pushUnique(aw);
+      for (const aw of esWikiAwards) pushUnique(aw);
+      for (const aw of wdAwards) pushUnique(aw);
+
+      collected.sort((a, b) => {
+        const yearDiff = Number(b.year || 0) - Number(a.year || 0);
+        if (yearDiff !== 0) return yearDiff;
+        if (a.isWinner !== b.isWinner) return a.isWinner ? -1 : 1;
+        return a.ceremonyName.localeCompare(b.ceremonyName);
+      });
+
+      allArtistAwardsCache.set(cacheKey, collected);
+      return collected;
+    } catch {
+      return collected;
+    } finally {
+      inflightAllArtistAwards.delete(cacheKey);
+    }
+  })();
+
+  inflightAllArtistAwards.set(cacheKey, promise);
   return promise;
 }

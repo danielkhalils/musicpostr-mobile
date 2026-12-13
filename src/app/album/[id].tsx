@@ -10,6 +10,7 @@ import { StreamingIcon } from '@/components/StreamingIcon';
 import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
 import { useAuth } from '@/context/AuthContext';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import {
   addAlbumToUserListInSupabase,
   createUserListInSupabase,
@@ -77,7 +78,9 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ComponentRef } fro
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   Dimensions,
+  Easing,
   Linking,
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -117,6 +120,7 @@ const GEN_Z_PHRASES: Record<number, { text: string; color: string }> = {
 export default function AlbumDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { colors, isDark } = useAppTheme();
+  const { settings, t, tr } = useSettings();
   const { user, profile: authProfile } = useAuth();
   const insets = useSafeAreaInsets();
   const { mode: cardMode } = useActivityCardMode();
@@ -162,6 +166,81 @@ export default function AlbumDetailScreen() {
   const scorePagerWidth = screenWidth - 40;
 
   const [submittedReviews, setSubmittedReviews] = useState<AlbumUserReview[]>([]);
+
+  // Animação estilo Plavio da barra inferior flutuante (contrai altura + laterais ao rolar para baixo)
+  const [bottomBarAnim] = useState(() => new Animated.Value(1));
+  const lastAlbumScrollYRef = useRef(0);
+  const isAlbumBarCompactRef = useRef(false);
+
+  const animateAlbumBottomBar = (expanded: boolean) => {
+    Animated.timing(bottomBarAnim, {
+      toValue: expanded ? 1 : 0,
+      duration: settings.reduceMotion ? 0 : 260,
+      easing: Easing.bezier(0.22, 1, 0.36, 1),
+      useNativeDriver: false,
+    }).start();
+  };
+
+  const handleAlbumScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const currentY = Math.max(0, e.nativeEvent.contentOffset.y);
+    const dy = currentY - lastAlbumScrollYRef.current;
+
+    if (currentY <= 16) {
+      if (isAlbumBarCompactRef.current) {
+        isAlbumBarCompactRef.current = false;
+        animateAlbumBottomBar(true);
+      }
+      lastAlbumScrollYRef.current = currentY;
+      return;
+    }
+
+    if (dy > 10 && currentY > 28) {
+      if (!isAlbumBarCompactRef.current) {
+        isAlbumBarCompactRef.current = true;
+        animateAlbumBottomBar(false);
+      }
+      lastAlbumScrollYRef.current = currentY;
+    } else if (dy < -10) {
+      if (isAlbumBarCompactRef.current) {
+        isAlbumBarCompactRef.current = false;
+        animateAlbumBottomBar(true);
+      }
+      lastAlbumScrollYRef.current = currentY;
+    }
+  };
+
+  const albumBarHeight = bottomBarAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [46, 68],
+  });
+  const albumBarHorizontalInset = bottomBarAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [46, 14],
+  });
+  const albumBarPaddingHorizontal = bottomBarAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [6, 10],
+  });
+  const albumBarLabelOpacity = bottomBarAnim.interpolate({
+    inputRange: [0, 0.4, 1],
+    outputRange: [0, 0, 1],
+  });
+  const albumBarLabelHeight = bottomBarAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 14],
+  });
+  const albumBarLabelMarginTop = bottomBarAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 2],
+  });
+  const albumBarIconWidth = bottomBarAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [34, 40],
+  });
+  const albumBarIconHeight = bottomBarAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [32, 30],
+  });
 
   useEffect(() => {
     let active = true;
@@ -636,6 +715,12 @@ export default function AlbumDetailScreen() {
     }
   }, [currentUserReview, rating]);
 
+  const handleStepRating = (delta: number) => {
+    const base = rating > 0 ? rating : 5;
+    const next = Math.min(10, Math.max(1, Number((base + delta).toFixed(1))));
+    setRating(next);
+  };
+
   const handleStarPress = (starIndex: number) => {
     if (starIndex === 10) {
       setRating(10);
@@ -711,7 +796,7 @@ export default function AlbumDetailScreen() {
         <MobileHeader />
         <View style={styles.centerBox}>
           <Text style={{ color: colors.mutedForeground, fontSize: 14 }}>
-            Álbum não encontrado.
+            {tr('Álbum não encontrado.')}
           </Text>
           <TouchableOpacity
             onPress={() => safeGoBack('/(tabs)/index')}
@@ -733,7 +818,20 @@ export default function AlbumDetailScreen() {
   const hdCoverImage = album.cover_xl || album.cover_big || album.cover_medium;
   const artistId = album.artist?.id || '';
   const artistName = album.artist?.name || 'Artista';
-  const averageRating = formatRating(album.communityRating);
+  const userHasReviewed = Boolean(
+    postSuccess ||
+      (user &&
+        (album.reviews || []).some(
+          (r: any) =>
+            (r.userId && r.userId === user.id) ||
+            (authProfile?.username &&
+              String(r.username || '').toLowerCase() ===
+                authProfile.username.toLowerCase())
+        ))
+  );
+  const hideCommunityAvg =
+    !settings.showCommunityRatingBeforeReview && !userHasReviewed;
+  const averageRating = hideCommunityAvg ? '?' : formatRating(album.communityRating);
   const currentGenZ = GEN_Z_PHRASES[Math.floor(rating)] || GEN_Z_PHRASES[0];
 
   const friendsRated = friendReviews.filter((r) => r.isFriend && r.rating > 0);
@@ -747,10 +845,10 @@ export default function AlbumDetailScreen() {
 
   const recordTypeLabel =
     album.record_type === 'ep'
-      ? 'EP Oficial'
+      ? t('album.officialEp')
       : album.record_type === 'single'
-        ? 'Single Oficial'
-        : 'Álbum Oficial';
+        ? t('album.officialSingle')
+        : t('album.officialAlbum');
 
   const handleOpenCoverModal = () => {
     setIsCoverViewerOpen(true);
@@ -826,6 +924,8 @@ export default function AlbumDetailScreen() {
         style={{ flex: 1 }}
         contentContainerStyle={[styles.container, { paddingBottom: 110 + insets.bottom }]}
         showsVerticalScrollIndicator={false}
+        onScroll={handleAlbumScroll}
+        scrollEventThrottle={32}
       >
         {/* Banner Hero com a Capa em Blur no Fundo */}
         <View style={styles.blurHeroWrapper}>
@@ -894,10 +994,10 @@ export default function AlbumDetailScreen() {
               <View style={[styles.heroSlidePage, { width: screenWidth, justifyContent: 'center' }]}>
                 <View style={[styles.heroInfoGridCard, { width: scorePagerWidth }]}>
                   {[
-                    { icon: Layers, label: 'Formato', value: recordTypeLabel },
-                    { icon: Calendar, label: 'Lançamento', value: album.release_date?.substring(0, 4) || '—' },
-                    { icon: Music, label: 'Gênero', value: album.genreName || 'Música' },
-                    { icon: Users, label: 'Ouvintes', value: album.listenersCount.toLocaleString('pt-BR') },
+                    { icon: Layers, label: tr('Formato'), value: recordTypeLabel },
+                    { icon: Calendar, label: tr('Lançamento'), value: album.release_date?.substring(0, 4) || '—' },
+                    { icon: Music, label: tr('Gênero'), value: tr(album.genreName || 'Música') },
+                    { icon: Users, label: tr('Ouvintes'), value: album.listenersCount.toLocaleString() },
                   ].map(({ icon: Icon, label, value }) => (
                     <View
                       key={label}
@@ -986,18 +1086,23 @@ export default function AlbumDetailScreen() {
                     key: 'friends',
                     numericScore: friendsAverage,
                     score: friendsAverage !== null ? formatRating(friendsAverage) : '—',
-                    label: 'NOTA DOS AMIGOS',
+                    label: t('album.friendsScore'),
                     sub:
                       friendsAverage !== null
-                        ? `Baseada em ${friendsRated.length} ${friendsRated.length === 1 ? 'avaliação' : 'avaliações'} de amigos`
-                        : 'Nenhum amigo avaliou este álbum ainda',
+                        ? `(${friendsRated.length})`
+                        : t('album.noFriendsRated'),
                   },
                   {
                     key: 'community',
-                    numericScore: album.totalReviews > 0 ? album.communityRating : null,
+                    numericScore:
+                      !hideCommunityAvg && album.totalReviews > 0
+                        ? album.communityRating
+                        : null,
                     score: averageRating,
-                    label: 'NOTA DA COMUNIDADE',
-                    sub: `Baseada em ${album.totalReviews} avaliações da comunidade`,
+                    label: t('album.communityScore'),
+                    sub: hideCommunityAvg
+                      ? t('album.communityAvgHidden')
+                      : t('album.basedOnCommunity', { count: album.totalReviews }),
                   },
                 ].map((slide) => {
                   const circleColor =
@@ -1084,7 +1189,7 @@ export default function AlbumDetailScreen() {
                         </Text>
                         <View style={[styles.myReviewBadge, { backgroundColor: `${colors.primary}22` }]}>
                           <Text style={[styles.myReviewBadgeText, { color: colors.primary }]}>
-                            Sua Avaliação
+                            {t('album.yourReview')}
                           </Text>
                         </View>
                       </View>
@@ -1138,7 +1243,7 @@ export default function AlbumDetailScreen() {
                     >
                       <Share2 size={12} color={colors.primary} />
                       <Text style={[styles.shareReviewNoteBtnText, { color: colors.primary }]}>
-                        Compartilhar nota
+                        {tr('Compartilhar nota')}
                       </Text>
                     </TouchableOpacity>
 
@@ -1153,7 +1258,7 @@ export default function AlbumDetailScreen() {
                       activeOpacity={0.7}
                     >
                       <Text style={[styles.editReviewLinkText, { color: colors.mutedForeground }]}>
-                        Editar
+                        {tr('Editar')}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -1171,10 +1276,10 @@ export default function AlbumDetailScreen() {
               >
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={[styles.unratedTitle, { color: colors.foreground }]}>
-                    Ainda não avaliado
+                    {tr('Ainda não avaliado')}
                   </Text>
                   <Text style={[styles.unratedSub, { color: colors.mutedForeground }]}>
-                    Dê sua nota e compartilhe suas impressões com os amigos.
+                    {tr('Dê sua nota e compartilhe suas impressões com os amigos.')}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -1183,7 +1288,7 @@ export default function AlbumDetailScreen() {
                   activeOpacity={0.8}
                 >
                   <Star size={13} color="#fff" fill="#fff" />
-                  <Text style={styles.rateNowBtnText}>Avaliar</Text>
+                  <Text style={styles.rateNowBtnText}>{tr('Avaliar')}</Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -1210,11 +1315,11 @@ export default function AlbumDetailScreen() {
                     letterSpacing: 0.6,
                   }}
                 >
-                  Ouvir no Streaming
+                  {tr('Ouvir no Streaming')}
                 </Text>
               </View>
               <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
-                Escolha seu app favorito
+                {tr('Escolha seu app favorito')}
               </Text>
             </View>
 
@@ -1249,7 +1354,7 @@ export default function AlbumDetailScreen() {
                       {st.label}
                     </Text>
                     <Text style={{ fontSize: 10.5, color: colors.mutedForeground }}>
-                      Reproduzir álbum
+                      {tr('Reproduzir álbum')}
                     </Text>
                   </View>
                   <ExternalLink size={13} color={colors.mutedForeground} />
@@ -1267,7 +1372,7 @@ export default function AlbumDetailScreen() {
             <View style={styles.sectionHeadingLine}>
               <Clock size={18} color={colors.primary} />
               <Text style={[styles.sectionHeadingTitle, { color: colors.foreground }]}>
-                Músicas do Álbum ({album.tracks.data.length})
+                {tr(`Músicas do Álbum (${album.tracks.data.length})`)}
               </Text>
             </View>
 
@@ -1326,7 +1431,7 @@ export default function AlbumDetailScreen() {
           >
             <ActivityIndicator size="small" color={colors.primary} />
             <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
-              Carregando lista de faixas...
+              {tr('Carregando lista de faixas...')}
             </Text>
           </View>
         ) : null}
@@ -1346,7 +1451,7 @@ export default function AlbumDetailScreen() {
                 { color: colors.foreground, marginBottom: 0 },
               ]}
             >
-              Indicações e Premiações ({awards.length})
+              {tr(`Indicações e Premiações (${awards.length})`)}
             </Text>
           </View>
           <Text
@@ -1354,24 +1459,77 @@ export default function AlbumDetailScreen() {
               fontSize: 12,
               color: colors.mutedForeground,
               marginTop: 4,
-              marginBottom: 12,
+              marginBottom: awards.length > 0 ? 8 : 12,
             }}
           >
-            Reconhecimento oficial e cerimônias de premiação da indústria da música.
+            {tr('Reconhecimento oficial e cerimônias de premiação da indústria da música.')}
           </Text>
+
+          {awards.length > 0 && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+              {(() => {
+                const winsCount = awards.filter((a) => a.result === 'winner' || a.isWinner).length;
+                const nomsCount = awards.length - winsCount;
+                return (
+                  <>
+                    {winsCount > 0 && (
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 4,
+                          paddingHorizontal: 9,
+                          paddingVertical: 4,
+                          borderRadius: 999,
+                          backgroundColor: 'rgba(234, 179, 8, 0.16)',
+                          borderWidth: 1,
+                          borderColor: 'rgba(234, 179, 8, 0.4)',
+                        }}
+                      >
+                        <Trophy size={11} color="#eab308" />
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: '#eab308' }}>
+                          {winsCount} {winsCount === 1 ? tr('Vitória') : tr('Vitórias')}
+                        </Text>
+                      </View>
+                    )}
+                    {nomsCount > 0 && (
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 4,
+                          paddingHorizontal: 9,
+                          paddingVertical: 4,
+                          borderRadius: 999,
+                          backgroundColor: colors.secondary,
+                          borderWidth: 1,
+                          borderColor: colors.border,
+                        }}
+                      >
+                        <Award size={11} color={colors.mutedForeground} />
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: colors.mutedForeground }}>
+                          {nomsCount} {nomsCount === 1 ? tr('Indicação') : tr('Indicações')}
+                        </Text>
+                      </View>
+                    )}
+                  </>
+                );
+              })()}
+            </View>
+          )}
 
           {isLoadingAwards && awards.length === 0 ? (
             <View style={styles.emptyAwardsBox}>
               <ActivityIndicator size="small" color={colors.primary} />
               <Text style={{ fontSize: 12.5, color: colors.mutedForeground, textAlign: 'center' }}>
-                Consultando premiações e indicações oficiais...
+                {tr('Consultando premiações e indicações oficiais...')}
               </Text>
             </View>
           ) : awards.length === 0 ? (
             <View style={styles.emptyAwardsBox}>
               <Award size={26} color={colors.mutedForeground} style={{ opacity: 0.5 }} />
               <Text style={{ fontSize: 13, color: colors.mutedForeground, textAlign: 'center' }}>
-                Nenhuma premiação oficial registrada para este álbum até o momento.
+                {tr('Nenhuma premiação oficial registrada para este álbum até o momento.')}
               </Text>
             </View>
           ) : (
@@ -1390,7 +1548,7 @@ export default function AlbumDetailScreen() {
                     ]}
                   >
                     <AwardLogo
-                      ceremonyName={aw.awardName || aw.ceremonyName || aw.category}
+                      ceremonyName={aw.ceremonyName || aw.awardName || aw.category}
                       logoUrl={aw.logoUrl}
                       size={44}
                       isWinner={isWinner}
@@ -1430,7 +1588,7 @@ export default function AlbumDetailScreen() {
                               { color: isWinner ? '#eab308' : colors.mutedForeground },
                             ]}
                           >
-                            {isWinner ? 'Vencedor' : 'Indicado'}
+                            {isWinner ? tr('Vencedor') : tr('Indicado')}
                           </Text>
                         </View>
                       </View>
@@ -1446,7 +1604,7 @@ export default function AlbumDetailScreen() {
                         </Text>
                       ) : null}
                       <Text style={{ fontSize: 10.5, color: colors.mutedForeground, marginTop: 2 }}>
-                        Ano: {aw.year}
+                        {tr('Ano:')} {aw.year}
                       </Text>
                     </View>
                   </View>
@@ -1480,7 +1638,7 @@ export default function AlbumDetailScreen() {
                           color: colors.primary,
                         }}
                       >
-                        Ver mais (+{Math.min(5, awards.length - visibleAwardsCount)})
+                        {tr(`Ver mais (+${Math.min(5, awards.length - visibleAwardsCount)})`)}
                       </Text>
                     </TouchableOpacity>
                   )}
@@ -1508,7 +1666,7 @@ export default function AlbumDetailScreen() {
                           color: colors.mutedForeground,
                         }}
                       >
-                        Recolher
+                        {tr('Recolher')}
                       </Text>
                     </TouchableOpacity>
                   )}
@@ -1533,7 +1691,7 @@ export default function AlbumDetailScreen() {
                 { color: colors.foreground, marginBottom: 0 },
               ]}
             >
-              Avaliações ({friendReviews.length})
+              {tr(`Avaliações (${friendReviews.length})`)}
             </Text>
           </View>
 
@@ -1545,7 +1703,7 @@ export default function AlbumDetailScreen() {
               marginBottom: 12,
             }}
           >
-            Avaliações dos seus amigos sobre este álbum. Toque no perfil para se conectar.
+            {tr('Avaliações dos seus amigos sobre este álbum. Toque no perfil para se conectar.')}
           </Text>
 
           {displayedReviews.length === 0 ? (
@@ -1563,7 +1721,7 @@ export default function AlbumDetailScreen() {
                   textAlign: 'center',
                 }}
               >
-                Nenhum dos seus amigos avaliou este álbum ainda.
+                {tr('Nenhum dos seus amigos avaliou este álbum ainda.')}
               </Text>
             </View>
           ) : (
@@ -1674,7 +1832,7 @@ export default function AlbumDetailScreen() {
                 color: colors.foreground,
               }}
             >
-              Ver mais avaliações dos seus amigos
+              {tr('Ver mais avaliações dos seus amigos')}
             </Text>
             <ArrowRight size={14} color={colors.primary} />
           </TouchableOpacity>
@@ -1756,7 +1914,7 @@ export default function AlbumDetailScreen() {
                     color: coverSide === 'front' ? '#fff' : colors.foreground,
                   }}
                 >
-                  Frente
+                  {tr('Frente')}
                 </Text>
               </TouchableOpacity>
 
@@ -1779,7 +1937,7 @@ export default function AlbumDetailScreen() {
                     color: coverSide === 'back' ? '#fff' : colors.foreground,
                   }}
                 >
-                  Verso
+                  {tr('Verso')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -1787,10 +1945,14 @@ export default function AlbumDetailScreen() {
       </SmoothModal>
 
       {/* Menu Inferior Flutuante Estilo Navbar adaptado */}
-      <View
+      <Animated.View
         style={[
           styles.floatingBottomBar,
           {
+            height: albumBarHeight,
+            left: albumBarHorizontalInset,
+            right: albumBarHorizontalInset,
+            paddingHorizontal: albumBarPaddingHorizontal,
             bottom: Math.max(insets.bottom, Platform.OS === 'ios' ? 14 : 10),
             backgroundColor: isDark
               ? 'rgba(24, 24, 27, 0.94)'
@@ -1817,9 +1979,10 @@ export default function AlbumDetailScreen() {
           activeOpacity={0.7}
           accessibilityLabel={currentUserReview ? 'Álbum Avaliado' : 'Avaliar Álbum'}
         >
-          <View
+          <Animated.View
             style={[
               styles.floatingBarIconWrap,
+              { width: albumBarIconWidth, height: albumBarIconHeight },
               Boolean(currentUserReview) && {
                 backgroundColor: `${colors.amber}25`,
                 borderRadius: 999,
@@ -1831,16 +1994,27 @@ export default function AlbumDetailScreen() {
               color={currentUserReview ? colors.amber : colors.primary}
               fill={currentUserReview ? colors.amber : 'transparent'}
             />
-          </View>
-          <Text
-            style={[
-              styles.floatingBarLabel,
-              { color: currentUserReview ? colors.amber : colors.mutedForeground },
-            ]}
-            numberOfLines={1}
+          </Animated.View>
+          <Animated.View
+            style={{
+              height: albumBarLabelHeight,
+              marginTop: albumBarLabelMarginTop,
+              opacity: albumBarLabelOpacity,
+              overflow: 'hidden',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
           >
-            {currentUserReview ? 'Avaliado' : 'Avaliar'}
-          </Text>
+            <Text
+              style={[
+                styles.floatingBarLabel,
+                { color: currentUserReview ? colors.amber : colors.mutedForeground },
+              ]}
+              numberOfLines={1}
+            >
+              {currentUserReview ? tr('Avaliado') : tr('Avaliar')}
+            </Text>
+          </Animated.View>
         </TouchableOpacity>
 
         {/* Opção Favoritar */}
@@ -1849,9 +2023,10 @@ export default function AlbumDetailScreen() {
           style={styles.floatingBarItem}
           activeOpacity={0.7}
         >
-          <View
+          <Animated.View
             style={[
               styles.floatingBarIconWrap,
+              { width: albumBarIconWidth, height: albumBarIconHeight },
               album.isFavorite && {
                 backgroundColor: `${colors.rose}22`,
                 borderRadius: 999,
@@ -1863,16 +2038,27 @@ export default function AlbumDetailScreen() {
               color={album.isFavorite ? colors.rose : colors.mutedForeground}
               fill={album.isFavorite ? colors.rose : 'transparent'}
             />
-          </View>
-          <Text
-            style={[
-              styles.floatingBarLabel,
-              { color: album.isFavorite ? colors.rose : colors.mutedForeground },
-            ]}
-            numberOfLines={1}
+          </Animated.View>
+          <Animated.View
+            style={{
+              height: albumBarLabelHeight,
+              marginTop: albumBarLabelMarginTop,
+              opacity: albumBarLabelOpacity,
+              overflow: 'hidden',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
           >
-            {album.isFavorite ? 'Favoritado' : 'Favoritar'}
-          </Text>
+            <Text
+              style={[
+                styles.floatingBarLabel,
+                { color: album.isFavorite ? colors.rose : colors.mutedForeground },
+              ]}
+              numberOfLines={1}
+            >
+              {album.isFavorite ? tr('Favoritado') : tr('Favoritar')}
+            </Text>
+          </Animated.View>
         </TouchableOpacity>
 
         {/* Opção Marcar como Ouvido */}
@@ -1881,9 +2067,10 @@ export default function AlbumDetailScreen() {
           style={styles.floatingBarItem}
           activeOpacity={0.7}
         >
-          <View
+          <Animated.View
             style={[
               styles.floatingBarIconWrap,
+              { width: albumBarIconWidth, height: albumBarIconHeight },
               album.listenedByMe && {
                 backgroundColor: `${colors.primary}22`,
                 borderRadius: 999,
@@ -1894,16 +2081,27 @@ export default function AlbumDetailScreen() {
               size={18}
               color={album.listenedByMe ? colors.primary : colors.mutedForeground}
             />
-          </View>
-          <Text
-            style={[
-              styles.floatingBarLabel,
-              { color: album.listenedByMe ? colors.primary : colors.mutedForeground },
-            ]}
-            numberOfLines={1}
+          </Animated.View>
+          <Animated.View
+            style={{
+              height: albumBarLabelHeight,
+              marginTop: albumBarLabelMarginTop,
+              opacity: albumBarLabelOpacity,
+              overflow: 'hidden',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
           >
-            {album.listenedByMe ? 'Ouvido ✓' : 'Já ouvi'}
-          </Text>
+            <Text
+              style={[
+                styles.floatingBarLabel,
+                { color: album.listenedByMe ? colors.primary : colors.mutedForeground },
+              ]}
+              numberOfLines={1}
+            >
+              {album.listenedByMe ? tr('Ouvido ✓') : tr('Já ouvi')}
+            </Text>
+          </Animated.View>
         </TouchableOpacity>
 
         {/* Opção Adicionar a uma Lista */}
@@ -1912,17 +2110,33 @@ export default function AlbumDetailScreen() {
           style={styles.floatingBarItem}
           activeOpacity={0.7}
         >
-          <View style={styles.floatingBarIconWrap}>
-            <ListPlus size={18} color={colors.mutedForeground} />
-          </View>
-          <Text
-            style={[styles.floatingBarLabel, { color: colors.mutedForeground }]}
-            numberOfLines={1}
+          <Animated.View
+            style={[
+              styles.floatingBarIconWrap,
+              { width: albumBarIconWidth, height: albumBarIconHeight },
+            ]}
           >
-            Lista
-          </Text>
+            <ListPlus size={18} color={colors.mutedForeground} />
+          </Animated.View>
+          <Animated.View
+            style={{
+              height: albumBarLabelHeight,
+              marginTop: albumBarLabelMarginTop,
+              opacity: albumBarLabelOpacity,
+              overflow: 'hidden',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Text
+              style={[styles.floatingBarLabel, { color: colors.mutedForeground }]}
+              numberOfLines={1}
+            >
+              {tr('Lista')}
+            </Text>
+          </Animated.View>
         </TouchableOpacity>
-      </View>
+      </Animated.View>
 
       {/* MODAL 1: Avaliar / Favoritar Álbum (com compositor acima do teclado estilo rede social) */}
       <KeyboardAwareSheetModal
@@ -1937,7 +2151,7 @@ export default function AlbumDetailScreen() {
             <View style={styles.sheetModalHeader}>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.sheetModalTitle, { color: colors.foreground }]}>
-                  Avaliar Álbum
+                  {tr('Avaliar Álbum')}
                 </Text>
                 <Text
                   style={{ fontSize: 12, color: colors.mutedForeground, marginTop: 2 }}
@@ -1963,14 +2177,50 @@ export default function AlbumDetailScreen() {
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="interactive"
             >
-              {/* Destaque da Nota Selecionada */}
-              <View style={{ alignItems: 'center', marginVertical: 2 }}>
+              {/* Destaque da Nota Selecionada com ajuste fino -0.1 / +0.1 */}
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 14,
+                  marginVertical: 2,
+                }}
+              >
+                <TouchableOpacity
+                  onPress={() => handleStepRating(-0.1)}
+                  disabled={rating <= 1}
+                  activeOpacity={0.75}
+                  accessibilityLabel="-0.1"
+                  style={{
+                    paddingHorizontal: 11,
+                    paddingVertical: 6,
+                    borderRadius: 999,
+                    borderWidth: 1,
+                    borderColor: colors.border,
+                    backgroundColor: colors.secondary,
+                    opacity: rating <= 1 ? 0.45 : 1,
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '800',
+                      color: colors.foreground,
+                    }}
+                  >
+                    -0.1
+                  </Text>
+                </TouchableOpacity>
+
                 <Text
                   style={{
                     fontSize: isKeyboardVisible ? 28 : 36,
                     fontWeight: '900',
                     color: rating > 0 ? colors.amber : colors.mutedForeground,
                     letterSpacing: -1,
+                    minWidth: 110,
+                    textAlign: 'center',
                   }}
                 >
                   {rating > 0 ? formatRating(rating) : '—'}
@@ -1978,6 +2228,32 @@ export default function AlbumDetailScreen() {
                     {' '}/ 10
                   </Text>
                 </Text>
+
+                <TouchableOpacity
+                  onPress={() => handleStepRating(0.1)}
+                  disabled={rating >= 10}
+                  activeOpacity={0.75}
+                  accessibilityLabel="+0.1"
+                  style={{
+                    paddingHorizontal: 11,
+                    paddingVertical: 6,
+                    borderRadius: 999,
+                    borderWidth: 1,
+                    borderColor: colors.border,
+                    backgroundColor: colors.secondary,
+                    opacity: rating >= 10 ? 0.45 : 1,
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '800',
+                      color: colors.foreground,
+                    }}
+                  >
+                    +0.1
+                  </Text>
+                </TouchableOpacity>
               </View>
 
               {/* Frase de Feedback de Acordo com a Nota */}
@@ -1998,7 +2274,7 @@ export default function AlbumDetailScreen() {
                     color: currentGenZ.color,
                   }}
                 >
-                  {currentGenZ.text}
+                  {tr(currentGenZ.text)}
                 </Text>
               </View>
 
@@ -2034,7 +2310,7 @@ export default function AlbumDetailScreen() {
               {/* Dica de ajuste decimal pelas estrelas */}
               <View style={{ alignItems: 'center', marginTop: 2, marginBottom: 4 }}>
                 <Text style={{ fontSize: 11, color: colors.mutedForeground, textAlign: 'center' }}>
-                  Toque na mesma estrela até 9x para ajustar os décimos (ex: 9.1 a 9.9)
+                  {tr('Use as estrelas ou -0.1 / +0.1 para notas de 1.0 a 10.0 (ex: 1.2, 3.5, 9.4)')}
                 </Text>
               </View>
 
@@ -2057,7 +2333,7 @@ export default function AlbumDetailScreen() {
                           color: colors.foreground,
                         }}
                       >
-                        Música favorita (opcional)
+                        {tr('Música favorita (opcional)')}
                       </Text>
                     </View>
                     {Boolean(favoriteTrack) && (
@@ -2072,7 +2348,7 @@ export default function AlbumDetailScreen() {
                             color: colors.mutedForeground,
                           }}
                         >
-                          Limpar
+                          {tr('Limpar')}
                         </Text>
                       </TouchableOpacity>
                     )}
@@ -2082,7 +2358,7 @@ export default function AlbumDetailScreen() {
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 }}>
                       <ActivityIndicator size="small" color={colors.primary} />
                       <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
-                        Carregando faixas do álbum...
+                        {tr('Carregando faixas do álbum...')}
                       </Text>
                     </View>
                   ) : (
@@ -2167,14 +2443,14 @@ export default function AlbumDetailScreen() {
                       color: colors.emerald,
                     }}
                   >
-                    ✓ Sua avaliação foi publicada com sucesso!
+                    {tr('✓ Sua avaliação foi publicada com sucesso!')}
                   </Text>
                 </View>
               )}
 
               <TextInput
                 multiline
-                placeholder="Compartilhe seus pensamentos sobre este álbum..."
+                placeholder={tr('Compartilhe seus pensamentos sobre este álbum...')}
                 placeholderTextColor={colors.mutedForeground}
                 value={reviewText}
                 onChangeText={setReviewText}
@@ -2220,10 +2496,10 @@ export default function AlbumDetailScreen() {
                 {isSubmittingReview && <ActivityIndicator size="small" color="#fff" />}
                 <Text style={styles.submitReviewBtnText}>
                   {isSubmittingReview
-                    ? 'Salvando avaliação...'
+                    ? tr('Salvando avaliação...')
                     : currentUserReview
-                      ? 'Salvar Alterações'
-                      : 'Publicar Avaliação'}
+                      ? tr('Salvar Alterações')
+                      : tr('Publicar Avaliação')}
                 </Text>
               </TouchableOpacity>
 
@@ -2257,7 +2533,7 @@ export default function AlbumDetailScreen() {
                       color: colors.destructive,
                     }}
                   >
-                    {isDeletingReview ? 'Excluindo...' : 'Excluir Avaliação'}
+                    {isDeletingReview ? '...' : tr('Excluir Avaliação')}
                   </Text>
                 </TouchableOpacity>
               )}
@@ -2279,13 +2555,13 @@ export default function AlbumDetailScreen() {
             <View style={styles.sheetModalHeader}>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.sheetModalTitle, { color: colors.foreground }]}>
-                  Adicionar a uma Lista
+                  {tr('Adicionar a uma Lista')}
                 </Text>
                 <Text
                   style={{ fontSize: 12, color: colors.mutedForeground, marginTop: 2 }}
                   numberOfLines={1}
                 >
-                  Escolha uma lista para salvar {album.title}
+                  {tr('Escolha uma lista para salvar')} {album.title}
                 </Text>
               </View>
               <TouchableOpacity
@@ -2322,7 +2598,7 @@ export default function AlbumDetailScreen() {
             {/* Criar nova lista diretamente */}
             <View style={styles.createListInlineRow}>
               <TextInput
-                placeholder="Criar nova lista..."
+                placeholder={tr('Criar nova lista...')}
                 placeholderTextColor={colors.mutedForeground}
                 value={newCustomListTitle}
                 onChangeText={setNewCustomListTitle}
@@ -2428,7 +2704,7 @@ export default function AlbumDetailScreen() {
                                   color: colors.primary,
                                 }}
                               >
-                                Padrão
+                                {tr('Padrão')}
                               </Text>
                             </View>
                           )}
@@ -2439,7 +2715,7 @@ export default function AlbumDetailScreen() {
                             { color: colors.mutedForeground },
                           ]}
                         >
-                          {item.count} {item.count === 1 ? 'álbum' : 'álbuns'} • {item.description}
+                          {item.count} {item.count === 1 ? tr('álbum') : tr('álbuns')} • {tr(item.description)}
                         </Text>
                       </View>
                       {isSavingThisList ? (
@@ -2484,7 +2760,7 @@ export default function AlbumDetailScreen() {
             <View style={styles.sheetModalHeader}>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.sheetModalTitle, { color: colors.foreground }]}>
-                  Opções do Álbum
+                  {tr('Opções do Álbum')}
                 </Text>
                 <Text
                   style={{ fontSize: 12, color: colors.mutedForeground, marginTop: 2 }}
@@ -2525,10 +2801,10 @@ export default function AlbumDetailScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.menuOptionTitle, { color: colors.foreground }]}>
-                    Comunidade do álbum
+                    {tr('Comunidade do álbum')}
                   </Text>
                   <Text style={[styles.menuOptionSubtitle, { color: colors.mutedForeground }]}>
-                    Participe das discussões e comentários sobre este álbum
+                    {tr('Participe das discussões e comentários sobre este álbum')}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -2544,10 +2820,10 @@ export default function AlbumDetailScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.menuOptionTitle, { color: colors.foreground }]}>
-                    Compartilhar Álbum
+                    {tr('Compartilhar Álbum')}
                   </Text>
                   <Text style={[styles.menuOptionSubtitle, { color: colors.mutedForeground }]}>
-                    Envie para amigos ou outras redes sociais
+                    {tr('Envie para amigos ou outras redes sociais')}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -2576,10 +2852,10 @@ export default function AlbumDetailScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.menuOptionTitle, { color: colors.foreground }]}>
-                    {isFollowingArtist ? `Seguindo ${artistName}` : `Seguir ${artistName}`}
+                    {isFollowingArtist ? tr(`Seguindo ${artistName}`) : tr(`Seguir ${artistName}`)}
                   </Text>
                   <Text style={[styles.menuOptionSubtitle, { color: colors.mutedForeground }]}>
-                    {isFollowingArtist ? 'Você já segue este artista como ídolo' : 'Acompanhe lançamentos e novidades'}
+                    {isFollowingArtist ? tr('Você já segue este artista como ídolo') : tr('Acompanhe lançamentos e novidades')}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -2599,10 +2875,10 @@ export default function AlbumDetailScreen() {
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.menuOptionTitle, { color: colors.foreground }]}>
-                      Ir para o Artista
+                      {tr('Ir para o Artista')}
                     </Text>
                     <Text style={[styles.menuOptionSubtitle, { color: colors.mutedForeground }]}>
-                      Ver discografia completa de {artistName}
+                      {tr('Ver discografia completa de')} {artistName}
                     </Text>
                   </View>
                 </TouchableOpacity>
@@ -2622,10 +2898,10 @@ export default function AlbumDetailScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.menuOptionTitle, { color: colors.foreground }]}>
-                    Adicionar a uma Lista
+                    {tr('Adicionar a uma Lista')}
                   </Text>
                   <Text style={[styles.menuOptionSubtitle, { color: colors.mutedForeground }]}>
-                    Organize em suas playlists e listas públicas
+                    {tr('Organize em suas playlists e listas públicas')}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -2657,10 +2933,10 @@ export default function AlbumDetailScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.menuOptionTitle, { color: colors.foreground }]}>
-                    {album.isFavorite ? 'Remover dos Favoritos' : 'Favoritar Álbum'}
+                    {album.isFavorite ? tr('Remover dos Favoritos') : tr('Favoritar Álbum')}
                   </Text>
                   <Text style={[styles.menuOptionSubtitle, { color: colors.mutedForeground }]}>
-                    {album.isFavorite ? 'Está salvo no seu perfil' : 'Destaque este álbum na sua coleção'}
+                    {album.isFavorite ? tr('Está salvo no seu perfil') : tr('Destaque este álbum na sua coleção')}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -2689,7 +2965,7 @@ export default function AlbumDetailScreen() {
             <View style={styles.sheetModalHeader}>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.sheetModalTitle, { color: colors.foreground }]}>
-                  Compartilhar Nota
+                  {tr('Compartilhar Nota')}
                 </Text>
                 <Text
                   style={{ fontSize: 12, color: colors.mutedForeground, marginTop: 2 }}
@@ -3474,15 +3750,11 @@ const styles = StyleSheet.create({
   },
   floatingBottomBar: {
     position: 'absolute',
-    left: 16,
-    right: 16,
-    height: 64,
     borderRadius: 999,
     borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-around',
-    paddingHorizontal: 8,
     shadowOffset: { width: 0, height: 6 },
     shadowRadius: 14,
     elevation: 12,
@@ -3493,14 +3765,11 @@ const styles = StyleSheet.create({
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 2,
-    paddingVertical: 6,
+    paddingHorizontal: 2,
     borderRadius: 999,
     overflow: 'hidden',
   },
   floatingBarIconWrap: {
-    width: 32,
-    height: 32,
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
@@ -3508,6 +3777,7 @@ const styles = StyleSheet.create({
   },
   floatingBarLabel: {
     fontSize: 10,
+    lineHeight: 13,
     fontWeight: '700',
     letterSpacing: -0.2,
   },

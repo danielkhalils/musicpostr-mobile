@@ -13,6 +13,7 @@ import { safeGoBack } from '@/utils/navigation';
 import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
 import { Disc } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { useAuth } from '@/context/AuthContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PageHeader } from '@/components/PageHeader';
@@ -27,6 +28,7 @@ export default function FavoritesScreen() {
   const { username } = useLocalSearchParams<{ username?: string }>();
   const isVisiting = Boolean(username);
   const { colors } = useAppTheme();
+  const { t, tr } = useSettings();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
 
@@ -74,14 +76,10 @@ export default function FavoritesScreen() {
         }}
       >
         <PageHeader
-          title={isVisiting ? `Favoritos de @${username}` : 'Favoritos'}
-          subtitle={
-            isVisiting
-              ? `Discos prediletos selecionados por @${username}.`
-              : 'Sua seleção definitiva de discos prediletos.'
-          }
+          title={isVisiting ? `${t('favorites.title')} (@${username})` : t('favorites.title')}
+          subtitle={t('favorites.subtitle')}
           onBack={() => safeGoBack('/(tabs)/profile')}
-          backLabel="Voltar ao Perfil"
+          backLabel={t('settings.backToProfile')}
         />
 
         {isLoading && favorites.length === 0 ? (
@@ -92,7 +90,7 @@ export default function FavoritesScreen() {
           <View style={styles.emptyBox}>
             <Disc size={44} color={colors.mutedForeground} />
             <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-              Nenhum álbum favoritado ainda.
+              {tr('Nenhum álbum favoritado ainda.')}
             </Text>
           </View>
         ) : (

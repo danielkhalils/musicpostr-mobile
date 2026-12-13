@@ -1,28 +1,25 @@
 import { PageHeader } from '@/components/PageHeader';
+import { SmoothModal } from '@/components/SmoothModal';
+import { SocialIcon } from '@/components/SocialIcon';
 import {
   SettingsChoiceGroup,
   SettingsDivider,
   SettingsInputField,
   SettingsMenuRow,
+  SettingsPrefixedInputField,
   SettingsSectionCard,
   SettingsSubHeader,
   SettingsToggleRow,
 } from '@/components/settings/SettingsPrimitives';
 import { useAuth } from '@/context/AuthContext';
+import { useSettings } from '@/context/SettingsContext';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useKeyboardHeight } from '@/hooks/use-keyboard-height';
+import { signInWithOAuthProvider } from '@/services/auth.service';
 import {
-  pickAndUploadProfileMedia,
-  type ImageSourceMode,
-  type ProfileMediaKind,
-} from '@/services/profileMedia.service';
-import {
-  clearTemporaryCache,
-  DEFAULT_EXTENDED_SETTINGS,
-  loadExtendedSettings,
-  normalizeHandleTag,
-  saveExtendedSettings,
-  type ExtendedSettings,
-} from '@/services/settings.service';
+  notifyCatalogUpdated,
+  subscribeAlbumsUpdated,
+} from '@/services/musicBrainz.service';
 import {
   blockUser,
   getBlockedUsersFromSupabase,
@@ -33,24 +30,54 @@ import {
   getUserReviews,
   unblockUser,
 } from '@/services/profile.service';
-import { signInWithOAuthProvider } from '@/services/auth.service';
 import {
-  notifyCatalogUpdated,
-  subscribeAlbumsUpdated,
-} from '@/services/musicBrainz.service';
+  pickAndUploadProfileMedia,
+  type ImageSourceMode,
+  type ProfileMediaKind,
+} from '@/services/profileMedia.service';
+import {
+  disableTwoFactor,
+  getLoginHistory,
+  getTwoFactorStatus,
+  sendTestLoginAlertEmail,
+  startTwoFactorEnrollment,
+  verifyTwoFactorEnrollment,
+  type LoginActivityRecord,
+  type TwoFactorMethod,
+} from '@/services/security.service';
+import {
+  clearTemporaryCache,
+  clearUserLocalData,
+  DEFAULT_EXTENDED_SETTINGS,
+  getTemporaryCacheCount,
+  loadExtendedSettings,
+  normalizeHandleTag,
+  saveExtendedSettings,
+  type ExtendedSettings,
+} from '@/services/settings.service';
 import { AppEvents } from '@/services/storage';
 import { supabase } from '@/services/supabase';
+import { extractProfileExtras, extractProfilePrivacy } from '@/utils/moderation';
 import { safeGoBack } from '@/utils/navigation';
+import {
+  buildSocialUrl,
+  extractSocialHandle,
+  openSocialLink,
+  SOCIAL_PLATFORM_CONFIG,
+  type SocialPlatformKey,
+} from '@/utils/social';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import {
   AlertTriangle,
   Bell,
   Camera,
   CheckCircle2,
   ChevronRight,
+  Clock,
+  Copy,
   Database,
   Download,
   EyeOff,
@@ -62,6 +89,7 @@ import {
   KeyRound,
   Lock,
   LogOut,
+  Mail,
   MessageSquareOff,
   Moon,
   Palette,
@@ -69,7 +97,7 @@ import {
   Save,
   Search,
   Shield,
-  Sliders,
+  ShieldCheck,
   Smartphone,
   Sun,
   Trash2,
@@ -86,6 +114,7 @@ import {
   BackHandler,
   Easing,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   ScrollView,
   Share,
@@ -96,7 +125,6 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useKeyboardHeight } from '@/hooks/use-keyboard-height';
 
 type SettingsSection =
   | 'hub'
@@ -117,74 +145,58 @@ interface HubItemDef {
   keywords: string;
 }
 
-const HUB_ITEMS: HubItemDef[] = [
-  {
-    id: 'profile',
-    group: 'account',
-    title: 'Perfil & Identidade Pública',
-    subtitle: 'Nome, @username, bio, pronomes, avatar, banner e redes sociais',
-    keywords: 'perfil nome username bio pronomes localizacao avatar banner instagram tiktok twitter lastfm youtube threads discord spotify site',
-  },
-  {
-    id: 'account',
-    group: 'account',
-    title: 'Conta & Conexões',
-    subtitle: 'E-mail, telefone, Google, Spotify e Last.fm',
-    keywords: 'conta email telefone google spotify lastfm vinculada login provedor',
-  },
-  {
-    id: 'security',
-    group: 'account',
-    title: 'Segurança & Sessões',
-    subtitle: 'Alterar senha, 2FA, alertas de login e dispositivos conectados',
-    keywords: 'seguranca senha password 2fa dois fatores autenticacao dispositivos sessoes ativas alertas',
-  },
-  {
-    id: 'privacy',
-    group: 'privacy',
-    title: 'Privacidade & Interações',
-    subtitle: 'Conta pública/privada, comentários, menções, mensagens e status',
-    keywords: 'privacidade publico privado comentarios mencoes mensagens online atividade musical busca indexacao',
-  },
-  {
-    id: 'moderation',
-    group: 'privacy',
-    title: 'Moderação & Bem-Estar',
-    subtitle: 'Contas bloqueadas, silenciadas, palavras ocultas e limite de uso',
-    keywords: 'moderacao bloqueados silenciados palavras ocultas filtro explicito nsfw spoilers bem estar limite tempo',
-  },
-  {
-    id: 'notifications',
-    group: 'privacy',
-    title: 'Notificações',
-    subtitle: 'Push, e-mail, não perturbe, curtidas, comentários e lançamentos',
-    keywords: 'notificacoes push email nao perturbe curtidas comentarios seguidores mencoes lancamentos listas resumo',
-  },
-  {
-    id: 'appearance',
-    group: 'experience',
-    title: 'Aparência, Feed & Música',
-    subtitle: 'Tema, modelo da interface, feed, avaliações, streaming, idioma e acessibilidade',
-    keywords: 'aparencia tema escuro claro dark light modelo interface padrao grande compacto rede social feed ordenacao algoritmo cronologico avaliacoes estrelas nota escala streaming spotify apple deezer tidal previas qualidade capas idioma portugues ingles espanhol fonte texto acessibilidade contraste animacoes vibracao tatil',
-  },
-  {
-    id: 'data_about',
-    group: 'experience',
-    title: 'Dados, Armazenamento & Sobre',
-    subtitle: 'Cache, exportação LGPD, suporte, termos, versão e zona de perigo',
-    keywords: 'dados armazenamento cache limpar lgpd exportar suporte ajuda termos privacidade diretrizes versao sobre desativar excluir conta',
-  },
+const SOCIAL_KEYS: SocialPlatformKey[] = [
+  'instagram',
+  'tiktok',
+  'twitter',
+  'threads',
+  'lastfm',
+  'spotify',
+  'apple_music',
+  'youtube',
+  'discord',
+  'website',
 ];
 
 export default function SettingsScreen() {
   const { colors, isDark, setDarkMode } = useAppTheme();
   const { user, profile: authProfile, updateProfileData, signOut } = useAuth();
+  const { t, tr, dailyUsageMinutes, triggerHaptic } = useSettings();
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const params = useLocalSearchParams<{ section?: string }>();
 
-  const [activeSection, setActiveSection] = useState<SettingsSection>('hub');
+  const validSections: SettingsSection[] = [
+    'hub',
+    'profile',
+    'account',
+    'security',
+    'privacy',
+    'moderation',
+    'notifications',
+    'appearance',
+    'data_about',
+  ];
+  const initialSectionParam =
+    typeof params.section === 'string' &&
+    validSections.includes(params.section as SettingsSection)
+      ? (params.section as SettingsSection)
+      : 'hub';
+  const openedDirectlySection = initialSectionParam !== 'hub' ? initialSectionParam : null;
+
+  const [activeSection, setActiveSection] = useState<SettingsSection>(initialSectionParam);
   const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    if (
+      typeof params.section === 'string' &&
+      validSections.includes(params.section as SettingsSection)
+    ) {
+      setActiveSection(params.section as SettingsSection);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.section]);
 
   // Campos sincronizados com Supabase (profiles)
   const [name, setName] = useState(authProfile?.full_name || '');
@@ -193,17 +205,14 @@ export default function SettingsScreen() {
   const [avatarUrl, setAvatarUrl] = useState(authProfile?.avatar_url || '');
   const [bannerUrl, setBannerUrl] = useState(authProfile?.banner_url || '');
 
-  const initialSocials = (authProfile?.socials || {}) as Record<string, string>;
-  const [instagram, setInstagram] = useState(initialSocials.instagram || '');
-  const [tiktok, setTiktok] = useState(initialSocials.tiktok || '');
-  const [twitter, setTwitter] = useState(initialSocials.twitter || '');
-  const [lastfm, setLastfm] = useState(initialSocials.lastfm || '');
-  const [youtube, setYoutube] = useState(initialSocials.youtube || '');
-  const [threads, setThreads] = useState(initialSocials.threads || '');
-  const [discord, setDiscord] = useState(initialSocials.discord || '');
-  const [spotifyUrl, setSpotifyUrl] = useState(initialSocials.spotify || '');
-  const [appleMusicUrl, setAppleMusicUrl] = useState(initialSocials.apple_music || '');
-  const [website, setWebsite] = useState(initialSocials.website || '');
+  // Handles de redes sociais e streaming (usuário digita apenas o username)
+  const [socialHandles, setSocialHandles] = useState<Record<SocialPlatformKey, string>>(() => {
+    const raw = (authProfile?.socials || {}) as Record<string, string>;
+    return SOCIAL_KEYS.reduce((acc, key) => {
+      acc[key] = extractSocialHandle(key, raw[key] || '');
+      return acc;
+    }, {} as Record<SocialPlatformKey, string>);
+  });
 
   const [email, setEmail] = useState(authProfile?.email || user?.email || '');
   const [phone, setPhone] = useState(authProfile?.phone || '');
@@ -226,6 +235,31 @@ export default function SettingsScreen() {
   const [newMutedUserInput, setNewMutedUserInput] = useState('');
   const [newMutedWordInput, setNewMutedWordInput] = useState('');
 
+  // Estados de Segurança (2FA & Histórico de Login)
+  const [twoFactorMethod, setTwoFactorMethod] = useState<TwoFactorMethod | null>(null);
+  const [isTwoFactorModalOpen, setIsTwoFactorModalOpen] = useState(false);
+  const [twoFactorLoading, setTwoFactorLoading] = useState(false);
+  const [twoFactorSetupData, setTwoFactorSetupData] = useState<{
+    method: TwoFactorMethod;
+    factorId?: string;
+    secret?: string;
+    email?: string;
+  } | null>(null);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [twoFactorError, setTwoFactorError] = useState<string | null>(null);
+  const [loginHistory, setLoginHistory] = useState<LoginActivityRecord[]>([]);
+  const [sendingTestAlert, setSendingTestAlert] = useState(false);
+
+  // Estados de Dados & Modal Legal
+  const [cacheCount, setCacheCount] = useState<number>(0);
+  const [isExportingData, setIsExportingData] = useState(false);
+  const [infoModal, setInfoModal] = useState<{
+    title: string;
+    body: string;
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null>(null);
+
   // Estados de feedback
   const [isSaving, setIsSaving] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState<ProfileMediaKind | null>(null);
@@ -233,24 +267,90 @@ export default function SettingsScreen() {
   const [savedSuccess, setSavedSuccess] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const hubItems = useMemo<HubItemDef[]>(
+    () => [
+      {
+        id: 'profile',
+        group: 'account',
+        title: t('settings.hub.profile.title'),
+        subtitle: t('settings.hub.profile.sub'),
+        keywords:
+          'perfil nome username bio pronomes localizacao avatar banner instagram tiktok twitter lastfm youtube threads discord spotify site profile',
+      },
+      {
+        id: 'account',
+        group: 'account',
+        title: t('settings.hub.account.title'),
+        subtitle: t('settings.hub.account.sub'),
+        keywords: 'conta email telefone google spotify lastfm vinculada login provedor account',
+      },
+      {
+        id: 'security',
+        group: 'account',
+        title: t('settings.hub.security.title'),
+        subtitle: t('settings.hub.security.sub'),
+        keywords:
+          'seguranca senha password 2fa dois fatores autenticacao dispositivos sessoes ativas alertas email security',
+      },
+      {
+        id: 'privacy',
+        group: 'privacy',
+        title: t('settings.hub.privacy.title'),
+        subtitle: t('settings.hub.privacy.sub'),
+        keywords:
+          'privacidade publico privado comentarios mencoes mensagens online atividade musical busca indexacao privacy',
+      },
+      {
+        id: 'moderation',
+        group: 'privacy',
+        title: t('settings.hub.moderation.title'),
+        subtitle: t('settings.hub.moderation.sub'),
+        keywords:
+          'moderacao bloqueados silenciados palavras ocultas filtro explicito nsfw spoilers bem estar limite tempo moderation',
+      },
+      {
+        id: 'notifications',
+        group: 'privacy',
+        title: t('settings.hub.notifications.title'),
+        subtitle: t('settings.hub.notifications.sub'),
+        keywords:
+          'notificacoes push email curtidas comentarios seguidores mencoes lancamentos listas resumo notifications',
+      },
+      {
+        id: 'appearance',
+        group: 'experience',
+        title: t('settings.hub.appearance.title'),
+        subtitle: t('settings.hub.appearance.sub'),
+        keywords:
+          'aparencia tema escuro claro dark light modelo interface avaliacoes estrelas nota escala qualidade capas idioma portugues ingles espanhol language acessibilidade contraste animacoes vibracao tatil appearance',
+      },
+      {
+        id: 'data_about',
+        group: 'experience',
+        title: t('settings.hub.data.title'),
+        subtitle: t('settings.hub.data.sub'),
+        keywords:
+          'dados armazenamento cache limpar lgpd exportar suporte ajuda termos privacidade diretrizes versao sobre desativar excluir conta data storage',
+      },
+    ],
+    [t]
+  );
+
   useEffect(() => {
     if (!authProfile && !user) return;
-    const socials = (authProfile?.socials || {}) as Record<string, string>;
+    const socials = (authProfile?.socials || {}) as Record<string, any>;
     setName(authProfile?.full_name || '');
     setUsername(authProfile?.username || '');
     setBio(authProfile?.bio || '');
     setAvatarUrl(authProfile?.avatar_url || '');
     setBannerUrl(authProfile?.banner_url || '');
-    setInstagram(socials.instagram || '');
-    setTiktok(socials.tiktok || '');
-    setTwitter(socials.twitter || '');
-    setLastfm(socials.lastfm || '');
-    setYoutube(socials.youtube || '');
-    setThreads(socials.threads || '');
-    setDiscord(socials.discord || '');
-    setSpotifyUrl(socials.spotify || '');
-    setAppleMusicUrl(socials.apple_music || '');
-    setWebsite(socials.website || '');
+
+    const nextHandles = SOCIAL_KEYS.reduce((acc, key) => {
+      acc[key] = extractSocialHandle(key, typeof socials[key] === 'string' ? socials[key] : '');
+      return acc;
+    }, {} as Record<SocialPlatformKey, string>);
+    setSocialHandles(nextHandles);
+
     setEmail(authProfile?.email || user?.email || '');
     setPhone(authProfile?.phone || '');
     setIsLinkedGoogle(authProfile?.is_linked_google ?? false);
@@ -264,9 +364,12 @@ export default function SettingsScreen() {
   useEffect(() => {
     let active = true;
     const syncSettingsAndModeration = async () => {
-      const [loaded, dbBlocked] = await Promise.all([
+      const [loaded, dbBlocked, twoFa, history, cachedItems] = await Promise.all([
         loadExtendedSettings(user?.id),
         user?.id ? getBlockedUsersFromSupabase(user.id) : Promise.resolve([]),
+        user?.id ? getTwoFactorStatus() : Promise.resolve({ enabled: false, method: null }),
+        user?.id ? getLoginHistory(user.id) : Promise.resolve([]),
+        getTemporaryCacheCount(),
       ]);
       if (!active) return;
 
@@ -280,8 +383,21 @@ export default function SettingsScreen() {
         if (tag) mergedBlockedMap.set(tag, tag);
       }
 
+      const extras = extractProfileExtras(authProfile?.socials);
+      const serverPrivacy = extractProfilePrivacy(authProfile?.socials);
+
+      setTwoFactorMethod(twoFa.method);
+      setLoginHistory(history);
+      setCacheCount(cachedItems);
+
       setExt({
         ...loaded,
+        pronouns: loaded.pronouns || extras.pronouns,
+        location: loaded.location || extras.location,
+        twoFactorEnabled: twoFa.enabled || loaded.twoFactorEnabled,
+        whoCanComment: loaded.whoCanComment || serverPrivacy.whoCanComment,
+        whoCanMention: loaded.whoCanMention || serverPrivacy.whoCanMention,
+        whoCanMessage: loaded.whoCanMessage || serverPrivacy.whoCanMessage,
         blockedUsers: Array.from(mergedBlockedMap.values()),
       });
     };
@@ -299,19 +415,24 @@ export default function SettingsScreen() {
       unsubSettings();
       unsubCatalog();
     };
-  }, [user?.id]);
+  }, [user?.id, authProfile?.socials]);
 
   const [sectionOpacity] = useState(() => new Animated.Value(1));
   const [sectionTranslateX] = useState(() => new Animated.Value(0));
   const [transitionDirection, setTransitionDirection] = useState<1 | -1>(1);
   const isFirstSectionRender = useRef(true);
 
-  // Rola para o topo e anima a transição suave ao trocar de sub-seção
   useEffect(() => {
     scrollRef.current?.scrollTo({ y: 0, animated: false });
 
     if (isFirstSectionRender.current) {
       isFirstSectionRender.current = false;
+      return;
+    }
+
+    if (ext.reduceMotion) {
+      sectionOpacity.setValue(1);
+      sectionTranslateX.setValue(0);
       return;
     }
 
@@ -332,9 +453,8 @@ export default function SettingsScreen() {
         useNativeDriver: true,
       }),
     ]).start();
-  }, [activeSection, transitionDirection, sectionOpacity, sectionTranslateX]);
+  }, [activeSection, transitionDirection, sectionOpacity, sectionTranslateX, ext.reduceMotion]);
 
-  // Botão voltar do Android retorna ao hub quando estiver em uma sub-seção
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -350,12 +470,14 @@ export default function SettingsScreen() {
   }, [activeSection]);
 
   const openSection = (section: SettingsSection) => {
+    triggerHaptic(8);
     setTransitionDirection(section === 'hub' ? -1 : 1);
     setErrorMessage(null);
     setActiveSection(section);
   };
 
   const updateExt = <K extends keyof ExtendedSettings>(key: K, value: ExtendedSettings[K]) => {
+    triggerHaptic(8);
     setExt((prev) => {
       const next = { ...prev, [key]: value };
       saveExtendedSettings(next, user?.id).catch(() => {});
@@ -364,8 +486,44 @@ export default function SettingsScreen() {
   };
 
   const showToast = (msg: string) => {
-    setSavedSuccess(msg);
+    setSavedSuccess(tr(msg));
     setTimeout(() => setSavedSuccess(null), 3500);
+  };
+
+  /**
+   * Confirma o salvamento e retorna para a tela anterior (Hub de configurações ou tela anterior na pilha).
+   */
+  const confirmSaveAndGoBack = (message?: string) => {
+    const finalMsg = message ? tr(message) : t('common.savedMessage');
+    triggerHaptic(15);
+
+    const navigateBack = () => {
+      showToast(finalMsg);
+      if (openedDirectlySection && activeSection === openedDirectlySection) {
+        safeGoBack('/(tabs)/profile');
+      } else if (activeSection !== 'hub') {
+        setTransitionDirection(-1);
+        setErrorMessage(null);
+        setActiveSection('hub');
+      } else {
+        safeGoBack('/(tabs)/profile');
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined') {
+        window.alert(`${t('common.savedTitle')}\n\n${finalMsg}`);
+      }
+      navigateBack();
+      return;
+    }
+
+    Alert.alert(t('common.savedTitle'), finalMsg, [
+      {
+        text: t('common.ok'),
+        onPress: navigateBack,
+      },
+    ]);
   };
 
   const handleUploadProfilePhoto = async (
@@ -409,48 +567,55 @@ export default function SettingsScreen() {
     }
   };
 
-  const handleSaveProfileAndAccount = async () => {
+  const buildMergedSocialsPayload = () => {
+    const builtSocials: Record<string, any> = {};
+    for (const key of SOCIAL_KEYS) {
+      const url = buildSocialUrl(key, socialHandles[key] || '');
+      if (url) {
+        builtSocials[key] = url;
+      }
+    }
+
+    // Persiste pronomes, localização e preferências de privacidade junto ao JSONB do perfil
+    if (ext.pronouns.trim()) builtSocials._pronouns = ext.pronouns.trim();
+    if (ext.location.trim()) builtSocials._location = ext.location.trim();
+    builtSocials._privacy = {
+      whoCanComment: ext.whoCanComment,
+      whoCanMention: ext.whoCanMention,
+      whoCanMessage: ext.whoCanMessage,
+      showOnlineStatus: ext.showOnlineStatus,
+      showListeningActivity: ext.showListeningActivity,
+      discoverableByContact: ext.discoverableByContact,
+      allowSearchEngineIndexing: ext.allowSearchEngineIndexing,
+    };
+
+    return builtSocials;
+  };
+
+  const handleSaveProfileAndAccount = async (customSuccessMessage?: string) => {
     setIsSaving(true);
     setErrorMessage(null);
+
+    const cleanUsername = username.trim().replace(/^@+/, '').replace(/\s+/g, '');
+    if (activeSection === 'profile' && (!cleanUsername || cleanUsername.length < 3)) {
+      setErrorMessage('O username deve ter pelo menos 3 caracteres sem espaços.');
+      setIsSaving(false);
+      return;
+    }
 
     await saveExtendedSettings(ext, user?.id);
 
     if (!user) {
       setIsSaving(false);
-      showToast('Preferências locais salvas com sucesso!');
+      confirmSaveAndGoBack(customSuccessMessage || 'Preferências locais salvas com sucesso!');
       return;
     }
 
-    if (newPassword.trim().length > 0) {
-      if (newPassword.trim().length < 6) {
-        setErrorMessage('A nova senha deve ter pelo menos 6 caracteres.');
-        setIsSaving(false);
-        return;
-      }
-      if (newPassword.trim() !== confirmPassword.trim()) {
-        setErrorMessage('A confirmação da nova senha não coincide.');
-        setIsSaving(false);
-        return;
-      }
-    }
-
-    const mergedSocials = {
-      ...authProfile?.socials,
-      instagram: instagram.trim(),
-      tiktok: tiktok.trim(),
-      twitter: twitter.trim(),
-      lastfm: lastfm.trim(),
-      youtube: youtube.trim(),
-      threads: threads.trim(),
-      discord: discord.trim(),
-      spotify: spotifyUrl.trim(),
-      apple_music: appleMusicUrl.trim(),
-      website: website.trim(),
-    };
+    const mergedSocials = buildMergedSocialsPayload();
 
     const result = await updateProfileData({
       full_name: name.trim(),
-      username: username.trim(),
+      username: cleanUsername || authProfile?.username || 'user',
       bio: bio.trim(),
       avatar_url: avatarUrl.trim(),
       banner_url: bannerUrl.trim(),
@@ -467,29 +632,43 @@ export default function SettingsScreen() {
     });
 
     if (!result.success) {
-      setErrorMessage('Houve um erro ao salvar suas alterações no servidor.');
+      const errMsg = String(result.error?.message || '');
+      if (errMsg.toLowerCase().includes('unique') || errMsg.toLowerCase().includes('username')) {
+        setErrorMessage('Este @username já está em uso. Escolha outro.');
+      } else {
+        setErrorMessage('Houve um erro ao salvar suas alterações no servidor.');
+      }
       setIsSaving(false);
       return;
     }
 
-    if (newPassword.trim().length >= 6) {
-      const { error: passError } = await supabase.auth.updateUser({
-        password: newPassword.trim(),
-      });
-      if (passError) {
-        setErrorMessage(
-          'Configurações salvas, mas houve erro ao atualizar a senha: ' + passError.message
-        );
-        setIsSaving(false);
-        return;
-      }
-      setNewPassword('');
-      setConfirmPassword('');
-      setCurrentPassword('');
-    }
-
     setIsSaving(false);
-    showToast('Todas as configurações foram salvas com sucesso!');
+    confirmSaveAndGoBack(customSuccessMessage || t('common.savedMessage'));
+  };
+
+  const handleSaveLocalSection = async (customSuccessMessage?: string) => {
+    setIsSaving(true);
+    setErrorMessage(null);
+    try {
+      await saveExtendedSettings(ext, user?.id);
+      if (user && activeSection === 'security') {
+        await supabase.auth
+          .updateUser({
+            data: {
+              login_alerts: ext.loginAlerts,
+              suspicious_login_approval: ext.suspiciousLoginApproval,
+              two_factor_enabled: ext.twoFactorEnabled,
+            },
+          })
+          .catch(() => {});
+      }
+      if (user && activeSection === 'appearance') {
+        await updateProfileData({ theme_preference: isDark ? 'dark' : 'light' }).catch(() => {});
+      }
+      confirmSaveAndGoBack(customSuccessMessage || t('common.savedMessage'));
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleUpdatePassword = async () => {
@@ -509,6 +688,18 @@ export default function SettingsScreen() {
 
     setIsSaving(true);
     try {
+      // Se o usuário informou a senha atual e tem e-mail, valida a credencial atual
+      if (currentPassword.trim().length > 0 && (user.email || email.trim())) {
+        const { error: verifyErr } = await supabase.auth.signInWithPassword({
+          email: user.email || email.trim(),
+          password: currentPassword.trim(),
+        });
+        if (verifyErr) {
+          setErrorMessage('A senha atual informada está incorreta.');
+          return;
+        }
+      }
+
       const { error: passError } = await supabase.auth.updateUser({
         password: newPassword.trim(),
       });
@@ -519,10 +710,124 @@ export default function SettingsScreen() {
       setNewPassword('');
       setConfirmPassword('');
       setCurrentPassword('');
-      showToast('Senha atualizada com sucesso!');
+      confirmSaveAndGoBack('Senha atualizada com sucesso!');
     } finally {
       setIsSaving(false);
     }
+  };
+
+  // ==========================
+  // HANDLERS 2FA E ALERTAS DE LOGIN
+  // ==========================
+  const handleToggleTwoFactor = async (nextVal: boolean) => {
+    if (!user) {
+      setErrorMessage('Faça login para gerenciar a autenticação em dois fatores.');
+      return;
+    }
+    setErrorMessage(null);
+
+    if (nextVal) {
+      setTwoFactorLoading(true);
+      setTwoFactorError(null);
+      setTwoFactorCode('');
+      const enrollment = await startTwoFactorEnrollment(email || user.email || '');
+      setTwoFactorLoading(false);
+
+      if (!enrollment.ok || !enrollment.method) {
+        setErrorMessage(enrollment.error || 'Não foi possível iniciar o 2FA.');
+        return;
+      }
+
+      setTwoFactorSetupData({
+        method: enrollment.method,
+        factorId: enrollment.factorId,
+        secret: enrollment.secret,
+        email: enrollment.email || email || user.email || '',
+      });
+      setIsTwoFactorModalOpen(true);
+    } else {
+      const performDisable = async () => {
+        setTwoFactorLoading(true);
+        const res = await disableTwoFactor(user.id);
+        setTwoFactorLoading(false);
+        if (!res.ok) {
+          setErrorMessage(res.error || 'Não foi possível desativar o 2FA.');
+          return;
+        }
+        setTwoFactorMethod(null);
+        updateExt('twoFactorEnabled', false);
+        showToast('Autenticação em dois fatores desativada.');
+      };
+
+      if (Platform.OS === 'web') {
+        if (
+          typeof window !== 'undefined' &&
+          window.confirm('Deseja realmente desativar a autenticação em dois fatores (2FA)?')
+        ) {
+          await performDisable();
+        }
+        return;
+      }
+
+      Alert.alert(
+        tr('Desativar 2FA'),
+        tr('Deseja realmente desativar a autenticação em dois fatores da sua conta?'),
+        [
+          { text: tr('Cancelar'), style: 'cancel' },
+          {
+            text: tr('Desativar'),
+            style: 'destructive',
+            onPress: () => {
+              void performDisable();
+            },
+          },
+        ]
+      );
+    }
+  };
+
+  const handleConfirmTwoFactorCode = async () => {
+    if (!twoFactorSetupData) return;
+    setTwoFactorError(null);
+    setTwoFactorLoading(true);
+    const res = await verifyTwoFactorEnrollment({
+      userId: user?.id,
+      method: twoFactorSetupData.method,
+      factorId: twoFactorSetupData.factorId,
+      email: twoFactorSetupData.email,
+      code: twoFactorCode,
+    });
+    setTwoFactorLoading(false);
+
+    if (!res.ok) {
+      setTwoFactorError(res.error || 'Código inválido.');
+      return;
+    }
+
+    setTwoFactorMethod(twoFactorSetupData.method);
+    setIsTwoFactorModalOpen(false);
+    setTwoFactorSetupData(null);
+    setTwoFactorCode('');
+    updateExt('twoFactorEnabled', true);
+    showToast('Autenticação em dois fatores (2FA) ativada com sucesso!');
+  };
+
+  const handleTestLoginAlertEmail = async () => {
+    if (!user) return;
+    const targetEmail = (email || user.email || '').trim();
+    if (!targetEmail) {
+      setErrorMessage('Cadastre um e-mail na seção Conta & Conexões para receber alertas.');
+      return;
+    }
+    setSendingTestAlert(true);
+    setErrorMessage(null);
+    const res = await sendTestLoginAlertEmail(user.id, targetEmail);
+    setSendingTestAlert(false);
+    if (!res.ok) {
+      setErrorMessage(res.error || 'Não foi possível enviar o alerta de teste.');
+      return;
+    }
+    showToast(`Alerta de atividade de login registrado para ${targetEmail}!`);
   };
 
   const handleToggleGoogleProvider = async () => {
@@ -548,6 +853,7 @@ export default function SettingsScreen() {
   };
 
   const handleChangeTheme = (dark: boolean) => {
+    triggerHaptic(10);
     setDarkMode(dark);
     if (user) {
       updateProfileData({ theme_preference: dark ? 'dark' : 'light' }).catch(() => {});
@@ -570,11 +876,13 @@ export default function SettingsScreen() {
   const handleClearCache = async () => {
     setIsClearingCache(true);
     const removed = await clearTemporaryCache();
+    const remaining = await getTemporaryCacheCount();
+    setCacheCount(remaining);
     setIsClearingCache(false);
     showToast(
       removed > 0
-        ? `Cache limpo (${removed} itens temporários removidos).`
-        : 'Cache verificado: nenhum arquivo temporário pendente.'
+        ? `Cache limpo (${removed} itens temporários e cache de imagens removidos).`
+        : 'Cache de imagens e dados temporários limpo com sucesso!'
     );
   };
 
@@ -594,6 +902,7 @@ export default function SettingsScreen() {
     const nextExt = { ...ext, [listKey]: nextList };
     setExt(nextExt);
     clearInput();
+    triggerHaptic(10);
 
     if (listKey === 'blockedUsers') {
       await saveExtendedSettings(nextExt, user?.id);
@@ -603,9 +912,15 @@ export default function SettingsScreen() {
           await blockUser(user.id, target.id, target.username);
         }
       }
+      showToast(`${formatted} adicionado à lista de bloqueios.`);
     } else if (listKey === 'mutedUsers' || listKey === 'mutedWords') {
       await saveExtendedSettings(nextExt, user?.id);
       notifyCatalogUpdated();
+      showToast(
+        listKey === 'mutedUsers'
+          ? `${formatted} silenciado no seu feed.`
+          : `Termo "${formatted}" adicionado aos filtros.`
+      );
     }
   };
 
@@ -616,6 +931,7 @@ export default function SettingsScreen() {
     const nextList = ext[listKey].filter((x) => x !== item);
     const nextExt = { ...ext, [listKey]: nextList };
     setExt(nextExt);
+    triggerHaptic(8);
 
     if (listKey === 'blockedUsers') {
       await saveExtendedSettings(nextExt, user?.id);
@@ -633,6 +949,7 @@ export default function SettingsScreen() {
   };
 
   const handleExportData = async () => {
+    setIsExportingData(true);
     try {
       const [userReviews, userFavs, userLists, userFriends] = user?.id
         ? await Promise.all([
@@ -677,6 +994,8 @@ export default function SettingsScreen() {
       showToast('Exportação de dados concluída!');
     } catch {
       Alert.alert('Erro', 'Não foi possível exportar seus dados agora.');
+    } finally {
+      setIsExportingData(false);
     }
   };
 
@@ -708,6 +1027,7 @@ export default function SettingsScreen() {
                 .delete()
                 .or(`user_id.eq.${user.id},friend_id.eq.${user.id}`),
             ]);
+            await clearUserLocalData(user.id);
           } else {
             await updateProfileData({ profile_visibility: 'private' });
           }
@@ -725,12 +1045,12 @@ export default function SettingsScreen() {
     }
 
     Alert.alert(
-      isDelete ? 'Excluir Conta Permanentemente' : 'Desativar Conta Temporariamente',
-      message,
+      isDelete ? tr('Excluir Conta Permanentemente') : tr('Desativar Conta Temporariamente'),
+      tr(message),
       [
-        { text: 'Cancelar', style: 'cancel' },
+        { text: tr('Cancelar'), style: 'cancel' },
         {
-          text: isDelete ? 'Excluir Agora' : 'Desativar',
+          text: isDelete ? tr('Excluir Agora') : tr('Desativar'),
           style: 'destructive',
           onPress: () => {
             void executeAction();
@@ -742,14 +1062,14 @@ export default function SettingsScreen() {
 
   const filteredHubItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return HUB_ITEMS;
-    return HUB_ITEMS.filter(
+    if (!q) return hubItems;
+    return hubItems.filter(
       (item) =>
         item.title.toLowerCase().includes(q) ||
         item.subtitle.toLowerCase().includes(q) ||
         item.keywords.includes(q)
     );
-  }, [searchQuery]);
+  }, [searchQuery, hubItems]);
 
   const appVersion = Constants.expoConfig?.version || '1.2.0';
   const deviceLabel =
@@ -760,17 +1080,19 @@ export default function SettingsScreen() {
   const getBadgeForItem = (id: Exclude<SettingsSection, 'hub'>): string | undefined => {
     switch (id) {
       case 'privacy':
-        return profileVisibility === 'public' ? 'Público' : 'Privado';
+        return profileVisibility === 'public' ? t('common.public') : t('common.private');
       case 'security':
-        return ext.twoFactorEnabled ? '2FA Ativo' : undefined;
+        return ext.twoFactorEnabled ? t('settings.badge.2faActive') : undefined;
       case 'moderation': {
         const total = ext.blockedUsers.length + ext.mutedUsers.length + ext.mutedWords.length;
         return total > 0 ? `${total}` : undefined;
       }
       case 'appearance':
-        return isDark ? 'Escuro' : 'Claro';
+        return isDark ? t('settings.badge.dark') : t('settings.badge.light');
       case 'notifications':
-        return ext.pushNotifEnabled ? 'Ativas' : 'Pausadas';
+        return ext.pushNotifEnabled
+          ? t('settings.badge.notifActive')
+          : t('settings.badge.notifPaused');
       default:
         return undefined;
     }
@@ -828,16 +1150,19 @@ export default function SettingsScreen() {
         >
           <AlertTriangle size={16} color={colors.destructive} />
           <Text style={{ fontSize: 12, fontWeight: '700', color: colors.destructive, flex: 1 }}>
-            {errorMessage}
+            {tr(errorMessage)}
           </Text>
         </View>
       )}
     </>
   );
 
-  const renderSaveButton = (label = 'Salvar Alterações') => (
+  const renderSaveButton = (
+    label = t('common.save'),
+    onPress: () => void = () => void handleSaveProfileAndAccount()
+  ) => (
     <TouchableOpacity
-      onPress={handleSaveProfileAndAccount}
+      onPress={onPress}
       disabled={isSaving}
       style={[
         styles.saveBtn,
@@ -851,7 +1176,7 @@ export default function SettingsScreen() {
         <Save size={16} color="#fff" />
       )}
       <Text style={{ color: '#fff', fontSize: 13, fontWeight: '800' }}>
-        {isSaving ? 'Salvando...' : label}
+        {isSaving ? t('common.saving') : tr(label)}
       </Text>
     </TouchableOpacity>
   );
@@ -861,23 +1186,22 @@ export default function SettingsScreen() {
   // ==========================
   const renderHub = () => {
     const groups: { key: HubItemDef['group']; label: string }[] = [
-      { key: 'account', label: 'Sua Conta' },
-      { key: 'privacy', label: 'Privacidade, Segurança & Comunidade' },
-      { key: 'experience', label: 'Experiência & Aplicativo' },
+      { key: 'account', label: t('settings.group.account') },
+      { key: 'privacy', label: t('settings.group.privacy') },
+      { key: 'experience', label: t('settings.group.experience') },
     ];
 
     return (
       <>
         <PageHeader
-          title="Configurações"
-          subtitle="Central de conta, privacidade, moderação, notificações e preferências do Musicpostr."
+          title={t('settings.title')}
+          subtitle={t('settings.subtitle')}
           onBack={() => safeGoBack('/(tabs)/profile')}
-          backLabel="Voltar ao Perfil"
+          backLabel={t('settings.backToProfile')}
         />
 
         {renderFeedbackBanners()}
 
-        {/* Barra de busca nas configurações */}
         <View
           style={[
             styles.searchBox,
@@ -888,7 +1212,7 @@ export default function SettingsScreen() {
           <TextInput
             value={searchQuery}
             onChangeText={setSearchQuery}
-            placeholder="Buscar configurações (ex: senha, privacidade, 2FA, tema)..."
+            placeholder={t('settings.searchPlaceholder')}
             placeholderTextColor={colors.mutedForeground}
             style={[styles.searchInput, { color: colors.foreground }]}
           />
@@ -899,7 +1223,6 @@ export default function SettingsScreen() {
           )}
         </View>
 
-        {/* Card de resumo da conta */}
         {!searchQuery && (
           <TouchableOpacity
             onPress={() => openSection('profile')}
@@ -931,7 +1254,7 @@ export default function SettingsScreen() {
                   style={{ fontSize: 15, fontWeight: '800', color: colors.foreground }}
                   numberOfLines={1}
                 >
-                  {name || 'Visitante'}
+                  {name || t('common.visitor')}
                 </Text>
                 <View
                   style={[
@@ -951,26 +1274,27 @@ export default function SettingsScreen() {
                       color: profileVisibility === 'public' ? colors.emerald : colors.amber,
                     }}
                   >
-                    {profileVisibility === 'public' ? 'PÚBLICO' : 'PRIVADO'}
+                    {profileVisibility === 'public'
+                      ? t('common.public').toUpperCase()
+                      : t('common.private').toUpperCase()}
                   </Text>
                 </View>
               </View>
               <Text style={{ fontSize: 12, color: colors.mutedForeground }} numberOfLines={1}>
-                @{username || 'sem-username'} • {email || 'Não autenticado'}
+                @{username || 'sem-username'} • {email || tr('Não autenticado')}
               </Text>
               <Text style={{ fontSize: 11, color: colors.primary, fontWeight: '700', marginTop: 2 }}>
-                Editar informações do perfil
+                {t('settings.editProfileInfo')}
               </Text>
             </View>
             <ChevronRight size={18} color={colors.mutedForeground} />
           </TouchableOpacity>
         )}
 
-        {/* Grupos de menu */}
         {filteredHubItems.length === 0 ? (
           <SettingsSectionCard>
             <Text style={{ fontSize: 13, color: colors.mutedForeground, textAlign: 'center', paddingVertical: 12 }}>
-              Nenhuma configuração encontrada para &ldquo;{searchQuery}&rdquo;.
+              {t('settings.noResults', { query: searchQuery })}
             </Text>
           </SettingsSectionCard>
         ) : (
@@ -1011,11 +1335,10 @@ export default function SettingsScreen() {
           })
         )}
 
-        {/* Ações rápidas de sessão */}
         {!searchQuery && (
           <View style={{ gap: 8 }}>
             <Text style={[styles.groupLabel, { color: colors.mutedForeground }]}>
-              Sessão
+              {t('settings.group.session')}
             </Text>
             <View
               style={[
@@ -1025,8 +1348,8 @@ export default function SettingsScreen() {
             >
               <SettingsMenuRow
                 icon={<User size={17} color={colors.primary} />}
-                title="Trocar de conta"
-                subtitle="Entrar com outro perfil no Musicpostr"
+                title={t('settings.session.switchAccount')}
+                subtitle={t('settings.session.switchAccountSub')}
                 onPress={() => {
                   void handleSignOutAndGo('/login');
                 }}
@@ -1034,16 +1357,16 @@ export default function SettingsScreen() {
               <SettingsMenuRow
                 icon={<UserPlus size={17} color={colors.emerald} />}
                 iconBg={`${colors.emerald}18`}
-                title="Cadastrar Nova Conta"
-                subtitle="Criar um novo perfil na comunidade"
+                title={t('settings.session.registerAccount')}
+                subtitle={t('settings.session.registerAccountSub')}
                 onPress={() => {
                   void handleSignOutAndGo('/register');
                 }}
               />
               <SettingsMenuRow
                 icon={<LogOut size={17} color={colors.destructive} />}
-                title="Desconectar da Conta"
-                subtitle="Encerrar sua sessão neste dispositivo"
+                title={t('settings.session.signOut')}
+                subtitle={t('settings.session.signOutSub')}
                 destructive
                 showDivider={false}
                 onPress={() => {
@@ -1067,23 +1390,24 @@ export default function SettingsScreen() {
   const renderProfileSection = () => (
     <>
       <SettingsSubHeader
-        title="Perfil & Identidade Pública"
-        subtitle="Personalize como outros melômanos veem seu perfil, sua biografia e seus links sociais."
+        title={t('settings.hub.profile.title')}
+        subtitle={t('settings.profile.sub')}
         icon={<User size={20} color={colors.primary} />}
         onBack={() => openSection('hub')}
+        backLabel={t('settings.allSettings')}
       />
       {renderFeedbackBanners()}
 
-      <SettingsSectionCard title="Informações Básicas">
+      <SettingsSectionCard title={t('settings.profile.basicInfo')}>
         <SettingsInputField
-          label="Nome de Exibição"
+          label={t('settings.profile.displayName')}
           value={name}
           onChangeText={setName}
           placeholder="Seu nome público"
           maxLength={60}
         />
         <SettingsInputField
-          label="Username (@)"
+          label={t('settings.profile.username')}
           value={username}
           onChangeText={setUsername}
           placeholder="seunome"
@@ -1091,21 +1415,21 @@ export default function SettingsScreen() {
           maxLength={30}
         />
         <SettingsInputField
-          label="Pronomes"
+          label={t('settings.profile.pronouns')}
           value={ext.pronouns}
           onChangeText={(val) => updateExt('pronouns', val)}
           placeholder="Ex: ele/dele, ela/dela, elu/delu"
           maxLength={30}
         />
         <SettingsInputField
-          label="Localização"
+          label={t('settings.profile.location')}
           value={ext.location}
           onChangeText={(val) => updateExt('location', val)}
           placeholder="Ex: São Paulo, BR"
           maxLength={60}
         />
         <SettingsInputField
-          label="Biografia"
+          label={t('settings.profile.bio')}
           value={bio}
           onChangeText={setBio}
           placeholder="Fale sobre seus gêneros, artistas e álbuns favoritos..."
@@ -1115,11 +1439,10 @@ export default function SettingsScreen() {
       </SettingsSectionCard>
 
       <SettingsSectionCard
-        title="Mídia do Perfil"
-        subtitle="Escolha fotos da galeria ou câmera para seu avatar e capa, ou informe uma URL."
+        title={t('settings.profile.media')}
+        subtitle={t('settings.profile.mediaSub')}
       >
-        {/* Pré-visualização interativa de Capa e Avatar */}
-        <View style={{ gap: 12, marginBottom: 6 }}>
+        <View style={{ gap: 12 }}>
           <View
             style={{
               height: 112,
@@ -1184,7 +1507,7 @@ export default function SettingsScreen() {
                 >
                   <ImageIcon size={12} color="#fff" />
                   <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700' }}>
-                    Capa (Galeria)
+                    {t('settings.profile.bannerGallery')}
                   </Text>
                 </TouchableOpacity>
                 {Platform.OS !== 'web' && (
@@ -1250,7 +1573,7 @@ export default function SettingsScreen() {
 
             <View style={{ flex: 1, gap: 6 }}>
               <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.foreground }}>
-                Foto de Avatar
+                {t('settings.profile.avatarPhoto')}
               </Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 <TouchableOpacity
@@ -1268,7 +1591,7 @@ export default function SettingsScreen() {
                 >
                   <ImageIcon size={13} color="#fff" />
                   <Text style={{ color: '#fff', fontSize: 11.5, fontWeight: '800' }}>
-                    Galeria
+                    {t('settings.profile.gallery')}
                   </Text>
                 </TouchableOpacity>
                 {Platform.OS !== 'web' && (
@@ -1289,7 +1612,7 @@ export default function SettingsScreen() {
                   >
                     <Camera size={13} color={colors.foreground} />
                     <Text style={{ color: colors.foreground, fontSize: 11.5, fontWeight: '800' }}>
-                      Câmera
+                      {t('settings.profile.camera')}
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -1297,51 +1620,49 @@ export default function SettingsScreen() {
             </View>
           </View>
         </View>
-
-        <SettingsInputField
-          label="URL da Foto de Perfil (Avatar)"
-          value={avatarUrl}
-          onChangeText={setAvatarUrl}
-          placeholder="https://exemplo.com/avatar.jpg"
-          autoCapitalize="none"
-        />
-        <SettingsInputField
-          label="URL do Banner de Fundo"
-          value={bannerUrl}
-          onChangeText={setBannerUrl}
-          placeholder="https://exemplo.com/banner.jpg"
-          autoCapitalize="none"
-        />
       </SettingsSectionCard>
 
       <SettingsSectionCard
-        title="Redes Sociais & Streaming"
-        subtitle="Adicione links públicos exibidos no seu perfil."
+        title={t('settings.profile.socials')}
+        subtitle={t('settings.profile.socialsSub')}
       >
-        {[
-          { label: 'Instagram', val: instagram, set: setInstagram, ph: 'https://instagram.com/seuuser' },
-          { label: 'TikTok', val: tiktok, set: setTiktok, ph: 'https://tiktok.com/@seuuser' },
-          { label: 'X (Twitter)', val: twitter, set: setTwitter, ph: 'https://x.com/seuuser' },
-          { label: 'Threads', val: threads, set: setThreads, ph: 'https://threads.net/@seuuser' },
-          { label: 'Last.fm', val: lastfm, set: setLastfm, ph: 'https://last.fm/user/seuuser' },
-          { label: 'Spotify', val: spotifyUrl, set: setSpotifyUrl, ph: 'https://open.spotify.com/user/...' },
-          { label: 'Apple Music', val: appleMusicUrl, set: setAppleMusicUrl, ph: 'https://music.apple.com/profile/...' },
-          { label: 'YouTube', val: youtube, set: setYoutube, ph: 'https://youtube.com/@seucanal' },
-          { label: 'Discord', val: discord, set: setDiscord, ph: 'seuuser#0000 ou link' },
-          { label: 'Site Pessoal / Portfólio', val: website, set: setWebsite, ph: 'https://seusite.com' },
-        ].map((item) => (
-          <SettingsInputField
-            key={item.label}
-            label={item.label}
-            value={item.val}
-            onChangeText={item.set}
-            placeholder={item.ph}
-            autoCapitalize="none"
-          />
-        ))}
+        {SOCIAL_KEYS.map((platformKey) => {
+          const def = SOCIAL_PLATFORM_CONFIG[platformKey];
+          const val = socialHandles[platformKey] || '';
+          return (
+            <SettingsPrefixedInputField
+              key={platformKey}
+              label={def.label}
+              leadingIcon={
+                <SocialIcon
+                  name={platformKey}
+                  url={buildSocialUrl(platformKey, val) || undefined}
+                  size={18}
+                  color={colors.foreground}
+                />
+              }
+              value={val}
+              placeholder={def.placeholder}
+              onChangeText={(text) =>
+                setSocialHandles((prev) => ({
+                  ...prev,
+                  [platformKey]: extractSocialHandle(platformKey, text),
+                }))
+              }
+              onOpenLink={() => {
+                const fullUrl = buildSocialUrl(platformKey, val);
+                if (fullUrl) {
+                  void openSocialLink(platformKey, fullUrl);
+                }
+              }}
+            />
+          );
+        })}
       </SettingsSectionCard>
 
-      {renderSaveButton('Salvar Perfil e Links')}
+      {renderSaveButton(t('settings.profile.saveBtn'), () => {
+        void handleSaveProfileAndAccount('Perfil e links salvos com sucesso!');
+      })}
     </>
   );
 
@@ -1351,10 +1672,11 @@ export default function SettingsScreen() {
   const renderAccountSection = () => (
     <>
       <SettingsSubHeader
-        title="Conta & Conexões"
+        title={t('settings.hub.account.title')}
         subtitle="Dados cadastrais, provedores de login e integrações com serviços musicais."
         icon={<KeyRound size={20} color={colors.emerald} />}
         onBack={() => openSection('hub')}
+        backLabel={t('settings.allSettings')}
       />
       {renderFeedbackBanners()}
 
@@ -1414,7 +1736,7 @@ export default function SettingsScreen() {
                 {provider.title}
               </Text>
               <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
-                {provider.desc}
+                {tr(provider.desc)}
               </Text>
             </View>
             <TouchableOpacity
@@ -1434,7 +1756,7 @@ export default function SettingsScreen() {
                   color: provider.linked ? colors.emerald : colors.foreground,
                 }}
               >
-                {provider.linked ? 'Conectado' : 'Conectar'}
+                {provider.linked ? t('common.connected') : t('common.connect')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -1443,252 +1765,344 @@ export default function SettingsScreen() {
 
       <SettingsSectionCard title="Detalhes da Conta">
         <View style={styles.infoRow}>
-          <Text style={[styles.infoKey, { color: colors.mutedForeground }]}>ID da Conta</Text>
+          <Text style={[styles.infoKey, { color: colors.mutedForeground }]}>{tr('ID da Conta')}</Text>
           <Text style={[styles.infoVal, { color: colors.foreground }]}>
-            {user?.id ? `${user.id.slice(0, 8)}...${user.id.slice(-4)}` : 'Visitante'}
+            {user?.id ? `${user.id.slice(0, 8)}...${user.id.slice(-4)}` : t('common.visitor')}
           </Text>
         </View>
         <View style={styles.infoRow}>
-          <Text style={[styles.infoKey, { color: colors.mutedForeground }]}>Provedor Principal</Text>
+          <Text style={[styles.infoKey, { color: colors.mutedForeground }]}>{tr('Provedor Principal')}</Text>
           <Text style={[styles.infoVal, { color: colors.foreground }]}>
             {authProfile?.auth_provider || 'email'}
           </Text>
         </View>
         <View style={styles.infoRow}>
-          <Text style={[styles.infoKey, { color: colors.mutedForeground }]}>Membro desde</Text>
+          <Text style={[styles.infoKey, { color: colors.mutedForeground }]}>{tr('Membro desde')}</Text>
           <Text style={[styles.infoVal, { color: colors.foreground }]}>
             {authProfile?.created_at
-              ? new Date(authProfile.created_at).toLocaleDateString('pt-BR')
+              ? new Date(authProfile.created_at).toLocaleDateString()
               : '—'}
           </Text>
         </View>
       </SettingsSectionCard>
 
-      {renderSaveButton('Salvar Dados da Conta')}
+      {renderSaveButton('Salvar Dados da Conta', () => {
+        void handleSaveProfileAndAccount('Dados da conta salvos com sucesso!');
+      })}
     </>
   );
 
   // ==========================
   // 3. SEGURANÇA & SESSÕES
   // ==========================
-  const renderSecuritySection = () => (
-    <>
-      <SettingsSubHeader
-        title="Segurança & Sessões"
-        subtitle="Proteja sua conta com senha forte, verificação em duas etapas e controle de dispositivos."
-        icon={<Shield size={20} color={colors.amber} />}
-        onBack={() => openSection('hub')}
-      />
-      {renderFeedbackBanners()}
+  const renderSecuritySection = () => {
+    const registeredEmail = (email || user?.email || '').trim();
+    return (
+      <>
+        <SettingsSubHeader
+          title={t('settings.hub.security.title')}
+          subtitle={t('settings.security.sub')}
+          icon={<Shield size={20} color={colors.amber} />}
+          onBack={() => openSection('hub')}
+          backLabel={t('settings.allSettings')}
+        />
+        {renderFeedbackBanners()}
 
-      <SettingsSectionCard title="Alterar Senha">
-        <SettingsInputField
-          label="Senha Atual"
-          value={currentPassword}
-          onChangeText={setCurrentPassword}
-          secureTextEntry
-          placeholder="••••••••"
-        />
-        <SettingsInputField
-          label="Nova Senha"
-          value={newPassword}
-          onChangeText={setNewPassword}
-          secureTextEntry
-          placeholder="Mínimo 6 caracteres"
-        />
-        <SettingsInputField
-          label="Confirmar Nova Senha"
-          value={confirmPassword}
-          onChangeText={setConfirmPassword}
-          secureTextEntry
-          placeholder="Repita a nova senha"
-        />
-        <TouchableOpacity
-          onPress={handleUpdatePassword}
-          disabled={isSaving}
-          activeOpacity={0.85}
-          style={[
-            styles.saveBtn,
-            { backgroundColor: colors.primary, opacity: isSaving ? 0.7 : 1 },
-          ]}
+        <SettingsSectionCard title={t('settings.security.changePassword')}>
+          <SettingsInputField
+            label="Senha Atual"
+            value={currentPassword}
+            onChangeText={setCurrentPassword}
+            secureTextEntry
+            placeholder="••••••••"
+          />
+          <SettingsInputField
+            label="Nova Senha"
+            value={newPassword}
+            onChangeText={setNewPassword}
+            secureTextEntry
+            placeholder="Mínimo 6 caracteres"
+          />
+          <SettingsInputField
+            label="Confirmar Nova Senha"
+            value={confirmPassword}
+            onChangeText={setConfirmPassword}
+            secureTextEntry
+            placeholder="Repita a nova senha"
+          />
+          <TouchableOpacity
+            onPress={handleUpdatePassword}
+            disabled={isSaving}
+            activeOpacity={0.85}
+            style={[
+              styles.saveBtn,
+              { backgroundColor: colors.primary, opacity: isSaving ? 0.7 : 1 },
+            ]}
+          >
+            {isSaving ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <Save size={15} color="#fff" />
+            )}
+            <Text style={{ color: '#fff', fontSize: 13.5, fontWeight: '800' }}>
+              {isSaving ? t('common.saving') : t('settings.security.updatePasswordBtn')}
+            </Text>
+          </TouchableOpacity>
+        </SettingsSectionCard>
+
+        <SettingsSectionCard title={t('settings.security.additionalProtection')}>
+          <SettingsToggleRow
+            title={t('settings.security.twoFactor')}
+            subtitle={
+              ext.twoFactorEnabled
+                ? twoFactorMethod === 'totp'
+                  ? 'Ativo via aplicativo autenticador (TOTP). Código exigido a cada novo login.'
+                  : `Ativo via código de verificação no e-mail (${registeredEmail || 'cadastrado'}).`
+                : t('settings.security.twoFactorSub')
+            }
+            value={ext.twoFactorEnabled}
+            onValueChange={(v) => void handleToggleTwoFactor(v)}
+            disabled={twoFactorLoading}
+            showDivider
+          />
+
+          <View style={{ gap: 8 }}>
+            <SettingsToggleRow
+              title={t('settings.security.loginAlerts')}
+              subtitle={
+                registeredEmail
+                  ? `Alertas de login enviados para ${registeredEmail}.`
+                  : t('settings.security.loginAlertsSub')
+              }
+              value={ext.loginAlerts}
+              onValueChange={(v) => updateExt('loginAlerts', v)}
+            />
+            {ext.loginAlerts && registeredEmail ? (
+              <TouchableOpacity
+                onPress={() => void handleTestLoginAlertEmail()}
+                disabled={sendingTestAlert}
+                activeOpacity={0.8}
+                style={[
+                  styles.outlineBtn,
+                  {
+                    backgroundColor: `${colors.primary}14`,
+                    borderColor: `${colors.primary}40`,
+                    height: 36,
+                    flexDirection: 'row',
+                    gap: 6,
+                    alignSelf: 'flex-start',
+                  },
+                ]}
+              >
+                {sendingTestAlert ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <Mail size={14} color={colors.primary} />
+                )}
+                <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.primary }}>
+                  {tr('Testar Alerta no E-mail Cadastrado')}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          <SettingsDivider />
+
+          <SettingsToggleRow
+            title={t('settings.security.suspiciousLogin')}
+            subtitle={t('settings.security.suspiciousLoginSub')}
+            value={ext.suspiciousLoginApproval}
+            onValueChange={(v) => updateExt('suspiciousLoginApproval', v)}
+          />
+        </SettingsSectionCard>
+
+        <SettingsSectionCard
+          title={t('settings.security.devices')}
+          icon={<Smartphone size={16} color={colors.primary} />}
         >
-          {isSaving ? (
-            <ActivityIndicator size="small" color="#fff" />
-          ) : (
-            <Save size={15} color="#fff" />
+          <View
+            style={[
+              styles.deviceCard,
+              { backgroundColor: colors.secondary, borderColor: colors.border },
+            ]}
+          >
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ fontSize: 13, fontWeight: '800', color: colors.foreground }}>
+                {deviceLabel}
+              </Text>
+              <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
+                {osLabel} {tr('• Sessão atual ativa agora')}
+              </Text>
+            </View>
+            <View style={[styles.miniPill, { backgroundColor: `${colors.emerald}22` }]}>
+              <Text style={{ fontSize: 10, fontWeight: '800', color: colors.emerald }}>
+                {t('common.active')}
+              </Text>
+            </View>
+          </View>
+
+          {loginHistory.length > 0 && (
+            <View style={{ gap: 6, marginTop: 4 }}>
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.mutedForeground }}>
+                {tr('Atividades Recentes de Login')}
+              </Text>
+              {loginHistory.slice(0, 4).map((item) => (
+                <View
+                  key={item.id}
+                  style={[
+                    styles.infoRow,
+                    {
+                      borderTopWidth: 1,
+                      borderTopColor: colors.border,
+                      paddingTop: 6,
+                    },
+                  ]}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: colors.foreground }}>
+                      {item.deviceName} ({item.osName})
+                    </Text>
+                    <Text style={{ fontSize: 10.5, color: colors.mutedForeground }}>
+                      {new Date(item.timestamp).toLocaleString()}
+                      {item.alertSentToEmail ? ` ${tr('• Alerta enviado por e-mail')}` : ''}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+            </View>
           )}
-          <Text style={{ color: '#fff', fontSize: 13.5, fontWeight: '800' }}>
-            {isSaving ? 'Atualizando...' : 'Atualizar Senha'}
-          </Text>
-        </TouchableOpacity>
-      </SettingsSectionCard>
 
-      <SettingsSectionCard title="Proteção Adicional">
-        <SettingsToggleRow
-          title="Autenticação em Dois Fatores (2FA)"
-          subtitle="Exigir código adicional de aplicativo autenticador ou SMS ao entrar em novos dispositivos."
-          value={ext.twoFactorEnabled}
-          onValueChange={(v) => updateExt('twoFactorEnabled', v)}
-          showDivider
-        />
-        <SettingsToggleRow
-          title="Alertas de Novo Login"
-          subtitle="Receber aviso por e-mail sempre que sua conta for acessada em um novo aparelho."
-          value={ext.loginAlerts}
-          onValueChange={(v) => updateExt('loginAlerts', v)}
-          showDivider
-        />
-        <SettingsToggleRow
-          title="Aprovação de Logins Suspeitos"
-          subtitle="Bloquear temporariamente acessos de localizações incomuns até sua confirmação."
-          value={ext.suspiciousLoginApproval}
-          onValueChange={(v) => updateExt('suspiciousLoginApproval', v)}
-        />
-      </SettingsSectionCard>
-
-      <SettingsSectionCard
-        title="Dispositivos Conectados"
-        icon={<Smartphone size={16} color={colors.primary} />}
-      >
-        <View
-          style={[
-            styles.deviceCard,
-            { backgroundColor: colors.secondary, borderColor: colors.border },
-          ]}
-        >
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={{ fontSize: 13, fontWeight: '800', color: colors.foreground }}>
-              {deviceLabel}
+          <TouchableOpacity
+            onPress={handleSignOutOtherSessions}
+            style={[
+              styles.outlineBtn,
+              {
+                backgroundColor: `${colors.destructive}14`,
+                borderColor: `${colors.destructive}40`,
+                height: 40,
+              },
+            ]}
+          >
+            <Text style={{ fontSize: 12, fontWeight: '700', color: colors.destructive }}>
+              {t('settings.security.signOutOthers')}
             </Text>
-            <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
-              {osLabel} • Sessão atual ativa agora
-            </Text>
-          </View>
-          <View style={[styles.miniPill, { backgroundColor: `${colors.emerald}22` }]}>
-            <Text style={{ fontSize: 10, fontWeight: '800', color: colors.emerald }}>ATIVO</Text>
-          </View>
-        </View>
+          </TouchableOpacity>
+        </SettingsSectionCard>
 
-        <TouchableOpacity
-          onPress={handleSignOutOtherSessions}
-          style={[
-            styles.outlineBtn,
-            {
-              backgroundColor: `${colors.destructive}14`,
-              borderColor: `${colors.destructive}40`,
-              height: 40,
-            },
-          ]}
-        >
-          <Text style={{ fontSize: 12, fontWeight: '700', color: colors.destructive }}>
-            Encerrar Todas as Outras Sessões
-          </Text>
-        </TouchableOpacity>
-      </SettingsSectionCard>
-    </>
-  );
+        {renderSaveButton(t('settings.security.saveBtn'), () => {
+          void handleSaveLocalSection('Configurações de segurança salvas com sucesso!');
+        })}
+      </>
+    );
+  };
 
   // ==========================
-  // 4. PRIVACIDADE & INTERAÇÕES
+  // 4. PRIVACIDADE
   // ==========================
   const renderPrivacySection = () => (
     <>
       <SettingsSubHeader
-        title="Privacidade & Interações"
-        subtitle="Controle quem pode ver seu perfil, interagir com suas reviews e encontrar você."
+        title={t('settings.hub.privacy.title')}
+        subtitle={t('settings.privacy.sub')}
         icon={<Lock size={20} color={colors.primary} />}
         onBack={() => openSection('hub')}
+        backLabel={t('settings.allSettings')}
       />
       {renderFeedbackBanners()}
 
-      <SettingsSectionCard title="Visibilidade da Conta" icon={<Globe size={16} color={colors.primary} />}>
+      <SettingsSectionCard
+        title={t('settings.privacy.accountVisibility')}
+        icon={<Globe size={16} color={colors.primary} />}
+      >
         <SettingsChoiceGroup
           value={profileVisibility}
           onChange={setProfileVisibility}
           options={[
             {
               value: 'public',
-              label: 'Perfil Público',
-              description: 'Qualquer pessoa pode ver suas avaliações, notas, listas e redes sociais.',
+              label: t('settings.privacy.publicTitle'),
+              description: t('settings.privacy.publicDesc'),
             },
             {
               value: 'private',
-              label: 'Perfil Privado',
-              description: 'Apenas amigos aprovados podem visualizar suas avaliações, favoritos e listas.',
+              label: t('settings.privacy.privateTitle'),
+              description: t('settings.privacy.privateDesc'),
             },
           ]}
         />
       </SettingsSectionCard>
 
-      <SettingsSectionCard title="Controles de Interação">
+      <SettingsSectionCard title={t('settings.privacy.interactions')}>
         <SettingsChoiceGroup
-          label="Quem pode comentar nas minhas reviews"
+          label={t('settings.privacy.whoCanComment')}
           layout="pills"
           value={ext.whoCanComment}
           onChange={(v) => updateExt('whoCanComment', v)}
           options={[
-            { value: 'everyone', label: 'Todos' },
-            { value: 'friends', label: 'Apenas Amigos' },
-            { value: 'nobody', label: 'Ninguém' },
+            { value: 'everyone', label: t('common.everyone') },
+            { value: 'friends', label: t('common.friendsOnly') },
+            { value: 'nobody', label: t('common.nobody') },
           ]}
         />
         <SettingsDivider />
         <SettingsChoiceGroup
-          label="Quem pode me mencionar (@)"
+          label={t('settings.privacy.whoCanMention')}
           layout="pills"
           value={ext.whoCanMention}
           onChange={(v) => updateExt('whoCanMention', v)}
           options={[
-            { value: 'everyone', label: 'Todos' },
-            { value: 'friends', label: 'Apenas Amigos' },
-            { value: 'nobody', label: 'Ninguém' },
+            { value: 'everyone', label: t('common.everyone') },
+            { value: 'friends', label: t('common.friendsOnly') },
+            { value: 'nobody', label: t('common.nobody') },
           ]}
         />
         <SettingsDivider />
         <SettingsChoiceGroup
-          label="Quem pode enviar solicitações e mensagens"
+          label={t('settings.privacy.whoCanMessage')}
           layout="pills"
           value={ext.whoCanMessage}
           onChange={(v) => updateExt('whoCanMessage', v)}
           options={[
-            { value: 'everyone', label: 'Todos' },
-            { value: 'friends', label: 'Apenas Amigos' },
-            { value: 'nobody', label: 'Ninguém' },
+            { value: 'everyone', label: t('common.everyone') },
+            { value: 'friends', label: t('common.friendsOnly') },
+            { value: 'nobody', label: t('common.nobody') },
           ]}
         />
       </SettingsSectionCard>
 
-      <SettingsSectionCard title="Presença & Descoberta">
+      <SettingsSectionCard title={t('settings.privacy.presence')}>
         <SettingsToggleRow
-          title="Exibir Status Online"
-          subtitle="Mostrar quando você está ativo ou esteve online recentemente."
+          title={t('settings.privacy.onlineStatus')}
+          subtitle={t('settings.privacy.onlineStatusSub')}
           value={ext.showOnlineStatus}
           onValueChange={(v) => updateExt('showOnlineStatus', v)}
           showDivider
         />
         <SettingsToggleRow
-          title="Compartilhar Atividade Musical"
-          subtitle="Exibir álbuns favoritados e avaliações recentes no feed de amigos."
+          title={t('settings.privacy.listeningActivity')}
+          subtitle={t('settings.privacy.listeningActivitySub')}
           value={ext.showListeningActivity}
           onValueChange={(v) => updateExt('showListeningActivity', v)}
           showDivider
         />
         <SettingsToggleRow
-          title="Encontrar por E-mail ou Telefone"
-          subtitle="Permitir que pessoas com seu contato encontrem seu perfil."
+          title={t('settings.privacy.discoverable')}
+          subtitle={t('settings.privacy.discoverableSub')}
           value={ext.discoverableByContact}
           onValueChange={(v) => updateExt('discoverableByContact', v)}
           showDivider
         />
         <SettingsToggleRow
-          title="Indexação em Buscadores"
-          subtitle="Permitir que mecanismos de busca externos exibam seu perfil público."
+          title={t('settings.privacy.indexing')}
+          subtitle={t('settings.privacy.indexingSub')}
           value={ext.allowSearchEngineIndexing}
           onValueChange={(v) => updateExt('allowSearchEngineIndexing', v)}
         />
       </SettingsSectionCard>
 
-      {renderSaveButton('Salvar Privacidade')}
+      {renderSaveButton(t('settings.privacy.saveBtn'), () => {
+        void handleSaveProfileAndAccount('Preferências de privacidade salvas com sucesso!');
+      })}
     </>
   );
 
@@ -1698,16 +2112,16 @@ export default function SettingsScreen() {
   const renderModerationSection = () => (
     <>
       <SettingsSubHeader
-        title="Moderação & Bem-Estar"
-        subtitle="Gerencie bloqueios, contas silenciadas, filtros de palavras e tempo de uso."
+        title={t('settings.hub.moderation.title')}
+        subtitle={t('settings.moderation.sub')}
         icon={<EyeOff size={20} color={colors.rose} />}
         onBack={() => openSection('hub')}
+        backLabel={t('settings.allSettings')}
       />
       {renderFeedbackBanners()}
 
-      {/* Contas Bloqueadas */}
       <SettingsSectionCard
-        title="Contas Bloqueadas"
+        title={t('settings.moderation.blocked')}
         icon={<UserX size={16} color={colors.destructive} />}
         subtitle="Usuários bloqueados não podem ver seu perfil nem interagir com você."
       >
@@ -1715,7 +2129,7 @@ export default function SettingsScreen() {
           <TextInput
             value={newBlockedInput}
             onChangeText={setNewBlockedInput}
-            placeholder="Adicionar @username para bloquear"
+            placeholder={tr('Adicionar @username para bloquear')}
             placeholderTextColor={colors.mutedForeground}
             autoCapitalize="none"
             style={[
@@ -1729,7 +2143,12 @@ export default function SettingsScreen() {
           />
           <TouchableOpacity
             onPress={() =>
-              handleAddListTag(newBlockedInput, 'blockedUsers', () => setNewBlockedInput(''), true)
+              void handleAddListTag(
+                newBlockedInput,
+                'blockedUsers',
+                () => setNewBlockedInput(''),
+                true
+              )
             }
             style={[styles.addTagBtn, { backgroundColor: colors.primary }]}
           >
@@ -1738,17 +2157,20 @@ export default function SettingsScreen() {
         </View>
         {ext.blockedUsers.length === 0 ? (
           <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
-            Nenhuma conta bloqueada no momento.
+            {tr('Nenhuma conta bloqueada no momento.')}
           </Text>
         ) : (
           <View style={styles.tagWrap}>
             {ext.blockedUsers.map((u) => (
               <TouchableOpacity
                 key={u}
-                onPress={() => handleRemoveListTag(u, 'blockedUsers')}
+                onPress={() => void handleRemoveListTag(u, 'blockedUsers')}
                 style={[
                   styles.tagChip,
-                  { backgroundColor: `${colors.destructive}15`, borderColor: `${colors.destructive}40` },
+                  {
+                    backgroundColor: `${colors.destructive}15`,
+                    borderColor: `${colors.destructive}40`,
+                  },
                 ]}
               >
                 <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.destructive }}>
@@ -1761,16 +2183,15 @@ export default function SettingsScreen() {
         )}
       </SettingsSectionCard>
 
-      {/* Contas Silenciadas */}
       <SettingsSectionCard
-        title="Contas Silenciadas"
+        title={t('settings.moderation.mutedUsers')}
         subtitle="Oculte publicações e reviews do seu feed sem deixar de seguir."
       >
         <View style={styles.addTagRow}>
           <TextInput
             value={newMutedUserInput}
             onChangeText={setNewMutedUserInput}
-            placeholder="Adicionar @username para silenciar"
+            placeholder={tr('Adicionar @username para silenciar')}
             placeholderTextColor={colors.mutedForeground}
             autoCapitalize="none"
             style={[
@@ -1784,7 +2205,7 @@ export default function SettingsScreen() {
           />
           <TouchableOpacity
             onPress={() =>
-              handleAddListTag(
+              void handleAddListTag(
                 newMutedUserInput,
                 'mutedUsers',
                 () => setNewMutedUserInput(''),
@@ -1798,14 +2219,14 @@ export default function SettingsScreen() {
         </View>
         {ext.mutedUsers.length === 0 ? (
           <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
-            Nenhuma conta silenciada.
+            {tr('Nenhuma conta silenciada.')}
           </Text>
         ) : (
           <View style={styles.tagWrap}>
             {ext.mutedUsers.map((u) => (
               <TouchableOpacity
                 key={u}
-                onPress={() => handleRemoveListTag(u, 'mutedUsers')}
+                onPress={() => void handleRemoveListTag(u, 'mutedUsers')}
                 style={[
                   styles.tagChip,
                   { backgroundColor: colors.secondary, borderColor: colors.border },
@@ -1821,9 +2242,8 @@ export default function SettingsScreen() {
         )}
       </SettingsSectionCard>
 
-      {/* Palavras Ocultas */}
       <SettingsSectionCard
-        title="Palavras e Termos Ocultos"
+        title={t('settings.moderation.mutedWords')}
         icon={<MessageSquareOff size={16} color={colors.amber} />}
         subtitle="Ocultar automaticamente comentários e reviews que contenham estes termos."
       >
@@ -1831,7 +2251,7 @@ export default function SettingsScreen() {
           <TextInput
             value={newMutedWordInput}
             onChangeText={setNewMutedWordInput}
-            placeholder="Ex: spoiler, vazamento..."
+            placeholder={tr('Ex: spoiler, vazamento...')}
             placeholderTextColor={colors.mutedForeground}
             autoCapitalize="none"
             style={[
@@ -1845,7 +2265,7 @@ export default function SettingsScreen() {
           />
           <TouchableOpacity
             onPress={() =>
-              handleAddListTag(
+              void handleAddListTag(
                 newMutedWordInput,
                 'mutedWords',
                 () => setNewMutedWordInput(''),
@@ -1859,14 +2279,14 @@ export default function SettingsScreen() {
         </View>
         {ext.mutedWords.length === 0 ? (
           <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
-            Nenhum termo silenciado.
+            {tr('Nenhum termo silenciado.')}
           </Text>
         ) : (
           <View style={styles.tagWrap}>
             {ext.mutedWords.map((w) => (
               <TouchableOpacity
                 key={w}
-                onPress={() => handleRemoveListTag(w, 'mutedWords')}
+                onPress={() => void handleRemoveListTag(w, 'mutedWords')}
                 style={[
                   styles.tagChip,
                   { backgroundColor: `${colors.amber}18`, borderColor: `${colors.amber}45` },
@@ -1880,155 +2300,160 @@ export default function SettingsScreen() {
         )}
       </SettingsSectionCard>
 
-      <SettingsSectionCard title="Filtros de Conteúdo & Bem-Estar Digital">
+      <SettingsSectionCard title={t('settings.moderation.filters')}>
         <SettingsToggleRow
-          title="Ocultar Conteúdo Explícito"
-          subtitle="Aplicar filtro em capas sensíveis e reviews com linguagem explícita."
+          title={t('settings.moderation.explicit')}
+          subtitle={t('settings.moderation.explicitSub')}
           value={ext.hideExplicitContent}
           onValueChange={(v) => updateExt('hideExplicitContent', v)}
           showDivider
         />
         <SettingsToggleRow
-          title="Ocultar Spoilers de Lançamentos"
-          subtitle="Esconder textos longos de reviews de álbuns lançados nos últimos 7 dias."
+          title={t('settings.moderation.spoilers')}
+          subtitle={t('settings.moderation.spoilersSub')}
           value={ext.hideReleaseSpoilers}
           onValueChange={(v) => updateExt('hideReleaseSpoilers', v)}
           showDivider
         />
         <SettingsChoiceGroup
-          label="Lembrete de Limite Diário de Uso"
+          label={t('settings.moderation.dailyLimit')}
+          helper={`Tempo ativo hoje: ${dailyUsageMinutes} min`}
           layout="pills"
           value={ext.dailyUsageLimit}
           onChange={(v) => updateExt('dailyUsageLimit', v)}
           options={[
-            { value: 'off', label: 'Desativado' },
+            { value: 'off', label: t('common.disabled') },
             { value: '30m', label: '30 min' },
             { value: '1h', label: '1 hora' },
             { value: '2h', label: '2 horas' },
           ]}
         />
       </SettingsSectionCard>
+
+      {renderSaveButton(t('settings.moderation.saveBtn'), () => {
+        void handleSaveLocalSection('Configurações de moderação e bem-estar salvas!');
+      })}
     </>
   );
 
   // ==========================
-  // 6. NOTIFICAÇÕES
+  // 6. NOTIFICAÇÕES (sem Modo Não Perturbe)
   // ==========================
   const renderNotificationsSection = () => (
     <>
       <SettingsSubHeader
-        title="Notificações"
-        subtitle="Escolha quais alertas você deseja receber por push e por e-mail."
+        title={t('settings.hub.notifications.title')}
+        subtitle={t('settings.notifications.sub')}
         icon={<Bell size={20} color={colors.amber} />}
-        onBack={() => openSection('hub')}
+        onBack={() => {
+          if (openedDirectlySection === 'notifications') {
+            safeGoBack('/notifications');
+          } else {
+            openSection('hub');
+          }
+        }}
+        backLabel={
+          openedDirectlySection === 'notifications'
+            ? t('notifications.title')
+            : t('settings.allSettings')
+        }
       />
       {renderFeedbackBanners()}
 
-      <SettingsSectionCard title="Canais Principais">
+      <SettingsSectionCard title={t('settings.notifications.channels')}>
         <SettingsToggleRow
-          title="Notificações Push"
-          subtitle="Ativar ou pausar todos os alertas push neste dispositivo."
+          title={t('settings.notifications.push')}
+          subtitle={t('settings.notifications.pushSub')}
           value={ext.pushNotifEnabled}
           onValueChange={(v) => updateExt('pushNotifEnabled', v)}
           showDivider
         />
         <SettingsToggleRow
-          title="Notificações por E-mail"
-          subtitle="Boletins semanais de álbuns avaliados e resumo da sua conta."
+          title={t('settings.notifications.email')}
+          subtitle={t('settings.notifications.emailSub')}
           value={emailNotif}
           onValueChange={setEmailNotif}
-          showDivider
-        />
-        <SettingsToggleRow
-          title="Modo Não Perturbe (22h – 08h)"
-          subtitle="Silenciar alertas push automaticamente durante a madrugada."
-          value={ext.quietHoursEnabled}
-          onValueChange={(v) => updateExt('quietHoursEnabled', v)}
         />
       </SettingsSectionCard>
 
-      <SettingsSectionCard title="Interações Sociais">
+      <SettingsSectionCard title={t('settings.notifications.social')}>
         <SettingsToggleRow
-          title="Atividade da Comunidade"
-          subtitle="Controle geral para curtidas, comentários e interações sociais."
+          title={t('settings.notifications.community')}
+          subtitle={t('settings.notifications.communitySub')}
           value={communityNotif}
           onValueChange={setCommunityNotif}
           showDivider
         />
         <SettingsToggleRow
-          title="Curtidas nas Minhas Reviews"
-          subtitle="Avisar quando alguém curtir uma avaliação sua."
+          title={t('settings.notifications.likes')}
+          subtitle={t('settings.notifications.likesSub')}
           value={ext.notifLikes}
           onValueChange={(v) => updateExt('notifLikes', v)}
           disabled={!communityNotif}
           showDivider
         />
         <SettingsToggleRow
-          title="Comentários e Respostas"
-          subtitle="Avisar quando responderem suas reviews ou posts."
+          title={t('settings.notifications.comments')}
+          subtitle={t('settings.notifications.commentsSub')}
           value={ext.notifComments}
           onValueChange={(v) => updateExt('notifComments', v)}
           disabled={!communityNotif}
           showDivider
         />
         <SettingsToggleRow
-          title="Novos Amigos e Seguidores"
-          subtitle="Avisar sobre solicitações de amizade aceitas ou recebidas."
+          title={t('settings.notifications.followers')}
+          subtitle={t('settings.notifications.followersSub')}
           value={ext.notifNewFollowers}
           onValueChange={(v) => updateExt('notifNewFollowers', v)}
           disabled={!communityNotif}
           showDivider
         />
         <SettingsToggleRow
-          title="Menções (@)"
-          subtitle="Avisar quando mencionarem seu username em uma publicação."
+          title={t('settings.notifications.mentions')}
+          subtitle={t('settings.notifications.mentionsSub')}
           value={ext.notifMentions}
           onValueChange={(v) => updateExt('notifMentions', v)}
           disabled={!communityNotif}
         />
       </SettingsSectionCard>
 
-      <SettingsSectionCard title="Música, Listas & Destaques">
+      <SettingsSectionCard title={t('settings.notifications.music')}>
         <SettingsToggleRow
-          title="Lançamentos Musicais"
-          subtitle="Alertas de novos álbuns de artistas que você segue."
+          title={t('settings.notifications.releases')}
+          subtitle={t('settings.notifications.releasesSub')}
           value={releasesNotif}
           onValueChange={setReleasesNotif}
           showDivider
         />
         <SettingsToggleRow
-          title="Atualizações em Listas Seguidas"
-          subtitle="Avisar quando novos discos forem adicionados às listas que você acompanha."
-          value={ext.notifFollowedLists}
-          onValueChange={(v) => updateExt('notifFollowedLists', v)}
-          showDivider
-        />
-        <SettingsToggleRow
-          title="Rankings e Destaques da Semana"
-          subtitle="Resumo semanal com os álbuns mais bem avaliados pela comunidade."
+          title={t('settings.notifications.weekly')}
+          subtitle={t('settings.notifications.weeklySub')}
           value={ext.notifWeeklyDigest}
           onValueChange={(v) => updateExt('notifWeeklyDigest', v)}
         />
       </SettingsSectionCard>
 
-      {renderSaveButton('Salvar Preferências de Notificação')}
+      {renderSaveButton(t('settings.notifications.saveBtn'), () => {
+        void handleSaveProfileAndAccount('Preferências de notificação salvas com sucesso!');
+      })}
     </>
   );
 
   // ==========================
-  // 7. APARÊNCIA, FEED & MÚSICA
+  // 7. APARÊNCIA (sem Feed Social + Idioma funcional)
   // ==========================
   const renderAppearanceSection = () => (
     <>
       <SettingsSubHeader
-        title="Aparência, Feed & Música"
-        subtitle="Personalize tema, modelo da interface, feed, avaliações, streaming, idioma e acessibilidade."
+        title={t('settings.hub.appearance.title')}
+        subtitle={t('settings.appearance.sub')}
         icon={<Palette size={20} color={colors.primary} />}
         onBack={() => openSection('hub')}
+        backLabel={t('settings.allSettings')}
       />
       {renderFeedbackBanners()}
 
-      <SettingsSectionCard title="Tema do Aplicativo">
+      <SettingsSectionCard title={t('settings.appearance.theme')}>
         <View style={styles.themeRow}>
           <TouchableOpacity
             onPress={() => handleChangeTheme(true)}
@@ -2043,7 +2468,7 @@ export default function SettingsScreen() {
           >
             <Moon size={18} color={isDark ? colors.primary : colors.mutedForeground} />
             <Text style={{ fontSize: 13, fontWeight: '800', color: colors.foreground }}>
-              Modo Escuro
+              {t('settings.appearance.darkMode')}
             </Text>
           </TouchableOpacity>
 
@@ -2060,16 +2485,16 @@ export default function SettingsScreen() {
           >
             <Sun size={18} color={!isDark ? colors.amber : colors.mutedForeground} />
             <Text style={{ fontSize: 13, fontWeight: '800', color: colors.foreground }}>
-              Modo Claro
+              {t('settings.appearance.lightMode')}
             </Text>
           </TouchableOpacity>
         </View>
       </SettingsSectionCard>
 
-      <SettingsSectionCard title="Modelo da Interface">
+      <SettingsSectionCard title={t('settings.appearance.interface')}>
         <SettingsChoiceGroup
-          label="Exibição das Atividades"
-          helper="Escolha como as atividades aparecem na tela inicial, perfil, comunidade e demais listas."
+          label={t('settings.appearance.activityDisplay')}
+          helper={t('settings.appearance.activityDisplayHelper')}
           value={ext.activityCardMode}
           onChange={(v) => updateExt('activityCardMode', v)}
           options={[
@@ -2092,7 +2517,7 @@ export default function SettingsScreen() {
         />
         <SettingsDivider />
         <SettingsChoiceGroup
-          label="Qualidade de Capas e Imagens"
+          label={t('settings.appearance.imageQuality')}
           layout="pills"
           value={ext.imageQuality}
           onChange={(v) => updateExt('imageQuality', v)}
@@ -2104,55 +2529,9 @@ export default function SettingsScreen() {
         />
       </SettingsSectionCard>
 
-      <SettingsSectionCard title="Feed Social" icon={<Sliders size={16} color={colors.primary} />}>
+      <SettingsSectionCard title={t('settings.appearance.accessibility')}>
         <SettingsChoiceGroup
-          label="Ordenação Padrão do Feed"
-          value={ext.defaultFeedSort}
-          onChange={(v) => updateExt('defaultFeedSort', v)}
-          options={[
-            {
-              value: 'for_you',
-              label: 'Para Você (Recomendado)',
-              description: 'Combina reviews de amigos, artistas seguidos e destaques da comunidade.',
-            },
-            {
-              value: 'recent',
-              label: 'Cronológico (Mais recentes)',
-              description: 'Exibe todas as avaliações estritamente por ordem de publicação.',
-            },
-            {
-              value: 'friends_only',
-              label: 'Apenas Amigos',
-              description: 'Mostra somente publicações da sua rede de amigos.',
-            },
-          ]}
-        />
-      </SettingsSectionCard>
-
-      <SettingsSectionCard title="Sistema de Avaliações">
-        <SettingsChoiceGroup
-          label="Escala de Nota Preferida"
-          layout="pills"
-          value={ext.ratingScale}
-          onChange={(v) => updateExt('ratingScale', v)}
-          options={[
-            { value: '5_stars', label: '5 Estrelas (0.5)' },
-            { value: '10_points', label: '0 a 10' },
-            { value: '100_points', label: '0 a 100' },
-          ]}
-        />
-        <SettingsDivider />
-        <SettingsToggleRow
-          title="Exibir Média da Comunidade Antes de Avaliar"
-          subtitle="Desative para evitar viés e ver a nota geral apenas após publicar sua review."
-          value={ext.showCommunityRatingBeforeReview}
-          onValueChange={(v) => updateExt('showCommunityRatingBeforeReview', v)}
-        />
-      </SettingsSectionCard>
-
-      <SettingsSectionCard title="Acessibilidade & Conforto">
-        <SettingsChoiceGroup
-          label="Idioma da Interface"
+          label={t('settings.appearance.language')}
           layout="pills"
           value={ext.language}
           onChange={(v) => updateExt('language', v)}
@@ -2164,43 +2543,48 @@ export default function SettingsScreen() {
         />
         <SettingsDivider />
         <SettingsToggleRow
-          title="Reduzir Animações e Movimentos"
-          subtitle="Minimiza transições e efeitos visuais de movimento na navegação."
+          title={t('settings.appearance.reduceMotion')}
+          subtitle={t('settings.appearance.reduceMotionSub')}
           value={ext.reduceMotion}
           onValueChange={(v) => updateExt('reduceMotion', v)}
           showDivider
         />
         <SettingsToggleRow
-          title="Alto Contraste"
-          subtitle="Aumenta a legibilidade de textos secundários e bordas."
+          title={t('settings.appearance.highContrast')}
+          subtitle={t('settings.appearance.highContrastSub')}
           value={ext.highContrast}
           onValueChange={(v) => updateExt('highContrast', v)}
           showDivider
         />
         <SettingsToggleRow
-          title="Feedback Tátil (Vibração)"
-          subtitle="Resposta háptica sutil ao curtir, avaliar álbuns e alternar abas."
+          title={t('settings.appearance.haptics')}
+          subtitle={t('settings.appearance.hapticsSub')}
           value={ext.hapticFeedback}
           onValueChange={(v) => updateExt('hapticFeedback', v)}
         />
       </SettingsSectionCard>
+
+      {renderSaveButton(t('settings.appearance.saveBtn'), () => {
+        void handleSaveLocalSection('Preferências de aparência e idioma salvas com sucesso!');
+      })}
     </>
   );
 
   // ==========================
-  // 9. DADOS, ARMAZENAMENTO & SOBRE
+  // 8. DADOS, ARMAZENAMENTO & SOBRE
   // ==========================
   const renderDataAboutSection = () => (
     <>
       <SettingsSubHeader
-        title="Dados, Armazenamento & Sobre"
-        subtitle="Gerencie cache local, privacidade de dados (LGPD), suporte e informações da versão."
+        title={t('settings.hub.data.title')}
+        subtitle={t('settings.data.sub')}
         icon={<Database size={20} color={colors.primary} />}
         onBack={() => openSection('hub')}
+        backLabel={t('settings.allSettings')}
       />
       {renderFeedbackBanners()}
 
-      <SettingsSectionCard title="Armazenamento & Seus Dados">
+      <SettingsSectionCard title={t('settings.data.storage')}>
         <SettingsMenuRow
           icon={
             isClearingCache ? (
@@ -2209,30 +2593,43 @@ export default function SettingsScreen() {
               <Trash2 size={16} color={colors.primary} />
             )
           }
-          title="Limpar Cache Temporário"
-          subtitle="Remove capas e consultas temporárias sem apagar sua conta."
+          title={t('settings.data.clearCache')}
+          subtitle={t('settings.data.clearCacheSub')}
+          badge={cacheCount > 0 ? `${cacheCount}` : undefined}
           onPress={handleClearCache}
         />
         <SettingsMenuRow
-          icon={<Download size={16} color={colors.emerald} />}
+          icon={
+            isExportingData ? (
+              <ActivityIndicator size="small" color={colors.emerald} />
+            ) : (
+              <Download size={16} color={colors.emerald} />
+            )
+          }
           iconBg={`${colors.emerald}18`}
-          title="Exportar Meus Dados (LGPD)"
-          subtitle="Solicitar cópia das suas avaliações, listas e favoritos em JSON."
+          title={t('settings.data.export')}
+          subtitle={t('settings.data.exportSub')}
           showDivider={false}
           onPress={handleExportData}
         />
       </SettingsSectionCard>
 
-      <SettingsSectionCard title="Ajuda, Suporte & Legal">
+      <SettingsSectionCard title={t('settings.data.help')}>
         <SettingsMenuRow
           icon={<HelpCircle size={16} color={colors.primary} />}
           title="Central de Ajuda & Suporte"
           subtitle="Dúvidas frequentes ou reportar um problema técnico"
           onPress={() =>
-            Alert.alert(
-              'Central de Ajuda',
-              'Precisa de ajuda ou encontrou um bug? Entre em contato com nossa equipe em suporte@musicpostr.app.'
-            )
+            setInfoModal({
+              title: 'Central de Ajuda & Suporte',
+              body: 'Precisa de ajuda ou encontrou um problema técnico no Musicpostr? Envie um e-mail para nossa equipe em suporte@musicpostr.app informando seu @username e o ocorrido.',
+              actionLabel: 'Enviar E-mail ao Suporte',
+              onAction: () => {
+                void Linking.openURL(
+                  `mailto:suporte@musicpostr.app?subject=Suporte%20Musicpostr%20(@${username || 'usuario'})`
+                );
+              },
+            })
           }
         />
         <SettingsMenuRow
@@ -2241,10 +2638,10 @@ export default function SettingsScreen() {
           title="Termos de Uso"
           subtitle="Regras de utilização da plataforma Musicpostr"
           onPress={() =>
-            Alert.alert(
-              'Termos de Uso',
-              'Ao utilizar o Musicpostr, você concorda em respeitar direitos autorais, publicar avaliações genuínas e seguir nossas diretrizes comunitárias.'
-            )
+            setInfoModal({
+              title: 'Termos de Uso',
+              body: 'Ao utilizar o Musicpostr, você concorda em respeitar direitos autorais, publicar avaliações genuínas sobre álbuns e artistas, manter a segurança de suas credenciais e seguir nossas diretrizes comunitárias.',
+            })
           }
         />
         <SettingsMenuRow
@@ -2253,10 +2650,10 @@ export default function SettingsScreen() {
           title="Política de Privacidade"
           subtitle="Como coletamos, protegemos e utilizamos seus dados"
           onPress={() =>
-            Alert.alert(
-              'Política de Privacidade',
-              'Seus dados são protegidos com autenticação segura e controle de visibilidade. Você pode exportar ou excluir sua conta a qualquer momento.'
-            )
+            setInfoModal({
+              title: 'Política de Privacidade',
+              body: 'Seus dados são protegidos com autenticação segura, criptografia em trânsito e controles granulares de visibilidade. Conforme a LGPD, você pode exportar uma cópia completa dos seus dados ou excluir sua conta a qualquer momento.',
+            })
           }
         />
         <SettingsMenuRow
@@ -2266,36 +2663,48 @@ export default function SettingsScreen() {
           subtitle="Boas práticas de convivência e respeito nas reviews"
           showDivider={false}
           onPress={() =>
-            Alert.alert(
-              'Diretrizes da Comunidade',
-              'Valorize críticas construtivas sobre música. Assédio, discurso de ódio, spam e spoilers sem aviso não são permitidos.'
-            )
+            setInfoModal({
+              title: 'Diretrizes da Comunidade',
+              body: 'Valorize críticas construtivas e a paixão pela música. Assédio, discurso de ódio, spam, contas falsas e spoilers sem aviso não são permitidos e podem resultar em suspensão.',
+            })
           }
         />
       </SettingsSectionCard>
 
-      <SettingsSectionCard title="Sobre o Musicpostr" icon={<Info size={16} color={colors.primary} />}>
+      <SettingsSectionCard
+        title={t('settings.data.about')}
+        icon={<Info size={16} color={colors.primary} />}
+      >
         <View style={styles.infoRow}>
-          <Text style={[styles.infoKey, { color: colors.mutedForeground }]}>Versão</Text>
+          <Text style={[styles.infoKey, { color: colors.mutedForeground }]}>{tr('Versão')}</Text>
           <Text style={[styles.infoVal, { color: colors.foreground }]}>
             {appVersion} (Mobile)
           </Text>
         </View>
         <View style={styles.infoRow}>
-          <Text style={[styles.infoKey, { color: colors.mutedForeground }]}>Plataforma</Text>
+          <Text style={[styles.infoKey, { color: colors.mutedForeground }]}>{tr('Plataforma')}</Text>
           <Text style={[styles.infoVal, { color: colors.foreground }]}>{osLabel}</Text>
         </View>
         <View style={styles.infoRow}>
-          <Text style={[styles.infoKey, { color: colors.mutedForeground }]}>Dispositivo</Text>
-          <Text style={[styles.infoVal, { color: colors.foreground }]}>{deviceLabel}</Text>
+          <Text style={[styles.infoKey, { color: colors.mutedForeground }]}>{tr('Dispositivo')}</Text>
+          <Text style={[styles.infoVal, { color: colors.foreground }]}>{tr(deviceLabel)}</Text>
+        </View>
+        <View style={styles.infoRow}>
+          <Text style={[styles.infoKey, { color: colors.mutedForeground }]}>{tr('Uso Hoje')}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <Clock size={12} color={colors.mutedForeground} />
+            <Text style={[styles.infoVal, { color: colors.foreground }]}>
+              {dailyUsageMinutes} min
+            </Text>
+          </View>
         </View>
         <Text style={{ fontSize: 11.5, color: colors.mutedForeground, lineHeight: 17, marginTop: 4 }}>
-          O Musicpostr é uma rede social interativa para catalogar, avaliar e descobrir álbuns musicais com a comunidade.
+          {tr('O Musicpostr é uma rede social interativa para catalogar, avaliar e descobrir álbuns musicais com a comunidade.')}
         </Text>
       </SettingsSectionCard>
 
       <SettingsSectionCard
-        title="Zona de Perigo"
+        title={t('settings.data.danger')}
         icon={<AlertTriangle size={16} color={colors.destructive} />}
         subtitle="Ações sensíveis que afetam o acesso à sua conta."
       >
@@ -2355,6 +2764,170 @@ export default function SettingsScreen() {
           {activeSection === 'data_about' && renderDataAboutSection()}
         </ScrollView>
       </Animated.View>
+
+      {/* Modal de Configuração de Autenticação em Dois Fatores (2FA) */}
+      <SmoothModal
+        visible={isTwoFactorModalOpen}
+        onClose={() => setIsTwoFactorModalOpen(false)}
+        variant="dialog"
+        avoidKeyboard
+      >
+        <View
+          style={[
+            styles.modalCard,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
+          <View style={styles.modalHeader}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              <ShieldCheck size={20} color={colors.primary} />
+              <Text style={[styles.modalTitle, { color: colors.foreground }]}>
+                {tr('Configurar 2FA')}
+              </Text>
+            </View>
+            <TouchableOpacity onPress={() => setIsTwoFactorModalOpen(false)}>
+              <X size={18} color={colors.mutedForeground} />
+            </TouchableOpacity>
+          </View>
+
+          {twoFactorSetupData?.method === 'totp' ? (
+            <View style={{ gap: 10 }}>
+              <Text style={{ fontSize: 12.5, color: colors.mutedForeground, lineHeight: 18 }}>
+                {tr('Adicione a chave secreta abaixo ao seu aplicativo autenticador (Google Authenticator, Authy ou 1Password) e digite o código de 6 dígitos gerado:')}
+              </Text>
+              <View
+                style={[
+                  styles.secretBox,
+                  { backgroundColor: colors.secondary, borderColor: colors.border },
+                ]}
+              >
+                <Text
+                  selectable
+                  style={{
+                    flex: 1,
+                    fontSize: 13,
+                    fontWeight: '800',
+                    color: colors.foreground,
+                    letterSpacing: 1.2,
+                  }}
+                >
+                  {twoFactorSetupData.secret}
+                </Text>
+                <TouchableOpacity
+                  onPress={() => {
+                    if (twoFactorSetupData.secret) {
+                      void Share.share({ message: twoFactorSetupData.secret });
+                    }
+                  }}
+                  style={{ padding: 4 }}
+                >
+                  <Copy size={15} color={colors.primary} />
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <Text style={{ fontSize: 12.5, color: colors.mutedForeground, lineHeight: 18 }}>
+              {tr(`Enviamos um código de verificação de 6 dígitos para o seu e-mail cadastrado (${twoFactorSetupData?.email}). Digite-o abaixo para ativar a autenticação em dois fatores:`)}
+            </Text>
+          )}
+
+          <TextInput
+            value={twoFactorCode}
+            onChangeText={setTwoFactorCode}
+            placeholder="000000"
+            placeholderTextColor={colors.mutedForeground}
+            keyboardType="number-pad"
+            maxLength={6}
+            style={[
+              styles.otpInput,
+              {
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+                color: colors.foreground,
+              },
+            ]}
+          />
+
+          {twoFactorError ? (
+            <Text style={{ fontSize: 12, color: colors.destructive, fontWeight: '700' }}>
+              {tr(twoFactorError)}
+            </Text>
+          ) : null}
+
+          <TouchableOpacity
+            onPress={() => void handleConfirmTwoFactorCode()}
+            disabled={twoFactorLoading}
+            activeOpacity={0.85}
+            style={[styles.saveBtn, { backgroundColor: colors.primary }]}
+          >
+            {twoFactorLoading ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <ShieldCheck size={16} color="#fff" />
+            )}
+            <Text style={{ color: '#fff', fontSize: 13, fontWeight: '800' }}>
+              {tr('Confirmar e Ativar 2FA')}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </SmoothModal>
+
+      {/* Modal de Informações Legais / Suporte */}
+      <SmoothModal
+        visible={Boolean(infoModal)}
+        onClose={() => setInfoModal(null)}
+        variant="dialog"
+      >
+        {infoModal ? (
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: colors.foreground, flex: 1 }]}>
+                {tr(infoModal.title)}
+              </Text>
+              <TouchableOpacity onPress={() => setInfoModal(null)}>
+                <X size={18} color={colors.mutedForeground} />
+              </TouchableOpacity>
+            </View>
+            <Text style={{ fontSize: 13, color: colors.mutedForeground, lineHeight: 20 }}>
+              {tr(infoModal.body)}
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 10, justifyContent: 'flex-end', marginTop: 6 }}>
+              {infoModal.actionLabel && infoModal.onAction ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    infoModal.onAction?.();
+                    setInfoModal(null);
+                  }}
+                  style={[
+                    styles.outlineBtn,
+                    { backgroundColor: colors.primary, borderColor: colors.primary, height: 38 },
+                  ]}
+                >
+                  <Text style={{ color: '#fff', fontSize: 12.5, fontWeight: '800' }}>
+                    {tr(infoModal.actionLabel)}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity
+                onPress={() => setInfoModal(null)}
+                style={[
+                  styles.outlineBtn,
+                  { backgroundColor: colors.secondary, borderColor: colors.border, height: 38 },
+                ]}
+              >
+                <Text style={{ color: colors.foreground, fontSize: 12.5, fontWeight: '700' }}>
+                  {t('common.close')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
+      </SmoothModal>
     </KeyboardAvoidingView>
   );
 }
@@ -2364,25 +2937,6 @@ const styles = StyleSheet.create({
     padding: 14,
     paddingBottom: 44,
     gap: 16,
-  },
-  backBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    alignSelf: 'flex-start',
-  },
-  headerBox: {
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    gap: 4,
-  },
-  pageTitle: {
-    fontSize: 22,
-    fontWeight: '900',
-  },
-  pageSubtitle: {
-    fontSize: 12,
-    lineHeight: 17,
   },
   searchBox: {
     flexDirection: 'row',
@@ -2533,5 +3087,42 @@ const styles = StyleSheet.create({
     fontSize: 11,
     textAlign: 'center',
     marginTop: 4,
+  },
+  modalCard: {
+    width: '92%',
+    maxWidth: 420,
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 18,
+    gap: 14,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  modalTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  secretBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  otpInput: {
+    height: 48,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    fontSize: 20,
+    fontWeight: '800',
+    letterSpacing: 6,
+    textAlign: 'center',
   },
 });

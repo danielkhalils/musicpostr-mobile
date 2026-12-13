@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import {
   notifyCatalogUpdated,
   type FeedPostItem,
@@ -30,6 +31,7 @@ import {
   type UserSearchResult,
 } from '@/services/profile.service';
 import { CoverImage } from './CoverImage';
+import { TranslatableUserText } from './TranslatableUserText';
 import { KeyboardAwareSheetModal } from './KeyboardAwareSheetModal';
 import { ShareableReviewCard } from './ShareableReviewCard';
 import { SmoothModal } from './SmoothModal';
@@ -105,6 +107,7 @@ function FeedCommentInput({
   onCommentPosted,
 }: FeedCommentInputProps) {
   const [text, setText] = useState('');
+  const { tr } = useSettings();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionSuggestions, setMentionSuggestions] = useState<UserSearchResult[]>([]);
@@ -259,10 +262,10 @@ function FeedCommentInput({
           ref={inputRef}
           placeholder={
             editingComment
-              ? 'Edite seu comentário...'
+              ? tr('Edite seu comentário...')
               : replyingTo
-                ? `Responder a ${replyingTo.author}... (use @ para marcar)`
-                : 'Adicione um comentário... (use @ para marcar)'
+                ? `${tr('Responder')} ${replyingTo.author}...`
+                : tr('Adicione um comentário... (use @ para marcar)')
           }
           placeholderTextColor={colors.mutedForeground}
           value={text}
@@ -296,7 +299,7 @@ function FeedCommentInput({
           onPress={handleSend}
           activeOpacity={0.85}
           disabled={!text.trim() || isSubmitting}
-          accessibilityLabel={editingComment ? 'Salvar edição' : 'Enviar comentário'}
+          accessibilityLabel={editingComment ? tr('Salvar edição') : tr('Enviar comentário')}
         >
           {isSubmitting ? (
             <ActivityIndicator size="small" color="#fff" />
@@ -343,6 +346,7 @@ export function FeedCommentsModal({
   onDeleteComment,
 }: FeedCommentsModalProps) {
   const { colors } = useAppTheme();
+  const { tr } = useSettings();
   const commentsScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [cachedPost, setCachedPost] = useState<FeedPostItem | null>(post);
   const [replyingTo, setReplyingTo] = useState<{
@@ -482,11 +486,17 @@ export function FeedCommentsModal({
             </View>
           </View>
 
-          <MentionHighlightedText
+          <TranslatableUserText
             text={comment.text}
-            textColor={colors.foreground}
-            mentionColor={colors.primary}
-            onPressMention={handlePressMention}
+            compact
+            renderContent={(displayText) => (
+              <MentionHighlightedText
+                text={displayText}
+                textColor={colors.foreground}
+                mentionColor={colors.primary}
+                onPressMention={handlePressMention}
+              />
+            )}
           />
 
           <View style={styles.commentActionsRow}>
@@ -509,7 +519,7 @@ export function FeedCommentsModal({
                   color: colors.mutedForeground,
                 }}
               >
-                Responder
+                {tr('Responder')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -534,7 +544,7 @@ export function FeedCommentsModal({
                 <Text
                   style={[styles.sheetModalTitle, { color: colors.foreground }]}
                 >
-                  Comentários ({activePost.comments.length})
+                  {tr(`Comentários (${activePost.comments.length})`)}
                 </Text>
                 <Text
                   style={{
@@ -579,7 +589,7 @@ export function FeedCommentsModal({
                       textAlign: 'center',
                     }}
                   >
-                    Nenhum comentário ainda
+                    {tr('Nenhum comentário ainda')}
                   </Text>
                   <Text
                     style={{
@@ -588,7 +598,7 @@ export function FeedCommentsModal({
                       textAlign: 'center',
                     }}
                   >
-                    Seja o primeiro a comentar nesta publicação!
+                    {tr('Seja o primeiro a comentar nesta publicação!')}
                   </Text>
                 </View>
               ) : (
@@ -654,6 +664,7 @@ export interface FeedShareModalProps {
 
 export function FeedShareModal({ post, onClose }: FeedShareModalProps) {
   const { colors } = useAppTheme();
+  const { tr } = useSettings();
   const insets = useSafeAreaInsets();
   const [cachedPost, setCachedPost] = useState<FeedPostItem | null>(post);
   useEffect(() => {
@@ -683,8 +694,8 @@ export function FeedShareModal({ post, onClose }: FeedShareModalProps) {
               style={[styles.sheetModalTitle, { color: colors.foreground }]}
             >
               {activePost?.activityType === 'review' || !activePost?.activityType
-                ? 'Compartilhar Nota'
-                : 'Compartilhar Atividade'}
+                ? tr('Compartilhar Nota')
+                : tr('Compartilhar Atividade')}
             </Text>
             {activePost && (
               <Text

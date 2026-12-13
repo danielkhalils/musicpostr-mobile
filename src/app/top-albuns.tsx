@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PageHeader } from '@/components/PageHeader';
 import { CoverImage } from '@/components/CoverImage';
@@ -35,6 +36,7 @@ const CARD_WIDTH = (SCREEN_WIDTH - 42) / 2;
 
 export default function TopAlbunsScreen() {
   const { colors } = useAppTheme();
+  const { t, tr } = useSettings();
   const insets = useSafeAreaInsets();
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedGenre, setSelectedGenre] = useState('Todos');
@@ -97,10 +99,10 @@ export default function TopAlbunsScreen() {
         }}
       >
         <PageHeader
-          title="Álbuns Populares"
-          subtitle="Ranking baseado nas avaliações internas dos usuários e na quantidade de ouvintes na comunidade."
+          title={t('topAlbums.title')}
+          subtitle={t('topAlbums.subtitle')}
           onBack={() => safeGoBack('/(tabs)/profile')}
-          backLabel="Voltar"
+          backLabel={t('common.back')}
         />
 
         <View style={styles.headerBlock}>
@@ -113,7 +115,7 @@ export default function TopAlbunsScreen() {
           >
             <Search size={16} color={colors.mutedForeground} />
             <TextInput
-              placeholder="Buscar por álbum ou artista..."
+              placeholder={tr('Buscar por álbum ou artista...')}
               placeholderTextColor={colors.mutedForeground}
               value={searchTerm}
               onChangeText={setSearchTerm}
@@ -152,7 +154,7 @@ export default function TopAlbunsScreen() {
                       color: active ? '#fff' : colors.foreground,
                     }}
                   >
-                    {genre}
+                    {tr(genre)}
                   </Text>
                 </TouchableOpacity>
               );
@@ -224,7 +226,7 @@ export default function TopAlbunsScreen() {
                   numberOfLines={1}
                 >
                   {album.listenersCount.toLocaleString('pt-BR')} •{' '}
-                  {album.totalReviews} aval.
+                  {album.totalReviews} {tr('aval.')}
                 </Text>
               </View>
             </TouchableOpacity>

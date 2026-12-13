@@ -1,20 +1,105 @@
-import React from "react";
-import { View, TouchableOpacity, StyleSheet, Platform } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Animated,
+  Easing,
+  Platform,
+  StyleSheet,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import { Tabs } from "expo-router";
 import { Home, Search, Trophy, User, Users } from "lucide-react-native";
 import { useAppTheme } from "@/context/ThemeContext";
+import { useSettings } from "@/context/SettingsContext";
+import { AppEvents } from "@/services/storage";
 
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>["tabBar"]>>[0];
 
 function FloatingTabsBar({ state, descriptors, navigateToTab, insets }: TabBarProps) {
   const { colors, isDark } = useAppTheme();
+  const { settings, triggerHaptic } = useSettings();
+  const lastTapRef = useRef<Record<string, number>>({});
+  const [expandAnim] = useState(() => new Animated.Value(1));
   const bottomOffset = Math.max(insets.bottom, Platform.OS === "ios" ? 14 : 10);
 
+  const animateBar = (expanded: boolean) => {
+    Animated.timing(expandAnim, {
+      toValue: expanded ? 1 : 0,
+      duration: settings.reduceMotion ? 0 : 260,
+      easing: Easing.bezier(0.22, 1, 0.36, 1),
+      useNativeDriver: false,
+    }).start();
+  };
+
+  useEffect(() => {
+    const unsubCompact = AppEvents.on("musicpostr:tabbar-compact", () => {
+      animateBar(false);
+    });
+    const unsubExpand = AppEvents.on("musicpostr:tabbar-expand", () => {
+      animateBar(true);
+    });
+    return () => {
+      unsubCompact();
+      unsubExpand();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.reduceMotion]);
+
+  // Sempre expande suavemente ao trocar de aba
+  useEffect(() => {
+    animateBar(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.index]);
+
+  const barHeight = expandAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [46, 68],
+  });
+
+  const barHorizontalInset = expandAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [46, 14],
+  });
+
+  const barPaddingHorizontal = expandAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [6, 10],
+  });
+
+  const labelOpacity = expandAnim.interpolate({
+    inputRange: [0, 0.4, 1],
+    outputRange: [0, 0, 1],
+  });
+
+  const labelHeight = expandAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 14],
+  });
+
+  const labelMarginTop = expandAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 2],
+  });
+
+  const iconPillHeight = expandAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [32, 30],
+  });
+
+  const iconPillWidth = expandAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [34, 42],
+  });
+
   return (
-    <View
+    <Animated.View
       style={[
         styles.floatingBottomBar,
         {
+          height: barHeight,
+          left: barHorizontalInset,
+          right: barHorizontalInset,
+          paddingHorizontal: barPaddingHorizontal,
           bottom: bottomOffset,
           backgroundColor: isDark
             ? "rgba(24, 24, 27, 0.94)"
@@ -42,8 +127,20 @@ function FloatingTabsBar({ state, descriptors, navigateToTab, insets }: TabBarPr
             : route.name;
 
         const onPress = () => {
+          const now = Date.now();
+          const lastTap = lastTapRef.current[route.name] || 0;
+          lastTapRef.current[route.name] = now;
+
           if (!isFocused) {
+            triggerHaptic(8);
             navigateToTab(route.key);
+          }
+
+          if (now - lastTap < 450) {
+            triggerHaptic(12);
+            lastTapRef.current[route.name] = 0;
+            animateBar(true);
+            AppEvents.emit(`musicpostr:tab-scroll-top:${route.name}`);
           }
         };
 
@@ -111,9 +208,10 @@ function FloatingTabsBar({ state, descriptors, navigateToTab, insets }: TabBarPr
             accessibilityLabel={options.tabBarAccessibilityLabel || label}
             testID={options.tabBarButtonTestID}
           >
-            <View
+            <Animated.View
               style={[
                 styles.floatingBarIconWrap,
+                { width: iconPillWidth, height: iconPillHeight },
                 isFocused && {
                   backgroundColor: isDark
                     ? "rgba(139, 92, 246, 0.22)"
@@ -122,16 +220,40 @@ function FloatingTabsBar({ state, descriptors, navigateToTab, insets }: TabBarPr
               ]}
             >
               {renderIcon()}
-            </View>
+            </Animated.View>
+            <Animated.View
+              style={{
+                height: labelHeight,
+                marginTop: labelMarginTop,
+                opacity: labelOpacity,
+                overflow: "hidden",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Animated.Text
+                numberOfLines={1}
+                style={[
+                  styles.floatingBarLabel,
+                  {
+                    color,
+                    fontWeight: isFocused ? "800" : "600",
+                  },
+                ]}
+              >
+                {label}
+              </Animated.Text>
+            </Animated.View>
           </TouchableOpacity>
         );
       })}
-    </View>
+    </Animated.View>
   );
 }
 
 export default function TabsLayout() {
   const { colors } = useAppTheme();
+  const { settings, t } = useSettings();
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -139,7 +261,7 @@ export default function TabsLayout() {
         tabBar={(props) => <FloatingTabsBar {...props} />}
         screenOptions={{
           headerShown: false,
-          animation: "fade",
+          animation: settings.reduceMotion ? "none" : "fade",
           lazy: true,
           sceneStyle: { backgroundColor: colors.background },
         }}
@@ -147,31 +269,31 @@ export default function TabsLayout() {
         <Tabs.Screen
           name="index"
           options={{
-            title: "Início",
+            title: t("tabs.home"),
           }}
         />
         <Tabs.Screen
           name="reviews"
           options={{
-            title: "Comunidades",
+            title: t("tabs.communities"),
           }}
         />
         <Tabs.Screen
           name="rankings"
           options={{
-            title: "Rankings",
+            title: t("tabs.rankings"),
           }}
         />
         <Tabs.Screen
           name="artists"
           options={{
-            title: "Buscar",
+            title: t("tabs.search"),
           }}
         />
         <Tabs.Screen
           name="profile"
           options={{
-            title: "Perfil",
+            title: t("tabs.profile"),
           }}
         />
         <Tabs.Screen
@@ -188,15 +310,11 @@ export default function TabsLayout() {
 const styles = StyleSheet.create({
   floatingBottomBar: {
     position: "absolute",
-    left: 16,
-    right: 16,
-    height: 64,
     borderRadius: 999,
     borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-around",
-    paddingHorizontal: 8,
     shadowOffset: { width: 0, height: 6 },
     shadowRadius: 14,
     elevation: 12,
@@ -209,13 +327,18 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     borderRadius: 999,
     overflow: "hidden",
+    paddingHorizontal: 2,
   },
   floatingBarIconWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
+  },
+  floatingBarLabel: {
+    fontSize: 10,
+    lineHeight: 13,
+    letterSpacing: -0.1,
+    textAlign: "center",
   },
 });

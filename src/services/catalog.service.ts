@@ -1,7 +1,7 @@
 import { formatSocialDate } from '@/utils/date';
 import {
   fetchAlbumAwardsFromApi,
-  fetchArtistAwardsFromWikidata,
+  fetchAllArtistAwardsFromApi,
 } from './awards.service';
 import {
   notifyCatalogUpdated,
@@ -14,12 +14,15 @@ import {
   type UserListRecord,
 } from './musicBrainz.service';
 import { fetchLiveRecordLabelDetails } from './recordLabel.service';
+import { mapDbAlbumToCatalog, mapDbArtistToCatalog } from './catalogMappers';
 import { Storage } from './storage';
 import { supabase } from './supabase';
 import {
   getMutedUsernamesFromSettings,
   getMutedWordsFromSettings,
 } from './settings.service';
+
+export { mapDbAlbumToCatalog, mapDbArtistToCatalog } from './catalogMappers';
 
 const SUPERFAN_STORAGE_PREFIX = 'musicpostr_superfan_artists_v1_';
 const SUPERFAN_FEED_MARKER = '__superfan__';
@@ -110,45 +113,6 @@ function formatRelativeTime(
   isEdited?: boolean
 ): string {
   return formatSocialDate(isoDate, { fallback: fallbackLabel, isEdited });
-}
-
-export function mapDbAlbumToCatalog(row: any): CatalogAlbum {
-  return {
-    id: String(row.id),
-    releaseId: row.release_id || undefined,
-    title: row.title || 'Álbum',
-    cover_xl: row.cover_xl || row.cover_big || row.cover_medium || '',
-    cover_big: row.cover_big || row.cover_medium || row.cover_xl || '',
-    cover_medium: row.cover_medium || row.cover_big || row.cover_xl || '',
-    cover_small: row.cover_small || row.cover_medium || '',
-    artist: {
-      id: String(row.artist_id || ''),
-      name: row.artist_name || 'Artista',
-    },
-    release_date: row.release_date || '',
-    record_type: row.record_type || 'album',
-    genreName: row.genre_name || 'Música',
-    label: row.label || 'Independente',
-    communityRating: Number(row.community_rating || 0),
-    totalReviews: Number(row.total_reviews || 0),
-    listenersCount: Number(row.listeners_count || 0),
-    listenedByMe: false,
-    isFavorite: false,
-    tracks: { data: [] },
-    reviews: [],
-  };
-}
-
-export function mapDbArtistToCatalog(row: any): CatalogArtist {
-  return {
-    id: String(row.id),
-    name: row.name || 'Artista',
-    imageUrl: row.image_url || row.banner_url || '',
-    genre: row.genre || 'Artista',
-    nbFans: Number(row.nb_fans || 0),
-    country: row.country || '',
-    type: row.type || 'Artista',
-  };
 }
 
 export function mapDbTrackToCatalog(row: any): CatalogTrack {
@@ -1294,20 +1258,29 @@ export async function getArtistAwardsFromSupabase(
     // ignore
   }
 
-  // Enriquece com todas as premiações e indicações oficiais do artista no Wikidata (P166 / P1411)
+  // Enriquece com TODAS as premiações e indicações oficiais do artista (Wikipedia EN/PT/ES + Wikidata)
   if (artistName && artistName.trim()) {
     try {
-      const wikiAwards = await fetchArtistAwardsFromWikidata(artistName.trim());
+      const wikiAwards = await fetchAllArtistAwardsFromApi(artistName.trim());
       const seen = new Set(
-        dbAwards.map((a) => `${a.category.toLowerCase()}::${a.year}`)
+        dbAwards.map(
+          (a) =>
+            `${(a.ceremonyName || a.awardName || '').toLowerCase()}::${a.category.toLowerCase()}::${a.year}::${(a.albumTitle || '').toLowerCase()}`
+        )
       );
       for (const wa of wikiAwards) {
-        const key = `${wa.category.toLowerCase()}::${wa.year}`;
+        const key = `${(wa.ceremonyName || wa.awardName || '').toLowerCase()}::${wa.category.toLowerCase()}::${wa.year}::${(wa.albumTitle || '').toLowerCase()}`;
         if (!seen.has(key)) {
           seen.add(key);
           dbAwards.push(wa);
         }
       }
+      dbAwards.sort((a, b) => {
+        const yearDiff = Number(b.year || 0) - Number(a.year || 0);
+        if (yearDiff !== 0) return yearDiff;
+        if (a.isWinner !== b.isWinner) return a.isWinner ? -1 : 1;
+        return a.ceremonyName.localeCompare(b.ceremonyName);
+      });
     } catch {
       // ignore
     }

@@ -61,21 +61,50 @@ export const LIGHT_PALETTE: AppThemeColors = {
   rose: '#f43f5e',
 };
 
+export const DARK_HIGH_CONTRAST_PALETTE: AppThemeColors = {
+  ...DARK_PALETTE,
+  background: '#000000',
+  card: '#121215',
+  foreground: '#ffffff',
+  cardForeground: '#ffffff',
+  mutedForeground: '#d4d4d8',
+  border: '#52525b',
+  input: '#71717a',
+  primary: '#a78bfa',
+};
+
+export const LIGHT_HIGH_CONTRAST_PALETTE: AppThemeColors = {
+  ...LIGHT_PALETTE,
+  background: '#ffffff',
+  card: '#ffffff',
+  foreground: '#000000',
+  cardForeground: '#000000',
+  mutedForeground: '#3f3f46',
+  border: '#a1a1aa',
+  input: '#71717a',
+  primary: '#6d28d9',
+};
+
 interface ThemeContextValue {
   isDark: boolean;
+  highContrast: boolean;
   colors: AppThemeColors;
   toggleTheme: () => void;
   setDarkMode: (val: boolean) => void;
+  setHighContrast: (val: boolean) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
   isDark: true,
+  highContrast: false,
   colors: DARK_PALETTE,
   toggleTheme: () => {},
   setDarkMode: () => {},
+  setHighContrast: () => {},
 });
 
 const THEME_STORAGE_KEY = 'musicpostr_theme';
+const HIGH_CONTRAST_STORAGE_KEY = 'musicpostr_high_contrast';
 
 export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const [isDark, setIsDark] = useState<boolean>(() => {
@@ -83,9 +112,19 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     return saved ? saved === 'dark' : true;
   });
 
+  const [highContrast, setHighContrastState] = useState<boolean>(() => {
+    const saved = Storage.getItem(HIGH_CONTRAST_STORAGE_KEY);
+    return saved === 'true';
+  });
+
   const setDarkMode = useCallback((val: boolean) => {
     setIsDark(val);
     Storage.setItem(THEME_STORAGE_KEY, val ? 'dark' : 'light');
+  }, []);
+
+  const setHighContrast = useCallback((val: boolean) => {
+    setHighContrastState(val);
+    Storage.setItem(HIGH_CONTRAST_STORAGE_KEY, val ? 'true' : 'false');
   }, []);
 
   const toggleTheme = useCallback(() => {
@@ -96,15 +135,23 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const value = useMemo(
-    () => ({
+  const value = useMemo(() => {
+    const colors = isDark
+      ? highContrast
+        ? DARK_HIGH_CONTRAST_PALETTE
+        : DARK_PALETTE
+      : highContrast
+        ? LIGHT_HIGH_CONTRAST_PALETTE
+        : LIGHT_PALETTE;
+    return {
       isDark,
-      colors: isDark ? DARK_PALETTE : LIGHT_PALETTE,
+      highContrast,
+      colors,
       toggleTheme,
       setDarkMode,
-    }),
-    [isDark, toggleTheme, setDarkMode]
-  );
+      setHighContrast,
+    };
+  }, [isDark, highContrast, toggleTheme, setDarkMode, setHighContrast]);
 
   return (
     <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>

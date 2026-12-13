@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { useAuth } from '@/context/AuthContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CoverImage } from '@/components/CoverImage';
@@ -58,6 +59,7 @@ interface ListAlbumEntry {
 export default function ListDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { colors } = useAppTheme();
+  const { t, tr } = useSettings();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
 
@@ -403,7 +405,7 @@ export default function ListDetailScreen() {
                 activeOpacity={0.85}
               >
                 <Plus size={15} color="#fff" />
-                <Text style={styles.addHeaderBtnText}>Adicionar Álbum</Text>
+                <Text style={styles.addHeaderBtnText}>{tr('Adicionar Álbum')}</Text>
               </TouchableOpacity>
             ) : undefined
           }
@@ -459,7 +461,7 @@ export default function ListDetailScreen() {
                         { color: colors.primary },
                       ]}
                     >
-                      Padrão
+                      {tr('Padrão')}
                     </Text>
                   </View>
                 )}
@@ -473,7 +475,7 @@ export default function ListDetailScreen() {
                 }}
               >
                 {albums.length}{' '}
-                {albums.length === 1 ? 'álbum salvo' : 'álbuns salvos'}
+                {albums.length === 1 ? tr('álbum salvo') : tr('álbuns salvos')}
               </Text>
             </View>
           </View>
@@ -512,7 +514,7 @@ export default function ListDetailScreen() {
                     { color: colors.foreground },
                   ]}
                 >
-                  Editar lista
+                  {tr('Editar lista')}
                 </Text>
               </TouchableOpacity>
 
@@ -540,7 +542,7 @@ export default function ListDetailScreen() {
                     { color: colors.destructive },
                   ]}
                 >
-                  {isDeletingList ? 'Excluindo...' : 'Excluir lista'}
+                  {isDeletingList ? '...' : tr('Excluir lista')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -552,7 +554,7 @@ export default function ListDetailScreen() {
           <View style={styles.sectionHeading}>
             <Disc size={18} color={colors.primary} />
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-              Álbuns nesta Lista ({albums.length})
+              {tr(`Álbuns nesta Lista (${albums.length})`)}
             </Text>
           </View>
         </View>
@@ -578,12 +580,12 @@ export default function ListDetailScreen() {
             <Text
               style={[styles.emptyTitle, { color: colors.foreground }]}
             >
-              Nenhum álbum adicionado ainda
+              {tr('Nenhum álbum adicionado ainda')}
             </Text>
             <Text
               style={[styles.emptySubtitle, { color: colors.mutedForeground }]}
             >
-              Busque seus álbuns favoritos e adicione-os diretamente nesta lista!
+              {tr('Busque seus álbuns favoritos e adicione-os diretamente nesta lista!')}
             </Text>
 
             {isOwner && (
@@ -596,7 +598,7 @@ export default function ListDetailScreen() {
                 activeOpacity={0.85}
               >
                 <Plus size={15} color="#fff" />
-                <Text style={styles.exploreBtnText}>Adicionar Álbum</Text>
+                <Text style={styles.exploreBtnText}>{tr('Adicionar Álbum')}</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -681,13 +683,13 @@ export default function ListDetailScreen() {
             <View style={styles.sheetHeader}>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.sheetTitle, { color: colors.foreground }]}>
-                  Adicionar Álbum
+                  {tr('Adicionar Álbum')}
                 </Text>
                 <Text
                   style={{ fontSize: 12, color: colors.mutedForeground, marginTop: 2 }}
                   numberOfLines={1}
                 >
-                  Busque por nome do álbum ou artista para salvar em &ldquo;{list?.title}&rdquo;
+                  {tr('Buscar álbum ou artista...')} ({list?.title})
                 </Text>
               </View>
               <TouchableOpacity
@@ -714,7 +716,7 @@ export default function ListDetailScreen() {
             >
               <Search size={17} color={colors.mutedForeground} />
               <TextInput
-                placeholder="Buscar álbum ou artista..."
+                placeholder={tr('Buscar álbum ou artista...')}
                 placeholderTextColor={colors.mutedForeground}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
@@ -736,9 +738,9 @@ export default function ListDetailScreen() {
             <Text style={[styles.searchSectionLabel, { color: colors.mutedForeground }]}>
               {searchQuery.trim()
                 ? isSearching
-                  ? 'Buscando álbuns...'
-                  : `Resultados (${searchResults.length})`
-                : 'Álbuns populares para adicionar'}
+                  ? tr('Buscando álbuns...')
+                  : `${t('search.tab.albums')} (${searchResults.length})`
+                : tr('Álbuns populares para adicionar')}
             </Text>
 
             <ScrollView
@@ -751,7 +753,7 @@ export default function ListDetailScreen() {
                 <View style={styles.searchEmptyBox}>
                   <ActivityIndicator size="small" color={colors.primary} />
                   <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
-                    Procurando álbuns no catálogo...
+                    {tr('Procurando álbuns no catálogo...')}
                   </Text>
                 </View>
               ) : displayedSearchList.length === 0 ? (
@@ -759,8 +761,8 @@ export default function ListDetailScreen() {
                   <Disc size={26} color={colors.mutedForeground} style={{ opacity: 0.6 }} />
                   <Text style={{ fontSize: 12.5, color: colors.mutedForeground, textAlign: 'center' }}>
                     {searchQuery.trim()
-                      ? 'Nenhum álbum encontrado para essa busca.'
-                      : 'Digite o nome de um álbum ou artista acima.'}
+                      ? tr('Nenhum álbum encontrado para essa busca.')
+                      : tr('Digite o nome de um álbum ou artista acima.')}
                   </Text>
                 </View>
               ) : (
@@ -837,13 +839,13 @@ export default function ListDetailScreen() {
                                 { color: colors.emerald },
                               ]}
                             >
-                              Na lista
+                              {tr('Na lista')}
                             </Text>
                           </>
                         ) : (
                           <>
                             <Plus size={12} color="#ffffff" />
-                            <Text style={styles.addResultBtnText}>Adicionar</Text>
+                            <Text style={styles.addResultBtnText}>{tr('Adicionar')}</Text>
                           </>
                         )}
                       </TouchableOpacity>
@@ -871,7 +873,7 @@ export default function ListDetailScreen() {
         >
             <View style={styles.sheetHeader}>
               <Text style={[styles.sheetTitle, { color: colors.foreground }]}>
-                Editar Lista
+                {tr('Editar Lista')}
               </Text>
               <TouchableOpacity
                 onPress={() => setIsEditModalOpen(false)}
@@ -882,7 +884,7 @@ export default function ListDetailScreen() {
             </View>
 
             <TextInput
-              placeholder="Título da lista"
+              placeholder={tr('Título da lista')}
               placeholderTextColor={colors.mutedForeground}
               value={editTitle}
               onChangeText={setEditTitle}
@@ -898,7 +900,7 @@ export default function ListDetailScreen() {
 
             <TextInput
               multiline
-              placeholder="Descrição da coletânea..."
+              placeholder={tr('Descrição da coletânea...')}
               placeholderTextColor={colors.mutedForeground}
               value={editDesc}
               onChangeText={setEditDesc}
@@ -926,7 +928,7 @@ export default function ListDetailScreen() {
             >
               {isSavingEdit && <ActivityIndicator size="small" color="#ffffff" />}
               <Text style={{ color: '#ffffff', fontSize: 13.5, fontWeight: '800' }}>
-                {isSavingEdit ? 'Salvando...' : 'Salvar Alterações'}
+                {isSavingEdit ? t('common.saving') : tr('Salvar Alterações')}
               </Text>
             </TouchableOpacity>
           </View>

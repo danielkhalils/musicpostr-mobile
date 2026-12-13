@@ -14,6 +14,7 @@ import { safeGoBack } from '@/utils/navigation';
 import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
 import { Disc, ListMusic, Plus, X } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { useAuth } from '@/context/AuthContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CoverImage } from '@/components/CoverImage';
@@ -42,6 +43,7 @@ function ListCoverCollage({
   albumCountLabel: string;
 }) {
   const { colors } = useAppTheme();
+  const { tr } = useSettings();
   const listAlbums = albums || [];
 
   return (
@@ -95,7 +97,7 @@ function ListCoverCollage({
             { backgroundColor: 'rgba(9, 9, 11, 0.78)' },
           ]}
         >
-          <Text style={styles.coverTopBadgeText}>Padrão</Text>
+          <Text style={styles.coverTopBadgeText}>{tr('Padrão')}</Text>
         </View>
       )}
 
@@ -112,6 +114,7 @@ export default function ListsScreen() {
   const { username } = useLocalSearchParams<{ username?: string }>();
   const isVisiting = Boolean(username);
   const { colors } = useAppTheme();
+  const { t, tr } = useSettings();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
 
@@ -217,10 +220,10 @@ export default function ListsScreen() {
         }}
       >
         <PageHeader
-          title={isVisiting ? `Listas de @${username}` : 'Listas'}
-          subtitle="Coletâneas temáticas de álbuns organizadas."
+          title={isVisiting ? t('lists.userTitle', { username: String(username || '') }) : t('lists.title')}
+          subtitle={t('lists.subtitle')}
           onBack={() => safeGoBack('/(tabs)/profile')}
-          backLabel="Voltar ao Perfil"
+          backLabel={t('settings.backToProfile')}
           rightAction={
             !isVisiting ? (
               <TouchableOpacity
@@ -230,7 +233,7 @@ export default function ListsScreen() {
               >
                 <Plus size={15} color="#fff" />
                 <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>
-                  Nova Lista
+                  {tr('Nova Lista')}
                 </Text>
               </TouchableOpacity>
             ) : undefined
@@ -248,7 +251,7 @@ export default function ListsScreen() {
             <View style={styles.summaryItem}>
               <ListMusic size={14} color={colors.primary} />
               <Text style={[styles.summaryText, { color: colors.foreground }]}>
-                {lists.length} {lists.length === 1 ? 'lista' : 'listas'}
+                {lists.length} {lists.length === 1 ? tr('Lista').toLowerCase() : t('profile.lists').toLowerCase()}
               </Text>
             </View>
             <View
@@ -258,7 +261,7 @@ export default function ListsScreen() {
               <Disc size={14} color={colors.emerald} />
               <Text style={[styles.summaryText, { color: colors.foreground }]}>
                 {totalAlbumsCount}{' '}
-                {totalAlbumsCount === 1 ? 'álbum salvo' : 'álbuns salvos'}
+                {totalAlbumsCount === 1 ? tr('álbum salvo') : tr('álbuns salvos')}
               </Text>
             </View>
           </View>
@@ -284,10 +287,10 @@ export default function ListsScreen() {
               <ListMusic size={28} color={colors.primary} />
             </View>
             <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-              Nenhuma lista criada ainda
+              {tr('Nenhuma lista criada ainda')}
             </Text>
             <Text style={[styles.emptySubtitle, { color: colors.mutedForeground }]}>
-              Organize seus álbuns favoritos em coleções personalizadas por humor, ano ou estilo.
+              {tr('Organize seus álbuns favoritos em coleções personalizadas por humor, ano ou estilo.')}
             </Text>
             {!isVisiting && (
               <TouchableOpacity
@@ -297,7 +300,7 @@ export default function ListsScreen() {
               >
                 <Plus size={15} color="#fff" />
                 <Text style={{ color: '#fff', fontSize: 12.5, fontWeight: '800' }}>
-                  Criar minha primeira lista
+                  {tr('Criar minha primeira lista')}
                 </Text>
               </TouchableOpacity>
             )}
@@ -308,7 +311,7 @@ export default function ListsScreen() {
               const isDefaultList =
                 list.id === 'want-to-listen' || Boolean(list.isDefault);
               const albumLabel =
-                list.count === 1 ? '1 álbum' : `${list.count} álbuns`;
+                list.count === 1 ? tr('1 álbum') : tr(`${list.count} álbuns`);
 
               return (
                 <TouchableOpacity
@@ -379,7 +382,7 @@ export default function ListsScreen() {
                   color: colors.foreground,
                 }}
               >
-                Criar Nova Lista
+                {tr('Criar Nova Lista')}
               </Text>
               <TouchableOpacity onPress={() => setIsModalOpen(false)}>
                 <X size={20} color={colors.mutedForeground} />
@@ -387,7 +390,7 @@ export default function ListsScreen() {
             </View>
 
             <TextInput
-              placeholder="Título da lista (ex: Melhores de 2026)"
+              placeholder={tr('Título da lista (ex: Melhores de 2026)')}
               placeholderTextColor={colors.mutedForeground}
               value={newTitle}
               onChangeText={setNewTitle}
@@ -403,7 +406,7 @@ export default function ListsScreen() {
 
             <TextInput
               multiline
-              placeholder="Descrição da coletânea..."
+              placeholder={tr('Descrição da coletânea...')}
               placeholderTextColor={colors.mutedForeground}
               value={newDesc}
               onChangeText={setNewDesc}
@@ -430,7 +433,7 @@ export default function ListsScreen() {
             >
               {isSavingList && <ActivityIndicator size="small" color="#fff" />}
               <Text style={{ color: '#fff', fontSize: 13, fontWeight: '800' }}>
-                {isSavingList ? 'Salvando...' : 'Salvar Lista'}
+                {isSavingList ? t('common.saving') : tr('Salvar Lista')}
               </Text>
             </TouchableOpacity>
           </View>

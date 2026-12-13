@@ -7,6 +7,7 @@ import {
   View,
 } from 'react-native';
 import { Sparkles, Star } from 'lucide-react-native';
+import { useSettings } from '@/context/SettingsContext';
 
 const STAR_PARTICLES = Array.from({ length: 12 }, (_, idx) => {
   const angle = (idx * 360) / 12;
@@ -27,6 +28,7 @@ export function SuperfanCelebration({
   artistName,
   onComplete,
 }: SuperfanCelebrationProps) {
+  const { tr } = useSettings();
   const [containerOpacity] = useState(() => new Animated.Value(0));
   const [badgeScale] = useState(() => new Animated.Value(0.35));
   const [starRotate] = useState(() => new Animated.Value(0));
@@ -204,7 +206,7 @@ export function SuperfanCelebration({
           >
             <Star size={36} color="#fbbf24" fill="#fbbf24" />
           </Animated.View>
-          <Text style={styles.badgeTitle}>SUPERFÃ!</Text>
+          <Text style={styles.badgeTitle}>{tr('SUPERFÃ!')}</Text>
           {Boolean(artistName) && (
             <Text style={styles.badgeSubtitle} numberOfLines={1}>
               {artistName}

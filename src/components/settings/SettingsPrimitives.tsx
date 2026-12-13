@@ -8,8 +8,9 @@ import {
   StyleSheet,
   type KeyboardTypeOptions,
 } from 'react-native';
-import { ArrowLeft, ChevronRight, Check } from 'lucide-react-native';
+import { ArrowLeft, ChevronRight, Check, ExternalLink } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 
 export function SettingsSectionCard({
   title,
@@ -23,6 +24,7 @@ export function SettingsSectionCard({
   children: React.ReactNode;
 }) {
   const { colors } = useAppTheme();
+  const { tr } = useSettings();
   return (
     <View
       style={[
@@ -35,12 +37,12 @@ export function SettingsSectionCard({
           <View style={styles.sectionTitleRow}>
             {icon}
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-              {title}
+              {tr(title)}
             </Text>
           </View>
           {subtitle ? (
             <Text style={[styles.sectionSubtitle, { color: colors.mutedForeground }]}>
-              {subtitle}
+              {tr(subtitle)}
             </Text>
           ) : null}
         </View>
@@ -55,29 +57,32 @@ export function SettingsSubHeader({
   subtitle,
   icon,
   onBack,
+  backLabel = 'Todas as Configurações',
 }: {
   title: string;
   subtitle: string;
   icon?: React.ReactNode;
   onBack: () => void;
+  backLabel?: string;
 }) {
   const { colors } = useAppTheme();
+  const { tr } = useSettings();
   return (
     <View style={[styles.subHeaderBox, { borderBottomColor: colors.border }]}>
       <TouchableOpacity style={styles.backBtn} onPress={onBack} activeOpacity={0.7}>
         <ArrowLeft size={15} color={colors.mutedForeground} />
         <Text style={[styles.backBtnText, { color: colors.mutedForeground }]}>
-          Todas as Configurações
+          {tr(backLabel)}
         </Text>
       </TouchableOpacity>
       <View style={styles.subHeaderTitleRow}>
         {icon}
         <Text style={[styles.subHeaderTitle, { color: colors.foreground }]}>
-          {title}
+          {tr(title)}
         </Text>
       </View>
       <Text style={[styles.subHeaderSubtitle, { color: colors.mutedForeground }]}>
-        {subtitle}
+        {tr(subtitle)}
       </Text>
     </View>
   );
@@ -103,6 +108,7 @@ export function SettingsMenuRow({
   showDivider?: boolean;
 }) {
   const { colors } = useAppTheme();
+  const { tr } = useSettings();
   return (
     <TouchableOpacity
       onPress={onPress}
@@ -130,14 +136,14 @@ export function SettingsMenuRow({
             { color: destructive ? colors.destructive : colors.foreground },
           ]}
         >
-          {title}
+          {tr(title)}
         </Text>
         {subtitle ? (
           <Text
             style={[styles.menuSubtitle, { color: colors.mutedForeground }]}
             numberOfLines={2}
           >
-            {subtitle}
+            {tr(subtitle)}
           </Text>
         ) : null}
       </View>
@@ -149,7 +155,7 @@ export function SettingsMenuRow({
           ]}
         >
           <Text style={[styles.valueBadgeText, { color: colors.mutedForeground }]}>
-            {badge}
+            {tr(badge)}
           </Text>
         </View>
       ) : null}
@@ -174,6 +180,7 @@ export function SettingsToggleRow({
   showDivider?: boolean;
 }) {
   const { colors } = useAppTheme();
+  const { tr } = useSettings();
   return (
     <View
       style={[
@@ -193,11 +200,11 @@ export function SettingsToggleRow({
             color: disabled ? colors.mutedForeground : colors.foreground,
           }}
         >
-          {title}
+          {tr(title)}
         </Text>
         {subtitle ? (
           <Text style={{ fontSize: 11, color: colors.mutedForeground, lineHeight: 15 }}>
-            {subtitle}
+            {tr(subtitle)}
           </Text>
         ) : null}
       </View>
@@ -227,16 +234,17 @@ export function SettingsChoiceGroup<T extends string>({
   layout?: 'stack' | 'pills';
 }) {
   const { colors } = useAppTheme();
+  const { tr } = useSettings();
 
   if (layout === 'pills') {
     return (
       <View style={styles.fieldGroup}>
         {label ? (
-          <Text style={[styles.label, { color: colors.foreground }]}>{label}</Text>
+          <Text style={[styles.label, { color: colors.foreground }]}>{tr(label)}</Text>
         ) : null}
         {helper ? (
           <Text style={{ fontSize: 11, color: colors.mutedForeground, marginBottom: 4 }}>
-            {helper}
+            {tr(helper)}
           </Text>
         ) : null}
         <View style={styles.pillWrap}>
@@ -262,7 +270,7 @@ export function SettingsChoiceGroup<T extends string>({
                     color: active ? colors.primary : colors.foreground,
                   }}
                 >
-                  {opt.label}
+                  {tr(opt.label)}
                 </Text>
               </TouchableOpacity>
             );
@@ -275,11 +283,11 @@ export function SettingsChoiceGroup<T extends string>({
   return (
     <View style={styles.fieldGroup}>
       {label ? (
-        <Text style={[styles.label, { color: colors.foreground }]}>{label}</Text>
+        <Text style={[styles.label, { color: colors.foreground }]}>{tr(label)}</Text>
       ) : null}
       {helper ? (
         <Text style={{ fontSize: 11, color: colors.mutedForeground, marginBottom: 4 }}>
-          {helper}
+          {tr(helper)}
         </Text>
       ) : null}
       <View style={{ gap: 8 }}>
@@ -307,7 +315,7 @@ export function SettingsChoiceGroup<T extends string>({
                     flex: 1,
                   }}
                 >
-                  {opt.label}
+                  {tr(opt.label)}
                 </Text>
                 {active ? <Check size={15} color={colors.primary} /> : null}
               </View>
@@ -320,7 +328,7 @@ export function SettingsChoiceGroup<T extends string>({
                     lineHeight: 15,
                   }}
                 >
-                  {opt.description}
+                  {tr(opt.description)}
                 </Text>
               ) : null}
             </TouchableOpacity>
@@ -355,10 +363,11 @@ export function SettingsInputField({
   helper?: string;
 }) {
   const { colors } = useAppTheme();
+  const { tr } = useSettings();
   return (
     <View style={styles.fieldGroup}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text style={[styles.label, { color: colors.foreground }]}>{label}</Text>
+        <Text style={[styles.label, { color: colors.foreground }]}>{tr(label)}</Text>
         {maxLength ? (
           <Text style={{ fontSize: 10, color: colors.mutedForeground }}>
             {value.length}/{maxLength}
@@ -368,7 +377,7 @@ export function SettingsInputField({
       <TextInput
         value={value}
         onChangeText={onChangeText}
-        placeholder={placeholder}
+        placeholder={placeholder ? tr(placeholder) : undefined}
         placeholderTextColor={colors.mutedForeground}
         multiline={multiline}
         secureTextEntry={secureTextEntry}
@@ -385,8 +394,94 @@ export function SettingsInputField({
         ]}
       />
       {helper ? (
-        <Text style={{ fontSize: 10, color: colors.mutedForeground }}>{helper}</Text>
+        <Text style={{ fontSize: 10, color: colors.mutedForeground }}>{tr(helper)}</Text>
       ) : null}
+    </View>
+  );
+}
+
+export function SettingsPrefixedInputField({
+  label,
+  prefix,
+  leadingIcon,
+  value,
+  onChangeText,
+  placeholder,
+  onOpenLink,
+}: {
+  label: string;
+  prefix?: string;
+  leadingIcon?: React.ReactNode;
+  value: string;
+  onChangeText: (text: string) => void;
+  placeholder?: string;
+  onOpenLink?: () => void;
+}) {
+  const { colors } = useAppTheme();
+  const { tr } = useSettings();
+  const hasValue = value.trim().length > 0;
+  return (
+    <View style={styles.fieldGroup}>
+      <Text style={[styles.label, { color: colors.foreground }]}>{tr(label)}</Text>
+      <View
+        style={[
+          styles.prefixedRow,
+          {
+            backgroundColor: colors.background,
+            borderColor: colors.border,
+          },
+        ]}
+      >
+        {leadingIcon ? (
+          <View
+            style={[
+              styles.prefixIconBox,
+              {
+                backgroundColor: colors.secondary,
+                borderRightColor: colors.border,
+              },
+            ]}
+          >
+            {leadingIcon}
+          </View>
+        ) : prefix ? (
+          <View
+            style={[
+              styles.prefixBox,
+              {
+                backgroundColor: colors.secondary,
+                borderRightColor: colors.border,
+              },
+            ]}
+          >
+            <Text
+              style={[styles.prefixText, { color: colors.mutedForeground }]}
+              numberOfLines={1}
+            >
+              {prefix}
+            </Text>
+          </View>
+        ) : null}
+        <TextInput
+          value={value}
+          onChangeText={onChangeText}
+          placeholder={placeholder}
+          placeholderTextColor={colors.mutedForeground}
+          autoCapitalize="none"
+          autoCorrect={false}
+          style={[styles.prefixedInput, { color: colors.foreground }]}
+        />
+        {hasValue && onOpenLink ? (
+          <TouchableOpacity
+            onPress={onOpenLink}
+            activeOpacity={0.75}
+            style={styles.openLinkBtn}
+            accessibilityLabel={`Abrir ${label}`}
+          >
+            <ExternalLink size={15} color={colors.primary} />
+          </TouchableOpacity>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -532,5 +627,43 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
     marginVertical: 2,
+  },
+  prefixedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 41,
+    borderRadius: 12,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  prefixBox: {
+    height: '100%',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    borderRightWidth: 1,
+    maxWidth: '54%',
+  },
+  prefixIconBox: {
+    width: 44,
+    height: '100%',
+    borderRightWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  prefixText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  prefixedInput: {
+    flex: 1,
+    height: '100%',
+    paddingHorizontal: 10,
+    fontSize: 13,
+  },
+  openLinkBtn: {
+    width: 36,
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

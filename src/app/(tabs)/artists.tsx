@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -28,7 +28,10 @@ import {
   type UserSearchResult,
 } from '@/services/profile.service';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { useAuth } from '@/context/AuthContext';
+import { AppEvents } from '@/services/storage';
+import { useTabBarScroll } from '@/hooks/use-tab-bar-scroll';
 import {
   type CatalogArtist,
   type CatalogAlbum,
@@ -67,6 +70,7 @@ type SearchCategory =
 
 export default function GlobalSearchScreen() {
   const { colors } = useAppTheme();
+  const { t, tr } = useSettings();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
 
@@ -91,6 +95,14 @@ export default function GlobalSearchScreen() {
   const [followedIds, setFollowedIds] = useState<string[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const artistsScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const handleTabBarScroll = useTabBarScroll();
+
+  useEffect(() => {
+    return AppEvents.on('musicpostr:tab-scroll-top:artists', () => {
+      artistsScrollRef.current?.scrollTo({ y: 0, animated: true });
+    });
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -370,6 +382,7 @@ export default function GlobalSearchScreen() {
 
   return (
     <ScrollView
+      ref={artistsScrollRef}
       style={{ flex: 1, backgroundColor: colors.background }}
       contentContainerStyle={[
         styles.container,
@@ -377,6 +390,8 @@ export default function GlobalSearchScreen() {
       ]}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
+      onScroll={handleTabBarScroll}
+      scrollEventThrottle={32}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -387,7 +402,7 @@ export default function GlobalSearchScreen() {
       }
     >
       {/* Título Principal da Página */}
-      <PageHeader title="Pesquisar" />
+      <PageHeader title={t('search.title')} />
       {/* Barra de pesquisa e Filtros no topo (Sem sessão de introdução) */}
       <View style={styles.topFilterBar}>
         <View
@@ -401,7 +416,7 @@ export default function GlobalSearchScreen() {
         >
           <Search size={18} color={colors.mutedForeground} />
           <TextInput
-            placeholder="Buscar artistas, álbuns, músicas ou @usuários..."
+            placeholder={t('search.placeholder')}
             placeholderTextColor={colors.mutedForeground}
             value={searchQuery}
             onChangeText={(text) => {
@@ -429,6 +444,24 @@ export default function GlobalSearchScreen() {
           )}
         </View>
 
+        {/* Indicador de carregamento logo abaixo do campo de busca */}
+        {isLoading && Boolean(searchQuery.trim()) && (
+          <View
+            style={[
+              styles.searchLoadingBar,
+              {
+                backgroundColor: colors.card,
+                borderColor: `${colors.primary}35`,
+              },
+            ]}
+          >
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={[styles.searchLoadingText, { color: colors.mutedForeground }]}>
+              {tr('Buscando resultados...')}
+            </Text>
+          </View>
+        )}
+
         {/* Abas / Filtros de Categoria */}
         <ScrollView
           horizontal
@@ -437,14 +470,14 @@ export default function GlobalSearchScreen() {
         >
           {(
             [
-              { key: 'all', label: 'Tudo' },
-              { key: 'user', label: '@ Usuários' },
-              { key: 'artist', label: 'Artistas' },
-              { key: 'track', label: 'Músicas' },
-              { key: 'album', label: 'Álbuns' },
+              { key: 'all', label: t('search.tab.all') },
+              { key: 'user', label: `@ ${t('search.tab.users')}` },
+              { key: 'artist', label: t('search.tab.artists') },
+              { key: 'track', label: t('album.tracks') },
+              { key: 'album', label: t('search.tab.albums') },
               { key: 'ep', label: 'EPs' },
-              { key: 'genre', label: 'Gêneros' },
-              { key: 'label', label: 'Gravadoras' },
+              { key: 'genre', label: t('album.genre') },
+              { key: 'label', label: t('search.tab.labels') },
             ] as const
           ).map((cat) => {
             const active = activeCategory === cat.key;
@@ -480,7 +513,7 @@ export default function GlobalSearchScreen() {
         <View style={styles.emptyBox}>
           <ActivityIndicator size="large" color={colors.primary} />
           <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
-            Pesquisando no catálogo...
+            {tr('Pesquisando no catálogo...')}
           </Text>
         </View>
       ) : !hasAnyResult ? (
@@ -504,7 +537,7 @@ export default function GlobalSearchScreen() {
               <View style={styles.sectionHeaderRow}>
                 <Users size={17} color={colors.primary} />
                 <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-                  Usuários ({matchedUsers.length})
+                  {tr(`Usuários (${matchedUsers.length})`)}
                 </Text>
               </View>
               <View style={{ gap: 10 }}>
@@ -566,7 +599,7 @@ export default function GlobalSearchScreen() {
                           color: colors.foreground,
                         }}
                       >
-                        Ver Perfil
+                        {tr('Ver Perfil')}
                       </Text>
                     </View>
                   </TouchableOpacity>
@@ -592,7 +625,7 @@ export default function GlobalSearchScreen() {
                         color: colors.primary,
                       }}
                     >
-                      Ver mais usuários (+{Math.min(10, matchedUsers.length - visibleUsersCount)})
+                      {tr(`Ver mais usuários (+${Math.min(10, matchedUsers.length - visibleUsersCount)})`)}
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -609,8 +642,8 @@ export default function GlobalSearchScreen() {
                   style={[styles.sectionTitle, { color: colors.foreground }]}
                 >
                   {searchQuery
-                    ? `Artistas (${artists.length})`
-                    : 'Artistas em alta'}
+                    ? `${t('search.tab.artists')} (${artists.length})`
+                    : t('search.trendingArtists')}
                 </Text>
               </View>
 
@@ -661,7 +694,7 @@ export default function GlobalSearchScreen() {
                               ]}
                               numberOfLines={1}
                             >
-                              Artista • {artist.genre || 'Oficial'}
+                              {tr('Artista •')} {tr(artist.genre || 'Oficial')}
                             </Text>
                           </View>
                         </TouchableOpacity>
@@ -691,7 +724,7 @@ export default function GlobalSearchScreen() {
                               color: isFollowing ? '#fff' : colors.foreground,
                             }}
                           >
-                            {isFollowing ? 'Seguindo' : 'Seguir'}
+                            {isFollowing ? tr('Seguindo') : tr('Seguir')}
                           </Text>
                         </TouchableOpacity>
                       </View>
@@ -710,8 +743,8 @@ export default function GlobalSearchScreen() {
                   style={[styles.sectionTitle, { color: colors.foreground }]}
                 >
                   {searchQuery
-                    ? `Músicas (${tracks.length})`
-                    : 'Musicas em alta'}
+                    ? tr(`Músicas (${tracks.length})`)
+                    : tr('Musicas em alta')}
                 </Text>
               </View>
 
@@ -761,7 +794,7 @@ export default function GlobalSearchScreen() {
                           ]}
                           numberOfLines={1}
                         >
-                          Música • {track.artist?.name} • {track.album?.title}
+                          {tr('Música •')} {track.artist?.name} • {track.album?.title}
                         </Text>
                       </View>
                       <Text
@@ -771,7 +804,7 @@ export default function GlobalSearchScreen() {
                           color: colors.primary,
                         }}
                       >
-                        Ouvir →
+                        {tr('Ouvir →')}
                       </Text>
                     </TouchableOpacity>
                   ))}
@@ -788,8 +821,8 @@ export default function GlobalSearchScreen() {
                   style={[styles.sectionTitle, { color: colors.foreground }]}
                 >
                   {searchQuery
-                    ? `Álbuns (${albumsToRender.length})`
-                    : 'Álbuns em destaque'}
+                    ? `${t('search.tab.albums')} (${albumsToRender.length})`
+                    : t('search.featuredAlbums')}
                 </Text>
               </View>
 
@@ -833,7 +866,7 @@ export default function GlobalSearchScreen() {
                           ]}
                           numberOfLines={1}
                         >
-                          Álbum • {album.artist?.name} •{' '}
+                          {tr('Álbum •')} {album.artist?.name} •{' '}
                           {album.release_date?.substring(0, 4) || '2025'}
                         </Text>
                       </View>
@@ -844,7 +877,7 @@ export default function GlobalSearchScreen() {
                           color: colors.primary,
                         }}
                       >
-                        Ver álbum →
+                        {tr('Ver álbum →')}
                       </Text>
                     </TouchableOpacity>
                   ))}
@@ -860,7 +893,7 @@ export default function GlobalSearchScreen() {
                 <Text
                   style={[styles.sectionTitle, { color: colors.foreground }]}
                 >
-                  {searchQuery ? `EPs (${filteredEps.length})` : 'EPS em alta'}
+                  {searchQuery ? `EPs (${filteredEps.length})` : tr('EPS em alta')}
                 </Text>
               </View>
 
@@ -909,7 +942,7 @@ export default function GlobalSearchScreen() {
                         color: colors.primary,
                       }}
                     >
-                      Ver EP →
+                      {tr('Ver EP →')}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -925,7 +958,7 @@ export default function GlobalSearchScreen() {
                 <Text
                   style={[styles.sectionTitle, { color: colors.foreground }]}
                 >
-                  Gênero musical
+                  {tr('Gênero musical')}
                 </Text>
               </View>
 
@@ -1015,7 +1048,7 @@ export default function GlobalSearchScreen() {
                 <Text
                   style={[styles.sectionTitle, { color: colors.foreground }]}
                 >
-                  Buscar por gravadora
+                  {tr('Buscar por gravadora')}
                 </Text>
               </View>
 
@@ -1173,6 +1206,19 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     paddingVertical: 0,
+  },
+  searchLoadingBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  searchLoadingText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   categoriesRow: {
     gap: 8,

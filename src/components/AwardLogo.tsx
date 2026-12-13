@@ -4,8 +4,10 @@ import { Image } from 'expo-image';
 import { Award } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
 import {
+  getAwardFallbackLogoUrl,
   getCachedAwardLogo,
   resolveOfficialAwardLogo,
+  WIKI_IMAGE_HEADERS,
 } from '@/services/awards.service';
 
 interface AwardLogoProps {
@@ -17,7 +19,7 @@ interface AwardLogoProps {
 
 /**
  * Exibe a logo oficial da premiação (Grammy, BRITs, VMAs, Billboard, Grammy Latino, Multishow, etc.)
- * em um ícone de formato redondo (circular).
+ * em um ícone circular, com fallback em cascata (Wikidata/Wikipedia/Commons -> domínio oficial -> ícone).
  */
 export function AwardLogo({
   ceremonyName,
@@ -26,14 +28,18 @@ export function AwardLogo({
   isWinner = false,
 }: AwardLogoProps) {
   const { colors } = useAppTheme();
+  const fallbackUrl = getAwardFallbackLogoUrl(ceremonyName);
+
   const [resolvedUrl, setResolvedUrl] = useState<string | null | undefined>(() =>
     propLogoUrl || getCachedAwardLogo(ceremonyName)
   );
-  const [hasError, setHasError] = useState(false);
+  const [useFallback, setUseFallback] = useState(false);
+  const [allFailed, setAllFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
-    setHasError(false);
+    setUseFallback(false);
+    setAllFailed(false);
 
     if (propLogoUrl) {
       setResolvedUrl(propLogoUrl);
@@ -55,8 +61,23 @@ export function AwardLogo({
   }, [ceremonyName, propLogoUrl]);
 
   const borderColor = isWinner ? `${colors.amber}66` : colors.border;
+  const activeUrl =
+    !useFallback && resolvedUrl
+      ? resolvedUrl
+      : fallbackUrl && (!resolvedUrl || useFallback)
+        ? fallbackUrl
+        : null;
 
-  if (resolvedUrl && !hasError) {
+  const handleImageError = () => {
+    if (!useFallback && fallbackUrl && activeUrl !== fallbackUrl) {
+      setUseFallback(true);
+    } else {
+      setAllFailed(true);
+    }
+  };
+
+  if (activeUrl && !allFailed) {
+    const isWikiUrl = /wikimedia\.org|wikipedia\.org/i.test(activeUrl);
     return (
       <View
         style={[
@@ -72,11 +93,15 @@ export function AwardLogo({
         ]}
       >
         <Image
-          source={{ uri: resolvedUrl }}
+          source={
+            isWikiUrl
+              ? { uri: activeUrl, headers: WIKI_IMAGE_HEADERS }
+              : { uri: activeUrl }
+          }
           style={styles.logoImage}
           contentFit="contain"
           cachePolicy="memory-disk"
-          onError={() => setHasError(true)}
+          onError={handleImageError}
         />
       </View>
     );

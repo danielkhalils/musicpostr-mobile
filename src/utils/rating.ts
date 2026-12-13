@@ -1,10 +1,25 @@
+import type { RatingScaleOption } from '@/services/settings.service';
+
+export function setActiveRatingScale(_scale: RatingScaleOption): void {
+  // Escala padronizada globalmente em 1 a 10 com décimos (ex: 1.2, 3.5, 10)
+}
+
+export function getActiveRatingScale(): RatingScaleOption {
+  return '10_points';
+}
+
 /**
- * Formata uma nota musical sem casa decimal quando for número inteiro (ex: 8 em vez de 8.0, 10 em vez de 10.0)
- * e com 1 casa decimal quando tiver fração (ex: 8.5).
+ * Formata uma nota musical na escala padrão de 1 a 10 com casas decimais
+ * (ex: 1.2, 3.5, 8.7, 10).
  */
-export function formatRating(value: number | string | null | undefined): string {
+export function formatRating(
+  value: number | string | null | undefined,
+  _scaleOverride?: RatingScaleOption
+): string {
   const num = Number(value);
-  if (!Number.isFinite(num)) return '0';
-  const rounded = Math.round(num * 10) / 10;
+  if (!Number.isFinite(num) || num <= 0) return '0';
+
+  const clamped = Math.min(10, Math.max(1, num));
+  const rounded = Math.round(clamped * 10) / 10;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }

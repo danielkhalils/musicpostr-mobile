@@ -2,7 +2,9 @@ import { CoverImage } from '@/components/CoverImage';
 import { PageHeader } from '@/components/PageHeader';
 import { FeedPostCard } from '@/components/FeedPostCard';
 import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
+import { useTabBarScroll } from '@/hooks/use-tab-bar-scroll';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { INFINITE_PAGE_SIZE } from '@/utils/pagination';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -19,6 +21,7 @@ import {
   type AlbumCommunitySummary,
   type CommunityReviewItem,
 } from '@/services/catalog.service';
+import { AppEvents } from '@/services/storage';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   Award,
@@ -31,7 +34,7 @@ import {
   Users,
   X,
 } from 'lucide-react-native';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
@@ -54,9 +57,18 @@ type CommunityReviewCardItem = CommunityReviewItem;
 export default function CommunityReviewsScreen() {
   const params = useLocalSearchParams<{ albumId?: string; search?: string }>();
   const { colors } = useAppTheme();
+  const { t, tr } = useSettings();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
   const { mode: cardMode } = useActivityCardMode();
+  const reviewsListRef = useRef<FlatList<any>>(null);
+  const handleTabBarScroll = useTabBarScroll();
+
+  useEffect(() => {
+    return AppEvents.on('musicpostr:tab-scroll-top:reviews', () => {
+      reviewsListRef.current?.scrollToOffset({ offset: 0, animated: true });
+    });
+  }, []);
 
   const [filter, setFilter] = useState<CommunityFilter>('all');
   const [searchTerm, setSearchTerm] = useState(params.search || '');
@@ -382,7 +394,7 @@ export default function CommunityReviewsScreen() {
   const communityListHeader = (
     <View style={{ gap: 16, marginBottom: cardMode === 'social' ? 4 : 12 }}>
       {/* Título Principal da Página */}
-      <PageHeader title="Comunidades" />
+      <PageHeader title={t('communities.title')} />
       {/* 1. Barra de Busca de Reviews e Álbuns */}
       <View style={styles.topSearchContainer}>
         <View
@@ -396,7 +408,7 @@ export default function CommunityReviewsScreen() {
         >
           <Search size={18} color={colors.mutedForeground} />
           <TextInput
-            placeholder="Buscar review por álbum, artista ou usuário..."
+            placeholder={t('communities.searchPlaceholder')}
             placeholderTextColor={colors.mutedForeground}
             value={searchTerm}
             onChangeText={setSearchTerm}
@@ -408,8 +420,24 @@ export default function CommunityReviewsScreen() {
             </TouchableOpacity>
           )}
         </View>
-
       </View>
+
+      {isSearchingAlbums && searchTerm.trim().length >= 2 && (
+        <View
+          style={[
+            styles.searchLoadingBar,
+            {
+              backgroundColor: colors.card,
+              borderColor: `${colors.primary}35`,
+            },
+          ]}
+        >
+          <ActivityIndicator size="small" color={colors.primary} />
+          <Text style={[styles.searchLoadingText, { color: colors.mutedForeground }]}>
+            {tr('Buscando resultados...')}
+          </Text>
+        </View>
+      )}
 
       {/* 2. Filtros da Comunidade */}
       <ScrollView
@@ -452,7 +480,7 @@ export default function CommunityReviewsScreen() {
               },
             ]}
           >
-            Todas as reviews
+            {tr('Todas as reviews')}
           </Text>
         </TouchableOpacity>
 
@@ -495,7 +523,7 @@ export default function CommunityReviewsScreen() {
               },
             ]}
           >
-            Últimas postadas
+            {tr('Últimas postadas')}
           </Text>
         </TouchableOpacity>
 
@@ -538,7 +566,7 @@ export default function CommunityReviewsScreen() {
               },
             ]}
           >
-            Melhores notas
+            {tr('Melhores notas')}
           </Text>
         </TouchableOpacity>
 
@@ -581,7 +609,7 @@ export default function CommunityReviewsScreen() {
               },
             ]}
           >
-            Mais curtidas
+            {tr('Mais curtidas')}
           </Text>
         </TouchableOpacity>
       </ScrollView>
@@ -592,7 +620,7 @@ export default function CommunityReviewsScreen() {
           <View style={styles.sectionHeaderRow}>
             <Search size={15} color={colors.primary} />
             <Text style={[styles.sectionHeading, { color: colors.foreground }]}>
-              Álbuns e Comunidades
+              {tr('Álbuns e Comunidades')}
             </Text>
             {isSearchingAlbums && (
               <ActivityIndicator size="small" color={colors.primary} style={{ marginLeft: 4 }} />
@@ -607,7 +635,7 @@ export default function CommunityReviewsScreen() {
               ]}
             >
               <Text style={{ fontSize: 12.5, color: colors.mutedForeground }}>
-                Nenhum álbum encontrado para &ldquo;{searchTerm.trim()}&rdquo;.
+                {t('search.noResults')} (&ldquo;{searchTerm.trim()}&rdquo;)
               </Text>
             </View>
           ) : (
@@ -652,13 +680,12 @@ export default function CommunityReviewsScreen() {
                       {existingCommunity ? (
                         <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}>
                           {existingCommunity.commentsCount}{' '}
-                          {existingCommunity.commentsCount === 1 ? 'comentário' : 'comentários'} •{' '}
-                          {existingCommunity.membersCount}{' '}
-                          {existingCommunity.membersCount === 1 ? 'membro' : 'membros'}
+                          {existingCommunity.commentsCount === 1 ? tr('comentário') : tr('comentários')} •{' '}
+                          {t('communities.members', { count: existingCommunity.membersCount })}
                         </Text>
                       ) : (
                         <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
-                          Ainda sem comunidade ativa
+                          {tr('Ainda sem comunidade ativa')}
                         </Text>
                       )}
                     </View>
@@ -698,8 +725,8 @@ export default function CommunityReviewsScreen() {
                         numberOfLines={2}
                       >
                         {existingCommunity
-                          ? 'Ver comunidade'
-                          : 'Iniciar discussão na comunidade'}
+                          ? tr('Ver comunidade')
+                          : tr('Iniciar discussão na comunidade')}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -715,7 +742,7 @@ export default function CommunityReviewsScreen() {
         <View style={styles.sectionHeaderRow}>
           <Users size={16} color={colors.primary} />
           <Text style={[styles.sectionHeading, { color: colors.foreground }]}>
-            Comunidades dos álbuns
+            {tr('Comunidades dos álbuns')}
           </Text>
           {Boolean(selectedAlbumId) && (
             <TouchableOpacity
@@ -723,7 +750,7 @@ export default function CommunityReviewsScreen() {
               style={styles.clearAlbumFilterBtn}
             >
               <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}>
-                Todas as comunidades
+                {tr('Todas as comunidades')}
               </Text>
             </TouchableOpacity>
           )}
@@ -737,7 +764,7 @@ export default function CommunityReviewsScreen() {
             ]}
           >
             <Text style={{ fontSize: 12.5, color: colors.mutedForeground, textAlign: 'center' }}>
-              Nenhuma comunidade de álbum criada ainda. Busque um álbum acima para iniciar a primeira discussão!
+              {tr('Nenhuma comunidade de álbum criada ainda. Busque um álbum acima para iniciar a primeira discussão!')}
             </Text>
           </View>
         ) : (
@@ -794,14 +821,14 @@ export default function CommunityReviewsScreen() {
         <MessageSquare size={16} color={colors.primary} />
         <Text style={[styles.sectionHeading, { color: colors.foreground }]}>
           {selectedAlbumId
-            ? 'Reviews deste álbum'
+            ? tr('Reviews deste álbum')
             : filter === 'recent'
-              ? 'Últimos reviews postados'
+              ? tr('Últimos reviews postados')
               : filter === 'top_rated'
-                ? 'Reviews com as maiores notas'
+                ? tr('Reviews com as maiores notas')
                 : filter === 'popular'
-                  ? 'Reviews mais curtidas'
-                  : 'Reviews da Comunidade'}{' '}
+                  ? tr('Reviews mais curtidas')
+                  : tr('Reviews da Comunidade')}{' '}
           ({filteredReviews.length})
         </Text>
       </View>
@@ -810,6 +837,7 @@ export default function CommunityReviewsScreen() {
 
   return (
     <FlatList
+      ref={reviewsListRef}
       data={mappedReviewItems}
       keyExtractor={reviewKeyExtractor}
       renderItem={renderCommunityReviewItem}
@@ -821,6 +849,8 @@ export default function CommunityReviewsScreen() {
         { paddingTop: Math.max(insets.top, 16) },
       ]}
       showsVerticalScrollIndicator={false}
+      onScroll={handleTabBarScroll}
+      scrollEventThrottle={32}
       keyboardShouldPersistTaps="handled"
       onEndReached={handleLoadMoreReviews}
       onEndReachedThreshold={0.6}
@@ -847,8 +877,8 @@ export default function CommunityReviewsScreen() {
           <MessageSquare size={38} color={colors.mutedForeground} />
           <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
             {selectedAlbumId
-              ? 'Esta comunidade ainda está vazia. Ela será criada assim que alguém publicar o primeiro comentário sobre este álbum.'
-              : 'Nenhuma review encontrada com os filtros selecionados.'}
+              ? tr('Esta comunidade ainda está vazia. Ela será criada assim que alguém publicar o primeiro comentário sobre este álbum.')
+              : tr('Nenhuma review encontrada com os filtros selecionados.')}
           </Text>
         </View>
       }
@@ -873,7 +903,7 @@ export default function CommunityReviewsScreen() {
                 color: colors.foreground,
               }}
             >
-              Carregar mais avaliações (+10)
+              {tr('Carregar mais avaliações (+10)')}
             </Text>
             <ChevronDown size={16} color={colors.foreground} />
           </TouchableOpacity>
@@ -917,6 +947,20 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     paddingVertical: 0,
+  },
+  searchLoadingBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginTop: -8,
+  },
+  searchLoadingText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   filtersScrollRow: {
     gap: 8,

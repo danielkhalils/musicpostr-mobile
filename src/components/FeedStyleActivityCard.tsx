@@ -12,9 +12,11 @@ import {
   UserCheck,
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { formatRating } from '@/utils/rating';
 import { AnimatedLikeButton } from './AnimatedLikeButton';
 import { CoverImage } from './CoverImage';
+import { TranslatableUserText } from './TranslatableUserText';
 
 export interface FeedStyleActivityCardProps {
   activityType: 'review' | 'favorite' | 'follow_idol';
@@ -74,15 +76,16 @@ export function FeedStyleActivityCard({
   onShare,
 }: FeedStyleActivityCardProps) {
   const { colors, isDark } = useAppTheme();
+  const { tr } = useSettings();
   const isFlat = variant === 'flat';
   const isIdol = activityType === 'follow_idol';
   const isFavorite = activityType === 'favorite';
 
   const actionText = isIdol
-    ? 'passou a seguir'
+    ? tr('passou a seguir')
     : isFavorite
-      ? 'favoritou um álbum'
-      : 'avaliou um álbum';
+      ? tr('favoritou um álbum')
+      : tr('avaliou um álbum');
 
   return (
     <View
@@ -163,7 +166,7 @@ export function FeedStyleActivityCard({
               ]}
             >
               <UserCheck size={11} color="#a855f7" />
-              <Text style={[styles.typeBadgeText, { color: '#a855f7' }]}>Ídolo</Text>
+              <Text style={[styles.typeBadgeText, { color: '#a855f7' }]}>{tr('Ídolo')}</Text>
             </View>
           ) : isFavorite ? (
             <View
@@ -173,7 +176,7 @@ export function FeedStyleActivityCard({
               ]}
             >
               <Heart size={11} color={colors.rose} fill={colors.rose} />
-              <Text style={[styles.typeBadgeText, { color: colors.rose }]}>Favorito</Text>
+              <Text style={[styles.typeBadgeText, { color: colors.rose }]}>{tr('Favorito')}</Text>
             </View>
           ) : (
             <View
@@ -183,7 +186,7 @@ export function FeedStyleActivityCard({
               ]}
             >
               <Star size={11} color={colors.primary} fill={colors.primary} />
-              <Text style={[styles.typeBadgeText, { color: colors.primary }]}>Review</Text>
+              <Text style={[styles.typeBadgeText, { color: colors.primary }]}>{tr('Avaliação')}</Text>
             </View>
           )}
 
@@ -238,9 +241,6 @@ export function FeedStyleActivityCard({
             <Text style={[styles.heroScoreText, { color: colors.foreground }]}>
               {formatRating(rating)}
             </Text>
-            <Text style={[styles.heroScoreLabel, { color: getScoreColor(rating) }]}>
-              NOTA
-            </Text>
           </View>
         ) : null}
 
@@ -261,7 +261,7 @@ export function FeedStyleActivityCard({
             <View style={styles.heroMediaTypePill}>
               <Disc size={11} color="#ffffff" />
               <Text style={styles.heroMediaTypeText}>
-                {isIdol ? 'ARTISTA' : 'ÁLBUM'}
+                {isIdol ? tr('Artista').toUpperCase() : tr('ÁLBUM')}
               </Text>
             </View>
             <Text style={styles.heroMediaTitle} numberOfLines={1}>
@@ -289,7 +289,7 @@ export function FeedStyleActivityCard({
               onPress={onToggleLike}
               style={styles.actionBtn}
               countStyle={styles.actionCount}
-              accessibilityLabel="Curtir publicação"
+              accessibilityLabel={tr('Curtir publicação')}
             />
           )}
 
@@ -328,15 +328,20 @@ export function FeedStyleActivityCard({
             isFlat && styles.flatHorizontalPadding,
           ]}
         >
-          <Text style={[styles.captionText, { color: colors.foreground }]}>
-            <Text
-              style={[styles.captionUsername, { color: colors.foreground }]}
-              onPress={onPressAuthor}
-            >
-              {authorUsername}{' '}
-            </Text>
-            {comment}
-          </Text>
+          <TranslatableUserText
+            text={comment || ''}
+            renderContent={(displayText) => (
+              <Text style={[styles.captionText, { color: colors.foreground }]}>
+                <Text
+                  style={[styles.captionUsername, { color: colors.foreground }]}
+                  onPress={onPressAuthor}
+                >
+                  {authorUsername}{' '}
+                </Text>
+                {displayText}
+              </Text>
+            )}
+          />
         </View>
       )}
     </View>

@@ -13,6 +13,7 @@ import { safeGoBack } from '@/utils/navigation';
 import { INFINITE_PAGE_SIZE } from '@/utils/pagination';
 import { Music } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { useAuth } from '@/context/AuthContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PageHeader } from '@/components/PageHeader';
@@ -30,6 +31,7 @@ import {
 
 export default function MyReviewsScreen() {
   const { colors } = useAppTheme();
+  const { t, tr } = useSettings();
   const { user, profile: authProfile } = useAuth();
   const insets = useSafeAreaInsets();
   const { mode: cardMode } = useActivityCardMode();
@@ -211,10 +213,10 @@ export default function MyReviewsScreen() {
         ListHeaderComponent={
           <View style={{ marginBottom: 14 }}>
             <PageHeader
-              title="Minhas Avaliações"
-              subtitle="Gerencie, visualize ou remova as notas e opiniões que você compartilhou na comunidade."
+              title={t('myReviews.title')}
+              subtitle={t('myReviews.subtitle')}
               onBack={() => safeGoBack('/(tabs)/profile')}
-              backLabel="Voltar ao Perfil"
+              backLabel={t('settings.backToProfile')}
             />
           </View>
         }
@@ -227,7 +229,7 @@ export default function MyReviewsScreen() {
             <View style={styles.emptyBox}>
               <Music size={42} color={colors.mutedForeground} />
               <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-                Você ainda não publicou nenhuma avaliação.
+                {tr('Você ainda não publicou nenhuma avaliação.')}
               </Text>
             </View>
           )

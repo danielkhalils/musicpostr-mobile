@@ -92,7 +92,7 @@ export const DEFAULT_EXTENDED_SETTINGS: ExtendedSettings = {
   notifWeeklyDigest: false,
   defaultFeedSort: 'for_you',
   activityCardMode: 'full',
-  ratingScale: '5_stars',
+  ratingScale: '10_points',
   showCommunityRatingBeforeReview: true,
   preferredStreaming: 'spotify',
   autoplayPreviews: false,
@@ -212,6 +212,22 @@ export async function getMutedWordsFromSettings(userId?: string): Promise<string
     .filter(Boolean);
 }
 
+export async function getTemporaryCacheCount(): Promise<number> {
+  if (isWebSSR) return 0;
+  try {
+    const keys = await AsyncStorage.getAllKeys();
+    return keys.filter(
+      (k) =>
+        k.includes('cache') ||
+        k.includes('cover_') ||
+        k.includes('artist_img_') ||
+        k.includes('musicbrainz_')
+    ).length;
+  } catch {
+    return 0;
+  }
+}
+
 export async function clearTemporaryCache(): Promise<number> {
   if (isWebSSR) return 0;
   try {
@@ -226,8 +242,37 @@ export async function clearTemporaryCache(): Promise<number> {
     if (cacheKeys.length > 0) {
       await AsyncStorage.multiRemove(cacheKeys);
     }
+    try {
+      const { Image } = await import('expo-image');
+      await Promise.all([
+        Image.clearMemoryCache?.(),
+        Image.clearDiskCache?.(),
+      ]);
+    } catch {
+      // ignore if unsupported on current runtime
+    }
     return cacheKeys.length;
   } catch {
     return 0;
+  }
+}
+
+export async function clearUserLocalData(userId?: string): Promise<void> {
+  if (isWebSSR) return;
+  try {
+    const keys = await AsyncStorage.getAllKeys();
+    const toRemove = keys.filter(
+      (k) =>
+        (userId && k.includes(userId)) ||
+        k === EXTENDED_SETTINGS_KEY ||
+        k.includes('cache') ||
+        k.includes('cover_') ||
+        k.includes('artist_img_')
+    );
+    if (toRemove.length > 0) {
+      await AsyncStorage.multiRemove(toRemove);
+    }
+  } catch {
+    // ignore
   }
 }

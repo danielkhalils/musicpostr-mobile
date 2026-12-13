@@ -1,5 +1,6 @@
 import { useAuth } from '@/context/AuthContext';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import {
   completeOAuthCallbackUrl,
   ensureOAuthUserProfile,
@@ -17,6 +18,7 @@ WebBrowser.maybeCompleteAuthSession();
 
 export default function AuthCallbackScreen() {
   const { colors } = useAppTheme();
+  const { tr } = useSettings();
   const { isLoading, session, user } = useAuth();
   const linkingUrl = Linking.useLinkingURL();
   const globalParams = useGlobalSearchParams<{
@@ -142,7 +144,7 @@ export default function AuthCallbackScreen() {
     >
       <ActivityIndicator size="large" color={colors.primary} />
       <Text style={{ fontSize: 13, fontWeight: '600', color: colors.mutedForeground }}>
-        Concluindo login...
+        {tr('Concluindo login...')}
       </Text>
     </View>
   );

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   StyleSheet,
@@ -18,12 +18,15 @@ import {
   UserCheck,
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
+import { containsExplicitContent, isRecentReleaseSpoiler } from '@/utils/moderation';
 import { type FeedPostItem } from '@/services/musicBrainz.service';
 import { type ActivityCardMode } from '@/services/settings.service';
 import { formatRating } from '@/utils/rating';
 import { AnimatedLikeButton } from './AnimatedLikeButton';
 import { CoverImage } from './CoverImage';
 import { FavoriteTrackBadge } from './FavoriteTrackBadge';
+import { TranslatableUserText } from './TranslatableUserText';
 
 export interface FeedPostCardProps {
   item: FeedPostItem;
@@ -49,14 +52,6 @@ function getScoreColor(rating: number) {
   return '#ef4444';
 }
 
-function getActivityActionText(item: FeedPostItem) {
-  const type = item.activityType || 'review';
-  if (type === 'favorite') return 'favoritou um álbum';
-  if (type === 'superfan') return 'se tornou superfã de';
-  if (type === 'follow_idol') return 'seguiu um novo ídolo';
-  return item.isEdited ? 'editou uma avaliação' : 'publicou uma avaliação';
-}
-
 export const FeedPostCard = React.memo(function FeedPostCard({
   item,
   cardMode,
@@ -73,6 +68,30 @@ export const FeedPostCard = React.memo(function FeedPostCard({
   isDeleting = false,
 }: FeedPostCardProps) {
   const { colors, isDark } = useAppTheme();
+  const { settings, t, tr } = useSettings();
+  const [revealedModeration, setRevealedModeration] = useState(false);
+
+  const getActivityActionText = (post: FeedPostItem) => {
+    const type = post.activityType || 'review';
+    if (type === 'favorite') return t('feed.favoritedAlbum');
+    if (type === 'superfan') return t('feed.becameSuperfan');
+    if (type === 'follow_idol') return t('feed.followedIdol');
+    return post.isEdited ? t('feed.editedReview') : t('feed.publishedReview');
+  };
+
+  const isExplicitMasked =
+    !revealedModeration &&
+    settings.hideExplicitContent &&
+    containsExplicitContent(item.comment);
+  const isSpoilerMasked =
+    !revealedModeration &&
+    !isExplicitMasked &&
+    settings.hideReleaseSpoilers &&
+    isRecentReleaseSpoiler(
+      (item as any).releaseDate || (item as any).createdAt || (item as any).created_at,
+      item.comment
+    );
+  const isCommentMasked = isExplicitMasked || isSpoilerMasked;
   const isFlat = variant === 'flat';
   const isSuperfanActivity = item.activityType === 'superfan';
   const isIdolActivity = item.activityType === 'follow_idol' || isSuperfanActivity;
@@ -102,7 +121,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
         >
           <Heart size={11} color={colors.rose} fill={colors.rose} />
           <Text style={[styles.activityTypeBadgeText, { color: colors.rose }]}>
-            Favoritado
+            {tr('Favoritado')}
           </Text>
         </View>
       );
@@ -121,7 +140,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
         >
           <Star size={11} color="#f59e0b" fill="#f59e0b" />
           <Text style={[styles.activityTypeBadgeText, { color: '#f59e0b' }]}>
-            Superfã
+            {tr('Superfã')}
           </Text>
         </View>
       );
@@ -140,7 +159,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
         >
           <UserCheck size={11} color="#a855f7" />
           <Text style={[styles.activityTypeBadgeText, { color: '#a855f7' }]}>
-            Novo Ídolo
+            {tr('Novo Ídolo')}
           </Text>
         </View>
       );
@@ -158,7 +177,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
       >
         <Star size={11} color={colors.primary} fill={colors.primary} />
         <Text style={[styles.activityTypeBadgeText, { color: colors.primary }]}>
-          Review
+          {tr('Avaliação')}
         </Text>
       </View>
     );
@@ -325,15 +344,36 @@ export const FeedPostCard = React.memo(function FeedPostCard({
               </Text>
             )}
             {Boolean(item.comment) && (
-              <Text
-                style={[
-                  styles.compactComment,
-                  { color: colors.foreground, fontStyle: 'italic' },
-                ]}
-                numberOfLines={2}
-              >
-                &ldquo;{item.comment}&rdquo;
-              </Text>
+              isCommentMasked ? (
+                <TouchableOpacity
+                  onPress={() => setRevealedModeration(true)}
+                  activeOpacity={0.75}
+                >
+                  <Text
+                    style={[
+                      styles.compactComment,
+                      { color: colors.amber, fontWeight: '700' },
+                    ]}
+                    numberOfLines={2}
+                  >
+                    {isExplicitMasked
+                      ? t('moderation.explicitHidden')
+                      : t('moderation.spoilerHidden')}{' '}
+                    ({t('moderation.tapToReveal')})
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <TranslatableUserText
+                  text={item.comment}
+                  quote
+                  compact
+                  numberOfLines={2}
+                  style={[
+                    styles.compactComment,
+                    { color: colors.foreground, fontStyle: 'italic' },
+                  ]}
+                />
+              )
             )}
           </View>
         </TouchableOpacity>
@@ -377,14 +417,6 @@ export const FeedPostCard = React.memo(function FeedPostCard({
                 ]}
               >
                 {formatRating(item.rating)}
-              </Text>
-              <Text
-                style={[
-                  styles.musicpostrScoreLabel,
-                  { color: getScoreColor(item.rating) },
-                ]}
-              >
-                NOTA
               </Text>
             </View>
           ) : null}
@@ -500,22 +532,52 @@ export const FeedPostCard = React.memo(function FeedPostCard({
             isFlat && styles.flatHorizontalPadding,
           ]}
         >
-          <Text
-            style={[styles.instagramCaptionText, { color: colors.foreground }]}
-          >
+          {isCommentMasked ? (
             <Text
-              style={[
-                styles.instagramCaptionUsername,
-                { color: colors.foreground },
-              ]}
-              onPress={onPressAuthor}
+              style={[styles.instagramCaptionText, { color: colors.foreground }]}
             >
-              {item.friendUsername}{' '}
+              <Text
+                style={[
+                  styles.instagramCaptionUsername,
+                  { color: colors.foreground },
+                ]}
+                onPress={onPressAuthor}
+              >
+                {item.friendUsername}{' '}
+              </Text>
+              <Text
+                onPress={() => setRevealedModeration(true)}
+                style={{ color: colors.amber, fontWeight: '700' }}
+              >
+                {isExplicitMasked
+                  ? t('moderation.explicitHidden')
+                  : t('moderation.spoilerHidden')}{' '}
+                ({t('moderation.tapToReveal')})
+              </Text>
             </Text>
-            <Text style={{ fontStyle: 'italic' }}>
-              &ldquo;{item.comment}&rdquo;
-            </Text>
-          </Text>
+          ) : (
+            <TranslatableUserText
+              text={item.comment}
+              renderContent={(displayText) => (
+                <Text
+                  style={[styles.instagramCaptionText, { color: colors.foreground }]}
+                >
+                  <Text
+                    style={[
+                      styles.instagramCaptionUsername,
+                      { color: colors.foreground },
+                    ]}
+                    onPress={onPressAuthor}
+                  >
+                    {item.friendUsername}{' '}
+                  </Text>
+                  <Text style={{ fontStyle: 'italic' }}>
+                    &ldquo;{displayText}&rdquo;
+                  </Text>
+                </Text>
+              )}
+            />
+          )}
         </View>
       )}
 
@@ -534,7 +596,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
                   { color: colors.mutedForeground },
                 ]}
               >
-                Ver todos os {item.comments.length} comentários
+                {t('feed.viewAllComments', { count: item.comments.length })}
               </Text>
             )}
             <View style={styles.commentPreviewFlatRow}>
@@ -606,7 +668,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
                   color: colors.primary,
                 }}
               >
-                Ver {item.comments.length}
+                {t('feed.viewCount', { count: item.comments.length })}
               </Text>
             )}
           </TouchableOpacity>

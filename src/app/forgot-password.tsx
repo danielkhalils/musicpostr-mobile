@@ -28,6 +28,7 @@ import {
   Sparkles,
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { useKeyboardHeight } from '@/hooks/use-keyboard-height';
 import { SocialIcon } from '@/components/SocialIcon';
 import {
@@ -44,6 +45,7 @@ type RecoveryMethod = 'password_reset' | 'magic_link' | 'social';
 export default function ForgotPasswordScreen() {
   const { email: initialEmail } = useLocalSearchParams<{ email?: string }>();
   const { colors, isDark } = useAppTheme();
+  const { tr } = useSettings();
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -275,7 +277,7 @@ export default function ForgotPasswordScreen() {
           >
             <ArrowLeft size={16} color={colors.primary} />
             <Text style={[styles.backText, { color: colors.primary }]}>
-              Voltar para o Login
+              {tr('Voltar para o Login')}
             </Text>
           </TouchableOpacity>
 
@@ -293,10 +295,10 @@ export default function ForgotPasswordScreen() {
               <ShieldCheck size={28} color={colors.primary} />
             </View>
             <Text style={[styles.title, { color: colors.foreground }]}>
-              Recuperar Conta
+              {tr('Recuperar Conta')}
             </Text>
             <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
-              Escolha um dos métodos disponíveis para redefinir sua senha ou recuperar o acesso à sua conta.
+              {tr('Escolha um dos métodos disponíveis para redefinir sua senha ou recuperar o acesso à sua conta.')}
             </Text>
           </View>
 
@@ -337,7 +339,7 @@ export default function ForgotPasswordScreen() {
                     ]}
                     numberOfLines={1}
                   >
-                    {tab.label}
+                    {tr(tab.label)}
                   </Text>
                 </TouchableOpacity>
               );
@@ -357,7 +359,7 @@ export default function ForgotPasswordScreen() {
             >
               <Check size={17} color={colors.emerald} />
               <Text style={[styles.alertText, { color: colors.emerald }]}>
-                {successMessage}
+                {tr(successMessage)}
               </Text>
             </View>
           )}
@@ -374,7 +376,7 @@ export default function ForgotPasswordScreen() {
             >
               <AlertCircle size={17} color={colors.destructive} />
               <Text style={[styles.alertText, { color: colors.destructive }]}>
-                {errorMessage}
+                {tr(errorMessage)}
               </Text>
             </View>
           )}
@@ -392,7 +394,7 @@ export default function ForgotPasswordScreen() {
                 <Text
                   style={[styles.helperText, { color: colors.mutedForeground }]}
                 >
-                  Se você criou ou vinculou sua conta do Musicpostr com o Google, entre diretamente abaixo sem precisar de senha:
+                  {tr('Se você criou ou vinculou sua conta do Musicpostr com o Google, entre diretamente abaixo sem precisar de senha:')}
                 </Text>
 
                 <TouchableOpacity
@@ -418,7 +420,7 @@ export default function ForgotPasswordScreen() {
                           { color: colors.foreground },
                         ]}
                       >
-                        Recuperar acesso com Google
+                        {tr('Recuperar acesso com Google')}
                       </Text>
                     </>
                   )}
@@ -430,14 +432,14 @@ export default function ForgotPasswordScreen() {
                   style={[styles.helperText, { color: colors.mutedForeground }]}
                 >
                   {method === 'password_reset'
-                    ? 'Informe o e-mail da sua conta para receber um código de verificação e definir uma nova senha.'
-                    : 'Informe seu e-mail cadastrado para receber um código temporário e acessar sua conta sem senha.'}
+                    ? tr('Informe o e-mail da sua conta para receber um código de verificação e definir uma nova senha.')
+                    : tr('Informe seu e-mail cadastrado para receber um código temporário e acessar sua conta sem senha.')}
                 </Text>
 
                 {/* Campo E-mail */}
                 <View style={styles.fieldGroup}>
                   <Text style={[styles.label, { color: colors.foreground }]}>
-                    E-mail cadastrado
+                    {tr('E-mail cadastrado')}
                   </Text>
                   <View
                     style={[
@@ -480,8 +482,8 @@ export default function ForgotPasswordScreen() {
                       <>
                         <Text style={styles.submitBtnText}>
                           {method === 'password_reset'
-                            ? 'Enviar código de redefinição'
-                            : 'Enviar código de acesso'}
+                            ? tr('Enviar código de redefinição')
+                            : tr('Enviar código de acesso')}
                         </Text>
                         <ArrowRight size={17} color="#ffffff" />
                       </>
@@ -493,7 +495,7 @@ export default function ForgotPasswordScreen() {
                     <View style={styles.fieldGroup}>
                       <View style={styles.labelRow}>
                         <Text style={[styles.label, { color: colors.foreground }]}>
-                          Código de verificação (6 dígitos)
+                          {tr('Código de verificação (6 dígitos)')}
                         </Text>
                         <TouchableOpacity
                           onPress={handleSendRecovery}
@@ -510,8 +512,8 @@ export default function ForgotPasswordScreen() {
                             }}
                           >
                             {resendCooldown > 0
-                              ? `Reenviar (${resendCooldown}s)`
-                              : 'Reenviar código'}
+                              ? `${tr('Reenviar código')} (${resendCooldown}s)`
+                              : tr('Reenviar código')}
                           </Text>
                         </TouchableOpacity>
                       </View>
@@ -550,7 +552,7 @@ export default function ForgotPasswordScreen() {
                       <>
                         <View style={styles.fieldGroup}>
                           <Text style={[styles.label, { color: colors.foreground }]}>
-                            Nova Senha
+                            {tr('Nova Senha')}
                           </Text>
                           <View
                             style={[
@@ -564,7 +566,7 @@ export default function ForgotPasswordScreen() {
                             <Lock size={17} color={colors.mutedForeground} />
                             <TextInput
                               secureTextEntry={!showPassword}
-                              placeholder="Mínimo de 6 caracteres"
+                              placeholder={tr('Mínimo de 6 caracteres')}
                               placeholderTextColor={colors.mutedForeground}
                               value={newPassword}
                               onChangeText={setNewPassword}
@@ -587,7 +589,7 @@ export default function ForgotPasswordScreen() {
 
                         <View style={styles.fieldGroup}>
                           <Text style={[styles.label, { color: colors.foreground }]}>
-                            Confirmar Nova Senha
+                            {tr('Confirmar Nova Senha')}
                           </Text>
                           <View
                             style={[
@@ -601,7 +603,7 @@ export default function ForgotPasswordScreen() {
                             <Lock size={17} color={colors.mutedForeground} />
                             <TextInput
                               secureTextEntry={!showConfirmPassword}
-                              placeholder="Repita a nova senha"
+                              placeholder={tr('Repita a nova senha')}
                               placeholderTextColor={colors.mutedForeground}
                               value={confirmPassword}
                               onChangeText={setConfirmPassword}
@@ -645,8 +647,8 @@ export default function ForgotPasswordScreen() {
                         <>
                           <Text style={styles.submitBtnText}>
                             {method === 'password_reset'
-                              ? 'Redefinir Senha e Entrar'
-                              : 'Confirmar Código e Entrar'}
+                              ? tr('Redefinir Senha e Entrar')
+                              : tr('Confirmar Código e Entrar')}
                           </Text>
                           <ArrowRight size={17} color="#ffffff" />
                         </>

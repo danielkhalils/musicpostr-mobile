@@ -14,6 +14,7 @@ import { Users } from 'lucide-react-native';
 import { PageHeader } from '@/components/PageHeader';
 import { FeedPostCard } from '@/components/FeedPostCard';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { useAuth } from '@/context/AuthContext';
 import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
 import { safeGoBack } from '@/utils/navigation';
@@ -37,6 +38,7 @@ export default function AlbumFriendReviewsScreen() {
   }>();
 
   const { colors } = useAppTheme();
+  const { t, tr } = useSettings();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
   const { mode: cardMode } = useActivityCardMode();
@@ -267,10 +269,10 @@ export default function AlbumFriendReviewsScreen() {
             >
               <Users size={34} color={colors.mutedForeground} />
               <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-                Nenhuma avaliação de amigos ainda
+                {tr('Nenhuma avaliação de amigos ainda')}
               </Text>
               <Text style={[styles.emptySub, { color: colors.mutedForeground }]}>
-                Quando seus amigos avaliarem &ldquo;{albumTitle}&rdquo;, todas as avaliações deles aparecerão aqui.
+                {t('album.noFriendsRated')}
               </Text>
             </View>
           )

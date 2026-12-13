@@ -30,6 +30,8 @@ import { PageHeader } from '@/components/PageHeader';
 import { RecordLabelLogo } from '@/components/RecordLabelLogo';
 import { useAuth } from '@/context/AuthContext';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
+import { useTranslatedText } from '@/hooks/use-translated-text';
 import {
   getFollowedArtistIdsFromSupabase,
   getRecordLabelDetails,
@@ -45,6 +47,7 @@ export default function RecordLabelDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const { colors } = useAppTheme();
+  const { t, tr } = useSettings();
   const { user } = useAuth();
 
   const [details, setDetails] = useState<RecordLabelFullDetails | null>(null);
@@ -117,6 +120,9 @@ export default function RecordLabelDetailScreen() {
     await toggleFollowArtistInSupabase(user.id, artist, isFollowing);
   };
 
+  const translatedLabelBio = useTranslatedText(details?.bio);
+  const translatedLabelDesc = useTranslatedText(details?.desc);
+
   if (isLoading || !details) {
     return (
       <View
@@ -160,10 +166,10 @@ export default function RecordLabelDetailScreen() {
       }}
     >
       <PageHeader
-        title="Gravadora Oficial"
-        subtitle="Catálogo, história e elenco de artistas vinculados ao selo."
+        title={t('label.title')}
+        subtitle={details.name}
         onBack={() => safeGoBack('/(tabs)/artists')}
-        backLabel="Voltar"
+        backLabel={t('common.back')}
       />
 
       {/* Hero Card da Gravadora com Logo Oficial */}
@@ -196,7 +202,7 @@ export default function RecordLabelDetailScreen() {
               style={[styles.labelSubtitle, { color: colors.mutedForeground }]}
               numberOfLines={2}
             >
-              {details.desc}
+              {translatedLabelDesc || details.desc}
             </Text>
           </View>
         </View>
@@ -212,7 +218,7 @@ export default function RecordLabelDetailScreen() {
             <Calendar size={14} color={colors.primary} />
             <View style={{ flex: 1 }}>
               <Text style={[styles.factLabel, { color: colors.mutedForeground }]}>
-                Fundação
+                {tr('Fundação')}
               </Text>
               <Text
                 style={[styles.factValue, { color: colors.foreground }]}
@@ -232,7 +238,7 @@ export default function RecordLabelDetailScreen() {
             <MapPin size={14} color={colors.amber} />
             <View style={{ flex: 1 }}>
               <Text style={[styles.factLabel, { color: colors.mutedForeground }]}>
-                Sede Principal
+                {tr('Sede Principal')}
               </Text>
               <Text
                 style={[styles.factValue, { color: colors.foreground }]}
@@ -252,7 +258,7 @@ export default function RecordLabelDetailScreen() {
             <Building2 size={14} color={colors.emerald} />
             <View style={{ flex: 1 }}>
               <Text style={[styles.factLabel, { color: colors.mutedForeground }]}>
-                Grupo / Distribuição
+                {tr('Grupo / Distribuição')}
               </Text>
               <Text
                 style={[styles.factValue, { color: colors.foreground }]}
@@ -272,7 +278,7 @@ export default function RecordLabelDetailScreen() {
             <Users size={14} color="#38bdf8" />
             <View style={{ flex: 1 }}>
               <Text style={[styles.factLabel, { color: colors.mutedForeground }]}>
-                Artistas Vinculados
+                {tr('Artistas Vinculados')}
               </Text>
               <Text
                 style={[styles.factValue, { color: colors.foreground }]}
@@ -289,11 +295,11 @@ export default function RecordLabelDetailScreen() {
           <View style={styles.aboutHeaderRow}>
             <Info size={14} color={colors.primary} />
             <Text style={[styles.aboutTitle, { color: colors.foreground }]}>
-              Sobre {details.name}
+              {t('label.about')}
             </Text>
           </View>
           <Text style={[styles.aboutBio, { color: colors.mutedForeground }]}>
-            {details.bio}
+            {translatedLabelBio || details.bio || t('label.noDescription')}
           </Text>
         </View>
 
@@ -326,7 +332,7 @@ export default function RecordLabelDetailScreen() {
         <View style={styles.sectionHeaderRow}>
           <Users size={18} color={colors.primary} />
           <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-            Artistas Vinculados ({filteredArtists.length})
+            {t('label.artists')} ({filteredArtists.length})
           </Text>
         </View>
 
@@ -341,7 +347,7 @@ export default function RecordLabelDetailScreen() {
           <TextInput
             value={artistQuery}
             onChangeText={setArtistQuery}
-            placeholder={`Filtrar artistas em ${details.name}...`}
+            placeholder={tr(`Filtrar artistas em ${details.name}...`)}
             placeholderTextColor={colors.mutedForeground}
             style={[styles.searchInput, { color: colors.foreground }]}
           />
@@ -360,7 +366,7 @@ export default function RecordLabelDetailScreen() {
             ]}
           >
             <Text style={{ fontSize: 13, color: colors.mutedForeground }}>
-              Nenhum artista encontrado com &ldquo;{artistQuery}&rdquo;.
+              {t('search.noResults')} (&ldquo;{artistQuery}&rdquo;)
             </Text>
           </View>
         ) : (
@@ -407,7 +413,7 @@ export default function RecordLabelDetailScreen() {
                       style={[styles.artistMeta, { color: colors.primary }]}
                       numberOfLines={1}
                     >
-                      {artist.genre || 'Artista'}
+                      {tr(artist.genre || 'Artista')}
                     </Text>
 
                     <View style={styles.artistSubMetaRow}>
@@ -434,8 +440,8 @@ export default function RecordLabelDetailScreen() {
                         >
                           {artist.country ? '• ' : ''}
                           {artist.nbFans >= 1000
-                            ? `${(artist.nbFans / 1000).toFixed(1)}k fãs`
-                            : `${artist.nbFans} fãs`}
+                            ? tr(`${(artist.nbFans / 1000).toFixed(1)}k fãs`)
+                            : tr(`${artist.nbFans} fãs`)}
                         </Text>
                       )}
                     </View>
@@ -468,7 +474,7 @@ export default function RecordLabelDetailScreen() {
                         color: isFollowing ? colors.foreground : '#fff',
                       }}
                     >
-                      {isFollowing ? 'Seguindo' : 'Seguir'}
+                      {isFollowing ? tr('Seguindo') : tr('Seguir')}
                     </Text>
                   </TouchableOpacity>
 
@@ -486,7 +492,7 @@ export default function RecordLabelDetailScreen() {
           <View style={styles.sectionHeaderRow}>
             <Disc size={18} color={colors.amber} />
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-              Lançamentos do Selo ({details.albums.length})
+              {tr(`Lançamentos do Selo (${details.albums.length})`)}
             </Text>
           </View>
 

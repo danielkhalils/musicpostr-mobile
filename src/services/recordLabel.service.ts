@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { mapDbAlbumToCatalog, mapDbArtistToCatalog } from './catalog.service';
+import { mapDbAlbumToCatalog, mapDbArtistToCatalog } from './catalogMappers';
 import { type CatalogAlbum, type CatalogArtist } from './musicBrainz.service';
 
 export interface LiveRecordLabelInfo {

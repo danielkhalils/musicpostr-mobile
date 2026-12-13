@@ -11,6 +11,7 @@ import { captureRef } from 'react-native-view-shot';
 import * as Sharing from 'expo-sharing';
 import { CoverImage } from './CoverImage';
 import { formatRating } from '../utils/rating';
+import { useSettings } from '@/context/SettingsContext';
 
 interface ShareableReviewCardProps {
   albumTitle: string;
@@ -31,6 +32,7 @@ export function ShareableReviewCard({
 }: ShareableReviewCardProps) {
   const cardRef = useRef<ComponentRef<typeof View>>(null);
   const [isExporting, setIsExporting] = useState(false);
+  const { tr } = useSettings();
 
   const formattedRating = formatRating(rating);
 
@@ -50,7 +52,7 @@ export function ShareableReviewCard({
         // Abre o menu nativo do sistema (Instagram, WhatsApp, X/Twitter, etc.) com a imagem gerada
         await Sharing.shareAsync(uri, {
           mimeType: 'image/png',
-          dialogTitle: 'Compartilhar card do Musicpostr',
+          dialogTitle: tr('Compartilhar card do Musicpostr'),
         });
       } else {
         await Share.share({
@@ -93,7 +95,7 @@ export function ShareableReviewCard({
       >
         {isExporting && <ActivityIndicator size="small" color="#ffffff" />}
         <Text style={styles.shareBtnText}>
-          {isExporting ? 'Gerando card...' : 'Compartilhar Card'}
+          {isExporting ? tr('Gerando card...') : tr('Compartilhar Card')}
         </Text>
       </TouchableOpacity>
     </View>

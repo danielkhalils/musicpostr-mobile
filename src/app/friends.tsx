@@ -24,6 +24,7 @@ import {
 import { safeGoBack } from '@/utils/navigation';
 import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { useAuth } from '@/context/AuthContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PageHeader } from '@/components/PageHeader';
@@ -51,6 +52,7 @@ export default function FriendsScreen() {
   const { username } = useLocalSearchParams<{ username?: string }>();
   const isVisiting = Boolean(username);
   const { colors } = useAppTheme();
+  const { t, tr } = useSettings();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
 
@@ -202,10 +204,10 @@ export default function FriendsScreen() {
         }}
       >
         <PageHeader
-          title={isVisiting ? `Amigos de @${username}` : 'Amigos'}
-          subtitle="Críticos e entusiastas musicais conectados."
+          title={isVisiting ? `${t('friends.title')} (@${username})` : t('friends.title')}
+          subtitle={t('friends.subtitle')}
           onBack={() => safeGoBack('/(tabs)/profile')}
-          backLabel="Voltar ao Perfil"
+          backLabel={t('settings.backToProfile')}
         />
 
         {!isVisiting && pendingRequests.length > 0 && (
@@ -217,7 +219,7 @@ export default function FriendsScreen() {
                 color: colors.foreground,
               }}
             >
-              Solicitações pendentes ({pendingRequests.length})
+              {tr(`Solicitações pendentes (${pendingRequests.length})`)}
             </Text>
             {pendingRequests.map((req) => {
               const isBusy = processingRequesterId === req.requesterId;
@@ -318,8 +320,8 @@ export default function FriendsScreen() {
                 }}
               >
                 {isVisiting
-                  ? `@${username} ainda não adicionou amigos`
-                  : 'Você ainda não tem amigos conectados'}
+                  ? tr(`@${username} ainda não adicionou amigos`)
+                  : tr('Você ainda não tem amigos conectados')}
               </Text>
               <Text
                 style={{
@@ -328,7 +330,7 @@ export default function FriendsScreen() {
                   textAlign: 'center',
                 }}
               >
-                Explore perfis na aba Comunidades e toque em Adicionar amigo para acompanhar as avaliações deles na tela inicial.
+                {tr('Explore perfis na aba Comunidades e toque em Adicionar amigo para acompanhar as avaliações deles na tela inicial.')}
               </Text>
             </View>
           ) : (
@@ -371,8 +373,8 @@ export default function FriendsScreen() {
                   }}
                 >
                   {friend.reviewsCount === 1
-                    ? '1 avaliação publicada'
-                    : `${friend.reviewsCount} avaliações publicadas`}
+                    ? tr('1 avaliação publicada')
+                    : tr(`${friend.reviewsCount} avaliações publicadas`)}
                 </Text>
               </View>
               <TouchableOpacity
@@ -392,7 +394,7 @@ export default function FriendsScreen() {
                     color: colors.foreground,
                   }}
                 >
-                  Ver Perfil
+                  {tr('Ver Perfil')}
                 </Text>
               </TouchableOpacity>
               {!isVisiting && user && (
@@ -463,7 +465,7 @@ export default function FriendsScreen() {
               >
                 <User size={16} color={colors.primary} />
                 <Text style={[styles.optionLabel, { color: colors.foreground }]}>
-                  Ver perfil
+                  {tr('Ver perfil')}
                 </Text>
               </TouchableOpacity>
 
@@ -481,7 +483,7 @@ export default function FriendsScreen() {
                   <VolumeX size={16} color={colors.mutedForeground} />
                 )}
                 <Text style={[styles.optionLabel, { color: colors.foreground }]}>
-                  {isMuted ? 'Reativar usuário' : 'Silenciar usuário'}
+                  {isMuted ? tr('Reativar usuário') : tr('Silenciar usuário')}
                 </Text>
               </TouchableOpacity>
 
@@ -495,7 +497,7 @@ export default function FriendsScreen() {
               >
                 <UserMinus size={16} color={colors.destructive} />
                 <Text style={[styles.optionLabel, { color: colors.destructive }]}>
-                  Remover amigo
+                  {tr('Remover amigo')}
                 </Text>
               </TouchableOpacity>
 
@@ -509,7 +511,7 @@ export default function FriendsScreen() {
               >
                 <Ban size={16} color={colors.destructive} />
                 <Text style={[styles.optionLabel, { color: colors.destructive }]}>
-                  Bloquear usuário
+                  {tr('Bloquear usuário')}
                 </Text>
               </TouchableOpacity>
             </View>

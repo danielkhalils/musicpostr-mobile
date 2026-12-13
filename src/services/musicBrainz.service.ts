@@ -1648,6 +1648,7 @@ export interface MusicBrainzArtistDetails {
   disambiguation: string;
   wikipediaUrl?: string;
   wikidataId?: string;
+  officialWebsite?: string;
   albums: CatalogAlbum[];
   epsAndSingles: CatalogAlbum[];
 }
@@ -1898,7 +1899,7 @@ export async function fetchArtistDetailsFromMusicBrainz(
     try {
       const [artRes, albRes] = await Promise.all([
         fetch(`https://api.deezer.com/artist/${encodeURIComponent(dzId)}`),
-        fetch(`https://api.deezer.com/artist/${encodeURIComponent(dzId)}/albums?limit=40`),
+        fetch(`https://api.deezer.com/artist/${encodeURIComponent(dzId)}/albums?limit=100`),
       ]);
       if (artRes.ok) {
         const art = await artRes.json();
@@ -1906,7 +1907,13 @@ export async function fetchArtistDetailsFromMusicBrainz(
           const albJson = albRes.ok ? await albRes.json() : { data: [] };
           const rawAlbs: any[] = Array.isArray(albJson?.data) ? albJson.data : [];
           const mappedAlbs: CatalogAlbum[] = rawAlbs
-            .filter((a) => a && a.id && a.title && (a.record_type === 'album' || a.record_type === 'ep'))
+            .filter(
+              (a) =>
+                a &&
+                a.id &&
+                a.title &&
+                (a.record_type === 'album' || a.record_type === 'ep' || a.record_type === 'single')
+            )
             .map((a) => {
               const alb: CatalogAlbum = {
                 id: `dz-album-${a.id}`,
@@ -1967,7 +1974,9 @@ export async function fetchArtistDetailsFromMusicBrainz(
           }
 
           const officialAlbums = mappedAlbs.filter((a) => a.record_type === 'album');
-          const officialEps = mappedAlbs.filter((a) => a.record_type === 'ep');
+          const officialEpsAndSingles = mappedAlbs.filter(
+            (a) => a.record_type === 'ep' || a.record_type === 'single'
+          );
           const dzLabel = await fetchOfficialArtistLabelFromDeezer(String(art.name || ''));
 
           return {
@@ -1978,12 +1987,12 @@ export async function fetchArtistDetailsFromMusicBrainz(
             country: normalizeCountryName(enrichedCountry, ''),
             label: dzLabel || undefined,
             activeYears:
-              deriveAnnualActivePeriod(null, undefined, [...officialAlbums, ...officialEps]) ||
+              deriveAnnualActivePeriod(null, undefined, [...officialAlbums, ...officialEpsAndSingles]) ||
               enrichedActiveYears,
             type: enrichedType,
             disambiguation: enrichedDisambiguation,
             albums: officialAlbums,
-            epsAndSingles: officialEps,
+            epsAndSingles: officialEpsAndSingles,
           };
         }
       }
@@ -2034,11 +2043,14 @@ export async function fetchArtistDetailsFromMusicBrainz(
 
   let wikipediaUrl: string | undefined;
   let wikidataId: string | undefined;
+  let officialWebsite: string | undefined;
   const relations: any[] = Array.isArray(artistData.relations) ? artistData.relations : [];
   for (const rel of relations) {
     const resource = String(rel?.url?.resource || '');
     if (!resource) continue;
-    if (rel.type === 'wikipedia' || resource.includes('wikipedia.org/wiki/')) {
+    if (rel.type === 'official homepage' && /^https?:\/\//i.test(resource)) {
+      if (!officialWebsite) officialWebsite = resource;
+    } else if (rel.type === 'wikipedia' || resource.includes('wikipedia.org/wiki/')) {
       if (!wikipediaUrl || resource.includes('pt.wikipedia.org')) {
         wikipediaUrl = resource;
       }
@@ -2051,13 +2063,22 @@ export async function fetchArtistDetailsFromMusicBrainz(
   let releaseGroups: any[] = artistData['release-groups'] || [];
 
   // O endpoint artist?inc=release-groups retorna no máximo 25 itens.
-  // Se atingiu o limite, busca a discografia completa (até 100 itens).
+  // Busca a discografia completa (álbuns, EPs e singles oficiais, paginando até 200 itens).
   if (releaseGroups.length >= 25) {
     const fullRgData = await mbFetchJson(
-      `release-group?artist=${artistId}&limit=100&fmt=json`
+      `release-group?artist=${artistId}&limit=100&offset=0&fmt=json`
     );
-    if (fullRgData && Array.isArray(fullRgData['release-groups']) && fullRgData['release-groups'].length > releaseGroups.length) {
+    if (fullRgData && Array.isArray(fullRgData['release-groups'])) {
       releaseGroups = fullRgData['release-groups'];
+      const totalCount = Number(fullRgData['release-group-count'] || 0);
+      if (totalCount > 100) {
+        const page2 = await mbFetchJson(
+          `release-group?artist=${artistId}&limit=100&offset=100&fmt=json`
+        );
+        if (page2 && Array.isArray(page2['release-groups'])) {
+          releaseGroups = [...releaseGroups, ...page2['release-groups']];
+        }
+      }
     }
   }
 
@@ -2068,8 +2089,8 @@ export async function fetchArtistDetailsFromMusicBrainz(
       : [];
     const primaryType = String(rg['primary-type'] || '').toLowerCase();
 
-    // Mantém apenas álbuns oficiais e EPs oficiais (sem compilações, ao vivo, remixes, bootlegs, etc.)
-    if (primaryType !== 'album' && primaryType !== 'ep') {
+    // Mantém todas as obras oficiais: álbuns, EPs e singles (sem compilações, ao vivo, remixes, bootlegs)
+    if (primaryType !== 'album' && primaryType !== 'ep' && primaryType !== 'single') {
       continue;
     }
     if (secondaryTypes.length > 0) {
@@ -2102,7 +2123,9 @@ export async function fetchArtistDetailsFromMusicBrainz(
     .sort((a, b) => String(b.release_date || '').localeCompare(String(a.release_date || '')));
 
   const albums = allReleases.filter((item) => item.record_type === 'album');
-  const epsAndSingles = allReleases.filter((item) => item.record_type === 'ep');
+  const epsAndSingles = allReleases.filter(
+    (item) => item.record_type === 'ep' || item.record_type === 'single'
+  );
 
   const bannerUrl =
     albums[0]?.cover_xl ||
@@ -2127,6 +2150,7 @@ export async function fetchArtistDetailsFromMusicBrainz(
     disambiguation,
     wikipediaUrl,
     wikidataId,
+    officialWebsite,
     albums,
     epsAndSingles,
   };

@@ -11,6 +11,7 @@ import {
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { safeGoBack } from '@/utils/navigation';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { useAuth } from '@/context/AuthContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Star, UserCheck } from 'lucide-react-native';
@@ -35,6 +36,7 @@ export default function IdolsScreen() {
   const { username } = useLocalSearchParams<{ username?: string }>();
   const isVisiting = Boolean(username);
   const { colors } = useAppTheme();
+  const { t, tr } = useSettings();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
 
@@ -145,10 +147,10 @@ export default function IdolsScreen() {
         showsVerticalScrollIndicator={false}
       >
         <PageHeader
-          title={isVisiting ? `Ídolos de @${username}` : 'Ídolos e Superfã'}
-          subtitle="Artistas que você acompanha de perto e aqueles dos quais você é superfã."
+          title={isVisiting ? `${t('idols.title')} (@${username})` : t('idols.title')}
+          subtitle={t('idols.subtitle')}
           onBack={() => safeGoBack('/(tabs)/profile')}
-          backLabel="Voltar ao Perfil"
+          backLabel={t('settings.backToProfile')}
         />
 
         {isLoading && artists.length === 0 ? (
@@ -164,10 +166,10 @@ export default function IdolsScreen() {
           >
             <UserCheck size={36} color={colors.mutedForeground} />
             <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-              Nenhum artista seguido ainda
+              {tr('Nenhum artista seguido ainda')}
             </Text>
             <Text style={[styles.emptySubtitle, { color: colors.mutedForeground }]}>
-              Siga seus artistas favoritos ou torne-se superfã para vê-los aqui.
+              {tr('Siga seus artistas favoritos ou torne-se superfã para vê-los aqui.')}
             </Text>
           </View>
         ) : (
@@ -185,7 +187,7 @@ export default function IdolsScreen() {
                     <Star size={14} color="#f59e0b" fill="#f59e0b" />
                   </View>
                   <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-                    Superfã
+                    {tr('Superfã')}
                   </Text>
                   <Text style={[styles.sectionCount, { color: '#f59e0b' }]}>
                     {superfans.length}
@@ -211,7 +213,7 @@ export default function IdolsScreen() {
                     <UserCheck size={14} color="#a855f7" />
                   </View>
                   <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-                    Ídolos
+                    {tr('Ídolos')}
                   </Text>
                   <Text
                     style={[styles.sectionCount, { color: colors.mutedForeground }]}

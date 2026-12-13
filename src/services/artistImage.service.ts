@@ -243,13 +243,19 @@ export async function fetchDeezerArtistAlbums(
       const profile = await resolveDeezerArtistProfile(artistName);
       if (!profile?.id) return [];
 
-      const res = await fetchWithTimeout(
-        `https://api.deezer.com/artist/${profile.id}/albums?limit=100`,
-        7500
-      );
-      if (!res || !res.ok) return [];
-      const json = await res.json();
-      const rawList: any[] = Array.isArray(json?.data) ? json.data : [];
+      const rawList: any[] = [];
+      for (let page = 0; page < 3; page++) {
+        const index = page * 100;
+        const res = await fetchWithTimeout(
+          `https://api.deezer.com/artist/${profile.id}/albums?limit=100&index=${index}`,
+          7500
+        );
+        if (!res || !res.ok) break;
+        const json = await res.json();
+        const batch: any[] = Array.isArray(json?.data) ? json.data : [];
+        rawList.push(...batch);
+        if (batch.length < 100 || !json?.next) break;
+      }
 
       const items: DeezerAlbumCover[] = [];
       for (const alb of rawList) {
@@ -327,4 +333,216 @@ export function matchDeezerCover(
     return index.base.get(baseKey)!;
   }
   return null;
+}
+
+export interface OfficialArtistFacts {
+  label?: string;
+  country?: string;
+  activeYears?: string;
+  officialWebsite?: string;
+  wikidataId?: string;
+}
+
+const officialFactsCache = new Map<string, OfficialArtistFacts | null>();
+const inflightOfficialFacts = new Map<string, Promise<OfficialArtistFacts | null>>();
+
+const WIKIDATA_HEADERS = {
+  Accept: 'application/json',
+  'User-Agent': 'MusicpostrMobile/1.0 (https://musicpostr.app)',
+};
+
+/**
+ * Formata estritamente o período ativo mantendo SOMENTE o ano de início e o ano final (ou "Presente").
+ * Exemplos: "2006 – Presente", "1993 – 2021".
+ */
+export function formatStrictActiveYears(raw?: string | null): string {
+  if (!raw) return '';
+  const text = String(raw).trim();
+  if (!text) return '';
+
+  const years = text.match(/\b(18\d{2}|19\d{2}|20\d{2})\b/g);
+  if (!years || years.length === 0) return '';
+
+  const startYear = years[0];
+  const mentionsPresent = /present|presente|atual|hoje|now|current/i.test(text);
+  if (years.length >= 2 && !mentionsPresent) {
+    const endYear = years[years.length - 1];
+    if (Number(endYear) >= Number(startYear)) {
+      return `${startYear} – ${endYear}`;
+    }
+  }
+  return `${startYear} – Presente`;
+}
+
+function extractYearFromWikidataClaim(claims: any[] | undefined): number | null {
+  if (!Array.isArray(claims)) return null;
+  let best: number | null = null;
+  for (const c of claims) {
+    const t = String(c?.mainsnak?.datavalue?.value?.time || '');
+    const m = t.match(/([12]\d{3})/);
+    if (m) {
+      const y = Number(m[1]);
+      if (y >= 1850 && y <= new Date().getFullYear() + 1) {
+        best = best === null ? y : Math.min(best, y);
+      }
+    }
+  }
+  return best;
+}
+
+function extractLatestYearFromWikidataClaim(claims: any[] | undefined): number | null {
+  if (!Array.isArray(claims)) return null;
+  let best: number | null = null;
+  for (const c of claims) {
+    const t = String(c?.mainsnak?.datavalue?.value?.time || '');
+    const m = t.match(/([12]\d{3})/);
+    if (m) {
+      const y = Number(m[1]);
+      if (y >= 1850 && y <= new Date().getFullYear() + 1) {
+        best = best === null ? y : Math.max(best, y);
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Busca informações oficiais atualizadas do artista diretamente no Wikidata
+ * (Gravadora P264, País P495/P27, Período Ativo P2031/P571..P2032/P576/P570 e Site Oficial P856).
+ */
+export async function fetchOfficialArtistFacts(
+  artistName: string,
+  knownWikidataId?: string
+): Promise<OfficialArtistFacts | null> {
+  const cleanName = (artistName || '').trim();
+  if (!cleanName && !knownWikidataId) return null;
+
+  const cacheKey = `${cleanName.toLowerCase()}::${knownWikidataId || ''}`;
+  if (officialFactsCache.has(cacheKey)) {
+    return officialFactsCache.get(cacheKey) ?? null;
+  }
+  const pending = inflightOfficialFacts.get(cacheKey);
+  if (pending) return pending;
+
+  const task = (async (): Promise<OfficialArtistFacts | null> => {
+    try {
+      let qid = knownWikidataId?.trim() || '';
+      if (!qid) {
+        const searchRes = await fetch(
+          `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(
+            cleanName
+          )}&language=en&limit=6&format=json&origin=*`,
+          { headers: WIKIDATA_HEADERS }
+        );
+        if (searchRes.ok) {
+          const searchJson = await searchRes.json();
+          const list: any[] = Array.isArray(searchJson?.search) ? searchJson.search : [];
+          const musicHit =
+            list.find((c) =>
+              /singer|musician|rapper|band|group|artist|songwriter|vocalist|producer|duo|dj|cantor|banda/i.test(
+                String(c?.description || '')
+              )
+            ) || list[0];
+          if (musicHit?.id) qid = String(musicHit.id);
+        }
+      }
+      if (!qid) {
+        officialFactsCache.set(cacheKey, null);
+        return null;
+      }
+
+      const entRes = await fetch(
+        `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(
+          qid
+        )}&props=claims&format=json&origin=*`,
+        { headers: WIKIDATA_HEADERS }
+      );
+      if (!entRes.ok) return null;
+      const entJson = await entRes.json();
+      const entity = entJson?.entities?.[qid];
+      const claims = entity?.claims;
+      if (!claims) return null;
+
+      // 1. Site oficial (P856) - prefere o statement com rank 'preferred' ou o mais recente
+      const websiteClaims: any[] = Array.isArray(claims.P856) ? claims.P856 : [];
+      const preferredWeb =
+        websiteClaims.find((c) => c?.rank === 'preferred') ||
+        websiteClaims[websiteClaims.length - 1] ||
+        websiteClaims[0];
+      const rawWebsite = preferredWeb?.mainsnak?.datavalue?.value;
+      const officialWebsite =
+        typeof rawWebsite === 'string' && /^https?:\/\//i.test(rawWebsite.trim())
+          ? rawWebsite.trim()
+          : undefined;
+
+      // 2. Período ativo (somente anos: início e fim ou Presente)
+      const startYear =
+        extractYearFromWikidataClaim(claims.P2031) ||
+        extractYearFromWikidataClaim(claims.P571);
+      const endYear =
+        extractLatestYearFromWikidataClaim(claims.P2032) ||
+        extractLatestYearFromWikidataClaim(claims.P576) ||
+        extractLatestYearFromWikidataClaim(claims.P570);
+      const activeYears = startYear
+        ? endYear && endYear >= startYear
+          ? `${startYear} – ${endYear}`
+          : `${startYear} – Presente`
+        : undefined;
+
+      // 3. País (P495 country of origin -> P27 citizenship) e Gravadora (P264 - prioriza preferred / sem end time P582)
+      const countryQid =
+        claims.P495?.[0]?.mainsnak?.datavalue?.value?.id ||
+        claims.P27?.[0]?.mainsnak?.datavalue?.value?.id ||
+        '';
+
+      const labelClaims: any[] = Array.isArray(claims.P264) ? claims.P264 : [];
+      const currentLabelClaim =
+        labelClaims.find((c) => c?.rank === 'preferred') ||
+        [...labelClaims].reverse().find((c) => !c?.qualifiers?.P582) ||
+        labelClaims[labelClaims.length - 1];
+      const labelQid = currentLabelClaim?.mainsnak?.datavalue?.value?.id || '';
+
+      const qidsToResolve = [countryQid, labelQid].filter(Boolean);
+      let country: string | undefined;
+      let label: string | undefined;
+
+      if (qidsToResolve.length > 0) {
+        const lblRes = await fetch(
+          `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(
+            qidsToResolve.join('|')
+          )}&props=labels&languages=pt|pt-br|en&format=json&origin=*`,
+          { headers: WIKIDATA_HEADERS }
+        );
+        if (lblRes.ok) {
+          const lblJson = await lblRes.json();
+          const ents = lblJson?.entities || {};
+          if (countryQid && ents[countryQid]?.labels) {
+            const cl = ents[countryQid].labels;
+            country = cl?.pt?.value || cl?.['pt-br']?.value || cl?.en?.value || undefined;
+          }
+          if (labelQid && ents[labelQid]?.labels) {
+            const ll = ents[labelQid].labels;
+            label = ll?.en?.value || ll?.pt?.value || ll?.['pt-br']?.value || undefined;
+          }
+        }
+      }
+
+      const result: OfficialArtistFacts = {
+        label,
+        country,
+        activeYears,
+        officialWebsite,
+        wikidataId: qid,
+      };
+      officialFactsCache.set(cacheKey, result);
+      return result;
+    } catch {
+      return null;
+    } finally {
+      inflightOfficialFacts.delete(cacheKey);
+    }
+  })();
+
+  inflightOfficialFacts.set(cacheKey, task);
+  return task;
 }

@@ -1,5 +1,6 @@
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { HeaderVisibilityProvider } from '@/context/HeaderVisibilityContext';
+import { SettingsProvider, useSettings } from '@/context/SettingsContext';
 import { AppThemeProvider, useAppTheme } from '@/context/ThemeContext';
 import { router, Stack, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
@@ -21,6 +22,7 @@ SplashScreen.preventAutoHideAsync().catch(() => { });
 function RootNavigator() {
   const { colors, isDark } = useAppTheme();
   const { isLoading, session, user } = useAuth();
+  const { settings } = useSettings();
   const segments = useSegments();
   const isAuthenticated = Boolean(session && user);
 
@@ -72,13 +74,14 @@ function RootNavigator() {
         screenOptions={{
           headerShown: false,
           contentStyle: { backgroundColor: colors.background },
-          animation: 'slide_from_right',
-          animationDuration: 220,
+          animation: settings.reduceMotion ? 'none' : 'slide_from_right',
+          animationDuration: settings.reduceMotion ? 0 : 220,
           gestureEnabled: true,
         }}
       >
-        <Stack.Protected guard={isAuthenticated} redirectTo="/login">
+        <Stack.Protected guard={isAuthenticated} redirectTo="login">
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="notifications" options={{ headerShown: false }} />
           <Stack.Screen name="album/[id]" options={{ headerShown: false }} />
           <Stack.Screen name="album-reviews/[id]" options={{ headerShown: false }} />
           <Stack.Screen name="community/[albumId]" options={{ headerShown: false }} />
@@ -95,7 +98,7 @@ function RootNavigator() {
           <Stack.Screen name="user/[username]" options={{ headerShown: false }} />
         </Stack.Protected>
 
-        <Stack.Protected guard={!isAuthenticated} redirectTo="/(tabs)">
+        <Stack.Protected guard={!isAuthenticated} redirectTo="(tabs)">
           <Stack.Screen
             name="login"
             options={{
@@ -145,7 +148,9 @@ export default function RootLayout() {
     <AppThemeProvider>
       <HeaderVisibilityProvider>
         <AuthProvider>
-          <RootNavigator />
+          <SettingsProvider>
+            <RootNavigator />
+          </SettingsProvider>
         </AuthProvider>
       </HeaderVisibilityProvider>
     </AppThemeProvider>

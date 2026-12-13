@@ -25,15 +25,26 @@ import {
   Eye,
   EyeOff,
   AlertCircle,
+  ShieldCheck,
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { useKeyboardHeight } from '@/hooks/use-keyboard-height';
 import { SocialIcon } from '@/components/SocialIcon';
+import { SmoothModal } from '@/components/SmoothModal';
 import {
   signIn,
   signInWithOAuthProvider,
   signUp,
 } from '@/services/auth.service';
+import {
+  checkLoginRequiresTwoFactor,
+  recordLoginActivityAndNotify,
+  verifyLoginTwoFactorCode,
+  type TwoFactorMethod,
+} from '@/services/security.service';
+import { loadExtendedSettings } from '@/services/settings.service';
+import { supabase } from '@/services/supabase';
 import { triggerTimelineIntroOnSignup } from '@/services/musicBrainz.service';
 
 interface AuthScreenContentProps {
@@ -46,6 +57,7 @@ export function AuthScreenContent({
   onSuccessRedirect,
 }: AuthScreenContentProps) {
   const { colors, isDark } = useAppTheme();
+  const { t, tr } = useSettings();
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -135,6 +147,14 @@ export function AuthScreenContent({
   const [socialLoading, setSocialLoading] = useState<'google' | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [twoFactorChallenge, setTwoFactorChallenge] = useState<{
+    method: TwoFactorMethod;
+    factorId?: string;
+    email?: string;
+  } | null>(null);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [twoFactorVerifying, setTwoFactorVerifying] = useState(false);
+  const [twoFactorError, setTwoFactorError] = useState<string | null>(null);
 
   // Field validation
   const validateForm = (): boolean => {
@@ -189,6 +209,51 @@ export function AuthScreenContent({
     return true;
   };
 
+  const completeLoginFlow = async (loginEmail: string) => {
+    try {
+      const {
+        data: { user: authedUser },
+      } = await supabase.auth.getUser();
+      if (authedUser?.id) {
+        const extSettings = await loadExtendedSettings(authedUser.id);
+        await recordLoginActivityAndNotify({
+          userId: authedUser.id,
+          email: authedUser.email || loginEmail,
+          loginAlertsEnabled: extSettings.loginAlerts,
+          suspiciousApprovalEnabled: extSettings.suspiciousLoginApproval,
+        });
+      }
+    } catch {
+      // non-blocking
+    }
+    setSuccessBanner('Login realizado com sucesso! Bem-vindo(a) de volta.');
+    const target = onSuccessRedirect || '/(tabs)';
+    router.replace(target as any);
+  };
+
+  const handleVerifyTwoFactorLogin = async () => {
+    if (!twoFactorChallenge) return;
+    setTwoFactorError(null);
+    setTwoFactorVerifying(true);
+    const res = await verifyLoginTwoFactorCode({
+      method: twoFactorChallenge.method,
+      factorId: twoFactorChallenge.factorId,
+      email: twoFactorChallenge.email,
+      code: twoFactorCode,
+    });
+    setTwoFactorVerifying(false);
+
+    if (!res.ok) {
+      setTwoFactorError(res.error || 'Código 2FA inválido.');
+      return;
+    }
+
+    const verifiedEmail = twoFactorChallenge.email || email.trim();
+    setTwoFactorChallenge(null);
+    setTwoFactorCode('');
+    await completeLoginFlow(verifiedEmail);
+  };
+
   const handleLoginSubmit = async (loginEmail: string, loginPassword: string) => {
     try {
       await signIn({
@@ -196,11 +261,19 @@ export function AuthScreenContent({
         password: loginPassword,
       });
 
-      setSuccessBanner('Login realizado com sucesso! Bem-vindo(a) de volta.');
+      const mfaCheck = await checkLoginRequiresTwoFactor();
+      if (mfaCheck.required && mfaCheck.method) {
+        setTwoFactorCode('');
+        setTwoFactorError(null);
+        setTwoFactorChallenge({
+          method: mfaCheck.method,
+          factorId: mfaCheck.factorId,
+          email: mfaCheck.email || loginEmail,
+        });
+        return;
+      }
 
-      // Se o login der certo, redireciona para a home das abas
-      const target = onSuccessRedirect || '/(tabs)';
-      router.replace(target as any);
+      await completeLoginFlow(loginEmail);
     } catch (error: any) {
       const msg = error?.message || 'Não foi possível realizar o login.';
       setErrorMessage('Erro ao entrar: ' + msg);
@@ -364,8 +437,8 @@ export function AuthScreenContent({
               style={[styles.brandSubtitle, { color: colors.mutedForeground }]}
             >
               {isLogin
-                ? 'Conecte-se para avaliar álbuns, seguir seus ídolos e interagir com a comunidade.'
-                : 'Crie sua conta gratuita e comece sua jornada de descobertas e resenhas musicais.'}
+                ? tr('Conecte-se para avaliar álbuns, seguir seus ídolos e interagir com a comunidade.')
+                : tr('Crie sua conta gratuita e comece sua jornada de descobertas e resenhas musicais.')}
             </Text>
           </View>
 
@@ -397,7 +470,7 @@ export function AuthScreenContent({
                   { color: isLogin ? '#ffffff' : colors.mutedForeground },
                 ]}
               >
-                Entrar
+                {tr('Entrar')}
               </Text>
             </TouchableOpacity>
 
@@ -422,7 +495,7 @@ export function AuthScreenContent({
                   { color: !isLogin ? '#ffffff' : colors.mutedForeground },
                 ]}
               >
-                Cadastrar
+                {tr('Cadastrar')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -445,7 +518,7 @@ export function AuthScreenContent({
                   { color: colors.emerald, flex: 1 },
                 ]}
               >
-                {successBanner}
+                {tr(successBanner)}
               </Text>
             </View>
           )}
@@ -468,7 +541,7 @@ export function AuthScreenContent({
                   { color: colors.destructive, flex: 1 },
                 ]}
               >
-                {errorMessage}
+                {tr(errorMessage)}
               </Text>
             </View>
           )}
@@ -511,8 +584,8 @@ export function AuthScreenContent({
                     ]}
                   >
                     {isLogin
-                      ? 'Continuar com o Google'
-                      : 'Cadastrar com o Google'}
+                      ? tr('Continuar com o Google')
+                      : tr('Cadastrar com o Google')}
                   </Text>
                 </>
               )}
@@ -530,7 +603,7 @@ export function AuthScreenContent({
                 { color: colors.mutedForeground },
               ]}
             >
-              ou com seu e-mail
+              {tr('ou com seu e-mail')}
             </Text>
             <View
               style={[styles.dividerLine, { backgroundColor: colors.border }]}
@@ -553,7 +626,7 @@ export function AuthScreenContent({
                   onLayout={(e) => registerFieldLayout('name', e.nativeEvent.layout.y)}
                 >
                   <Text style={[styles.label, { color: colors.foreground }]}>
-                    Nome Completo
+                    {tr('Nome Completo')}
                   </Text>
                   <View
                     style={[
@@ -566,7 +639,7 @@ export function AuthScreenContent({
                   >
                     <User size={18} color={colors.mutedForeground} />
                     <TextInput
-                      placeholder="Ex: Ana Beatriz"
+                      placeholder={tr('Ex: Ana Beatriz')}
                       placeholderTextColor={colors.mutedForeground}
                       value={name}
                       onChangeText={setName}
@@ -583,7 +656,7 @@ export function AuthScreenContent({
                   onLayout={(e) => registerFieldLayout('username', e.nativeEvent.layout.y)}
                 >
                   <Text style={[styles.label, { color: colors.foreground }]}>
-                    Nome de Usuário (@)
+                    {tr('Nome de Usuário (@)')}
                   </Text>
                   <View
                     style={[
@@ -623,7 +696,7 @@ export function AuthScreenContent({
               onLayout={(e) => registerFieldLayout('email', e.nativeEvent.layout.y)}
             >
               <Text style={[styles.label, { color: colors.foreground }]}>
-                Endereço de E-mail
+                {tr('Endereço de E-mail')}
               </Text>
               <View
                 style={[
@@ -656,7 +729,7 @@ export function AuthScreenContent({
             >
               <View style={styles.labelRow}>
                 <Text style={[styles.label, { color: colors.foreground }]}>
-                  Senha
+                  {tr('Senha')}
                 </Text>
                 {isLogin && (
                   <TouchableOpacity
@@ -669,7 +742,7 @@ export function AuthScreenContent({
                         { color: colors.primary },
                       ]}
                     >
-                      Esqueceu a senha?
+                      {tr('Esqueceu a senha?')}
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -688,7 +761,7 @@ export function AuthScreenContent({
                 <TextInput
                   secureTextEntry={!showPassword}
                   placeholder={
-                    isLogin ? '••••••••' : 'Mínimo de 6 caracteres'
+                    isLogin ? '••••••••' : tr('Mínimo de 6 caracteres')
                   }
                   placeholderTextColor={colors.mutedForeground}
                   value={password}
@@ -718,7 +791,7 @@ export function AuthScreenContent({
                 onLayout={(e) => registerFieldLayout('confirmPassword', e.nativeEvent.layout.y)}
               >
                 <Text style={[styles.label, { color: colors.foreground }]}>
-                  Confirmar Senha
+                  {t('auth.confirmPassword')}
                 </Text>
                 <View
                   style={[
@@ -732,7 +805,7 @@ export function AuthScreenContent({
                   <Lock size={18} color={colors.mutedForeground} />
                   <TextInput
                     secureTextEntry={!showConfirmPassword}
-                    placeholder="Repita a mesma senha"
+                    placeholder={tr('Repita a mesma senha')}
                     placeholderTextColor={colors.mutedForeground}
                     value={confirmPassword}
                     onChangeText={setConfirmPassword}
@@ -785,13 +858,13 @@ export function AuthScreenContent({
                     { color: colors.mutedForeground },
                   ]}
                 >
-                  Concordo com os{' '}
+                  {tr('Concordo com os')}{' '}
                   <Text style={{ color: colors.primary, fontWeight: '700' }}>
-                    Termos de Serviço
+                    {tr('Termos de Serviço')}
                   </Text>{' '}
-                  e a{' '}
+                  &amp;{' '}
                   <Text style={{ color: colors.primary, fontWeight: '700' }}>
-                    Política de Privacidade
+                    {tr('Política de Privacidade')}
                   </Text>
                   .
                 </Text>
@@ -814,8 +887,8 @@ export function AuthScreenContent({
                 <>
                   <Text style={styles.submitBtnText}>
                     {isLogin
-                      ? 'Entrar no Musicpostr'
-                      : 'Criar Minha Conta Gratuita'}
+                      ? tr('Entrar no Musicpostr')
+                      : tr('Criar Minha Conta Gratuita')}
                   </Text>
                   <ArrowRight size={17} color="#ffffff" />
                 </>
@@ -837,9 +910,7 @@ export function AuthScreenContent({
                 { color: colors.mutedForeground },
               ]}
             >
-              {isLogin
-                ? 'Ainda não tem uma conta no Musicpostr? '
-                : 'Já possui uma conta registrada? '}
+              {isLogin ? t('auth.noAccount') : t('auth.hasAccount')}
             </Text>
             <TouchableOpacity
               onPress={() => switchMode(isLogin ? 'register' : 'login')}
@@ -851,12 +922,115 @@ export function AuthScreenContent({
                   { color: colors.primary },
                 ]}
               >
-                {isLogin ? 'Cadastre-se' : 'Faça login'}
+                {isLogin ? t('auth.signUpLink') : t('auth.signInLink')}
               </Text>
             </TouchableOpacity>
           </View>
         </View>
       </ScrollView>
+
+      {/* Modal de Verificação em Dois Fatores (2FA) no Login */}
+      <SmoothModal
+        visible={Boolean(twoFactorChallenge)}
+        variant="dialog"
+        avoidKeyboard
+        onClose={() => {
+          setTwoFactorChallenge(null);
+          void supabase.auth.signOut({ scope: 'local' });
+        }}
+      >
+        <View
+          style={{
+            width: '92%',
+            maxWidth: 400,
+            borderRadius: 22,
+            borderWidth: 1,
+            padding: 18,
+            gap: 14,
+            backgroundColor: colors.card,
+            borderColor: colors.border,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <ShieldCheck size={20} color={colors.primary} />
+            <Text style={{ fontSize: 16, fontWeight: '900', color: colors.foreground }}>
+              {t('auth.twoFactorTitle')}
+            </Text>
+          </View>
+          <Text style={{ fontSize: 12.5, color: colors.mutedForeground, lineHeight: 18 }}>
+            {twoFactorChallenge?.method === 'totp'
+              ? tr('Digite o código de 6 dígitos gerado pelo seu aplicativo autenticador:')
+              : tr(`Enviamos um código de 6 dígitos para ${twoFactorChallenge?.email}. Digite-o abaixo para continuar:`)}
+          </Text>
+          <TextInput
+            value={twoFactorCode}
+            onChangeText={setTwoFactorCode}
+            placeholder="000000"
+            placeholderTextColor={colors.mutedForeground}
+            keyboardType="number-pad"
+            maxLength={6}
+            style={{
+              height: 48,
+              borderRadius: 14,
+              borderWidth: 1,
+              borderColor: colors.border,
+              backgroundColor: colors.background,
+              color: colors.foreground,
+              fontSize: 20,
+              fontWeight: '800',
+              letterSpacing: 6,
+              textAlign: 'center',
+            }}
+          />
+          {twoFactorError ? (
+            <Text style={{ fontSize: 12, color: colors.destructive, fontWeight: '700' }}>
+              {tr(twoFactorError)}
+            </Text>
+          ) : null}
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <TouchableOpacity
+              onPress={() => {
+                setTwoFactorChallenge(null);
+                void supabase.auth.signOut({ scope: 'local' });
+              }}
+              style={{
+                flex: 1,
+                height: 44,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: colors.border,
+                backgroundColor: colors.secondary,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: '700' }}>
+                {t('common.cancel')}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => void handleVerifyTwoFactorLogin()}
+              disabled={twoFactorVerifying}
+              style={{
+                flex: 1,
+                height: 44,
+                borderRadius: 999,
+                backgroundColor: colors.primary,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              {twoFactorVerifying ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={{ color: '#fff', fontSize: 13, fontWeight: '800' }}>
+                  {t('auth.verifyBtn')}
+                </Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </SmoothModal>
     </KeyboardAvoidingView>
   );
 }

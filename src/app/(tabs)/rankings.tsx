@@ -16,7 +16,6 @@ import {
   Award,
   Trophy,
   Globe,
-  MapPin,
   Headphones,
   Calendar,
   Search,
@@ -24,7 +23,10 @@ import {
   ChevronDown,
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { formatRating } from '@/utils/rating';
+import { AppEvents } from '@/services/storage';
+import { useTabBarScroll } from '@/hooks/use-tab-bar-scroll';
 import {
   type CatalogAlbum,
   type RankingRegionScope,
@@ -78,6 +80,7 @@ function formatReleaseDateShort(raw?: string): string {
 
 export default function RankingsScreen() {
   const { colors } = useAppTheme();
+  const { t, tr, triggerHaptic } = useSettings();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ filter?: string }>();
 
@@ -99,6 +102,14 @@ export default function RankingsScreen() {
 
   const loadRequestIdRef = useRef<number>(0);
   const searchRequestIdRef = useRef<number>(0);
+  const rankingsScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const handleTabBarScroll = useTabBarScroll();
+
+  useEffect(() => {
+    return AppEvents.on('musicpostr:tab-scroll-top:rankings', () => {
+      rankingsScrollRef.current?.scrollTo({ y: 0, animated: true });
+    });
+  }, []);
   const screenCacheRef = useRef<
     Map<string, { items: RankingAlbum[]; cachedAt: number }>
   >(new Map());
@@ -359,12 +370,15 @@ export default function RankingsScreen() {
 
   return (
     <ScrollView
+      ref={rankingsScrollRef}
       style={{ flex: 1, backgroundColor: colors.background }}
       contentContainerStyle={[
         styles.container,
         { paddingTop: Math.max(insets.top, 16) },
       ]}
       showsVerticalScrollIndicator={false}
+      onScroll={handleTabBarScroll}
+      scrollEventThrottle={32}
       keyboardShouldPersistTaps="handled"
       refreshControl={
         <RefreshControl
@@ -376,9 +390,9 @@ export default function RankingsScreen() {
       }
     >
       {/* Título Principal da Página */}
-      <PageHeader title="Rankings" />
+      <PageHeader title={t('rankings.title')} />
 
-      {/* Barra de Pesquisa */}
+      {/* Barra de Pesquisa com seletor Internacional / Local no lado direito */}
       <View
         style={[
           styles.searchBar,
@@ -387,7 +401,7 @@ export default function RankingsScreen() {
       >
         <Search size={16} color={colors.mutedForeground} />
         <TextInput
-          placeholder="Buscar álbum, artista ou gênero..."
+          placeholder={t('search.placeholder')}
           placeholderTextColor={colors.mutedForeground}
           value={searchQuery}
           onChangeText={setSearchQuery}
@@ -402,7 +416,79 @@ export default function RankingsScreen() {
             <X size={16} color={colors.mutedForeground} />
           </TouchableOpacity>
         )}
+        <View
+          style={[
+            styles.searchRegionDivider,
+            { backgroundColor: colors.border },
+          ]}
+        />
+        <TouchableOpacity
+          onPress={() => {
+            triggerHaptic(8);
+            setRegionScope((prev) =>
+              prev === 'international' ? 'local' : 'international'
+            );
+          }}
+          activeOpacity={0.78}
+          accessibilityLabel={
+            regionScope === 'international'
+              ? tr('Internacional')
+              : tr('Local')
+          }
+          style={[
+            styles.searchRegionBtn,
+            {
+              backgroundColor:
+                regionScope === 'local'
+                  ? `${colors.primary}20`
+                  : colors.secondary,
+              borderColor:
+                regionScope === 'local'
+                  ? `${colors.primary}60`
+                  : colors.border,
+            },
+          ]}
+        >
+          <Globe
+            size={13}
+            color={
+              regionScope === 'local' ? colors.primary : colors.foreground
+            }
+          />
+          <Text
+            style={[
+              styles.searchRegionText,
+              {
+                color:
+                  regionScope === 'local' ? colors.primary : colors.foreground,
+              },
+            ]}
+            numberOfLines={1}
+          >
+            {regionScope === 'international'
+              ? tr('Internacional')
+              : tr('Local')}
+          </Text>
+        </TouchableOpacity>
       </View>
+
+      {/* Loading logo abaixo do campo de busca enquanto pesquisa */}
+      {isSearchingApi && searchQuery.trim().length >= 2 && (
+        <View
+          style={[
+            styles.searchLoadingBar,
+            {
+              backgroundColor: colors.card,
+              borderColor: `${colors.primary}35`,
+            },
+          ]}
+        >
+          <ActivityIndicator size="small" color={colors.primary} />
+          <Text style={[styles.searchLoadingText, { color: colors.mutedForeground }]}>
+            {tr('Buscando resultados...')}
+          </Text>
+        </View>
+      )}
       {/* Filtros de Ranking no Topo */}
       <View style={styles.filterBarContainer}>
         <ScrollView
@@ -437,7 +523,7 @@ export default function RankingsScreen() {
                 },
               ]}
             >
-              Mais Bem Avaliados
+              {t('rankings.topRated')}
             </Text>
           </TouchableOpacity>
 
@@ -467,7 +553,7 @@ export default function RankingsScreen() {
                 },
               ]}
             >
-              Populares
+              {tr('Populares')}
             </Text>
           </TouchableOpacity>
 
@@ -497,87 +583,10 @@ export default function RankingsScreen() {
                 },
               ]}
             >
-              Novos Lançamentos
+              {tr('Novos Lançamentos')}
             </Text>
           </TouchableOpacity>
         </ScrollView>
-      </View>
-
-      {/* Filtro Discreto: Internacionais / Locais (Brasil) */}
-      <View style={styles.regionRowDiscreet}>
-        <TouchableOpacity
-          onPress={() => setRegionScope('international')}
-          activeOpacity={0.8}
-          style={[
-            styles.regionChipDiscreet,
-            {
-              backgroundColor:
-                regionScope === 'international'
-                  ? `${colors.primary}18`
-                  : 'transparent',
-              borderColor:
-                regionScope === 'international'
-                  ? `${colors.primary}55`
-                  : colors.border,
-            },
-          ]}
-        >
-          <Globe
-            size={11}
-            color={
-              regionScope === 'international'
-                ? colors.primary
-                : colors.mutedForeground
-            }
-          />
-          <Text
-            style={[
-              styles.regionChipTextDiscreet,
-              {
-                color:
-                  regionScope === 'international'
-                    ? colors.primary
-                    : colors.mutedForeground,
-              },
-            ]}
-          >
-            Internacionais
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          onPress={() => setRegionScope('local')}
-          activeOpacity={0.8}
-          style={[
-            styles.regionChipDiscreet,
-            {
-              backgroundColor:
-                regionScope === 'local' ? `${colors.primary}18` : 'transparent',
-              borderColor:
-                regionScope === 'local' ? `${colors.primary}55` : colors.border,
-            },
-          ]}
-        >
-          <MapPin
-            size={11}
-            color={
-              regionScope === 'local' ? colors.primary : colors.mutedForeground
-            }
-          />
-          <Text
-            style={[
-              styles.regionChipTextDiscreet,
-              {
-                color:
-                  regionScope === 'local'
-                    ? colors.primary
-                    : colors.mutedForeground,
-              },
-            ]}
-          >
-            Locais (Brasil)
-          </Text>
-        </TouchableOpacity>
       </View>
 
       {/* Top 3 em Destaque com Troféus Ouro, Prata e Bronze */}
@@ -587,16 +596,16 @@ export default function RankingsScreen() {
             <Trophy size={18} color="#f59e0b" />
             <Text style={[styles.sectionHeading, { color: colors.foreground }]}>
               {searchQuery.trim()
-                ? 'Top 3 da Busca'
+                ? tr('Top 3 da Busca')
                 : `${
                     activeGenre !== 'Todos'
-                      ? `Top 3 • ${activeGenre}`
+                      ? `Top 3 • ${tr(activeGenre)}`
                       : filterMode === 'popular'
-                        ? 'Top 3 Populares'
+                        ? tr('Top 3 Populares')
                         : filterMode === 'releases'
-                          ? 'Top 3 Novos Lançamentos'
-                          : 'Top 3 Mais Bem Avaliados'
-                  }${regionScope === 'local' ? ' • Brasil' : ''}`}
+                          ? tr('Top 3 Novos Lançamentos')
+                          : tr('Top 3 Mais Bem Avaliados')
+                  }${regionScope === 'local' ? ` ${tr('• Brasil')}` : ''}`}
             </Text>
           </View>
 
@@ -699,7 +708,7 @@ export default function RankingsScreen() {
             { color: colors.foreground, marginBottom: 8 },
           ]}
         >
-          Momentos e Gêneros
+          {tr('Momentos e Gêneros')}
         </Text>
         <ScrollView
           horizontal
@@ -728,7 +737,7 @@ export default function RankingsScreen() {
                     color: active ? '#fff' : colors.foreground,
                   }}
                 >
-                  {item.name}
+                  {tr(item.name)}
                 </Text>
               </TouchableOpacity>
             );
@@ -749,7 +758,7 @@ export default function RankingsScreen() {
           ]}
         >
           <Text style={{ color: colors.mutedForeground, fontSize: 13, textAlign: 'center' }}>
-            Nenhum álbum encontrado para esse filtro ou busca.
+            {tr('Nenhum álbum encontrado para esse filtro ou busca.')}
           </Text>
         </View>
       ) : displayedRankings.length === 0 ? null : (
@@ -829,7 +838,7 @@ export default function RankingsScreen() {
                       color: colors.mutedForeground,
                     }}
                   >
-                    {item.genreName || 'Geral'}
+                    {tr(item.genreName || 'Geral')}
                   </Text>
                 </View>
                 {filterMode === 'releases' && formatReleaseDateShort(item.release_date) ? (
@@ -847,8 +856,8 @@ export default function RankingsScreen() {
                     <Text
                       style={{ fontSize: 10, color: colors.mutedForeground }}
                     >
-                      {item.listenersCount.toLocaleString('pt-BR')} •{' '}
-                      {item.totalReviews} aval.
+                      {item.listenersCount.toLocaleString()} •{' '}
+                      {item.totalReviews} {tr('aval.')}
                     </Text>
                   </>
                 )}
@@ -887,8 +896,7 @@ export default function RankingsScreen() {
         >
           <ChevronDown size={15} color={colors.primary} />
           <Text style={{ fontSize: 13, fontWeight: '800', color: colors.primary }}>
-            Ver mais ({Math.min(RANKING_PAGE_SIZE, remainingRankings.length - visibleCount)} de{' '}
-            {remainingRankings.length - visibleCount} restantes)
+            {tr(`Ver mais (${Math.min(RANKING_PAGE_SIZE, remainingRankings.length - visibleCount)} de ${remainingRankings.length - visibleCount} restantes)`)}
           </Text>
         </TouchableOpacity>
       )}
@@ -920,14 +928,48 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 12,
-    height: 42,
+    paddingLeft: 12,
+    paddingRight: 6,
+    height: 44,
     borderRadius: 12,
     borderWidth: 1,
   },
   searchInput: {
     flex: 1,
     fontSize: 13.5,
+    minWidth: 0,
+  },
+  searchRegionDivider: {
+    width: 1,
+    height: 20,
+  },
+  searchRegionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    height: 30,
+    borderRadius: 9,
+    borderWidth: 1,
+    flexShrink: 0,
+  },
+  searchRegionText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  searchLoadingBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginTop: -8,
+  },
+  searchLoadingText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   emptyBox: {
     borderRadius: 16,

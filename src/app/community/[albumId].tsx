@@ -30,7 +30,9 @@ import {
   X,
 } from 'lucide-react-native';
 import { CoverImage } from '@/components/CoverImage';
+import { TranslatableUserText } from '@/components/TranslatableUserText';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { useAuth } from '@/context/AuthContext';
 import { safeGoBack } from '@/utils/navigation';
 import { formatRating } from '@/utils/rating';
@@ -103,6 +105,7 @@ export default function AlbumCommunityScreen() {
     }>();
 
   const { colors, isDark } = useAppTheme();
+  const { t, tr } = useSettings();
   const { user, profile: authProfile } = useAuth();
   const insets = useSafeAreaInsets();
   const inputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
@@ -503,15 +506,21 @@ export default function AlbumCommunityScreen() {
                 </View>
                 <Text style={[styles.commentTime, { color: colors.mutedForeground }]}>
                   {c.timeAgo}
-                  {c.isEdited ? ' • editado' : ''}
+                  {c.isEdited ? ` ${tr('• editado')}` : ''}
                 </Text>
               </View>
             </TouchableOpacity>
           </View>
 
-          <Text style={[styles.commentContent, { color: colors.foreground }]}>
-            {renderFormattedMentions(c.content, colors.primary, colors.foreground)}
-          </Text>
+          <TranslatableUserText
+            text={c.content}
+            compact
+            renderContent={(displayText) => (
+              <Text style={[styles.commentContent, { color: colors.foreground }]}>
+                {renderFormattedMentions(displayText, colors.primary, colors.foreground)}
+              </Text>
+            )}
+          />
 
           <View style={styles.commentActionsRow}>
             <TouchableOpacity
@@ -521,7 +530,7 @@ export default function AlbumCommunityScreen() {
             >
               <CornerDownRight size={12} color={colors.mutedForeground} />
               <Text style={[styles.commentActionText, { color: colors.mutedForeground }]}>
-                Responder
+                {tr('Responder')}
               </Text>
             </TouchableOpacity>
 
@@ -536,7 +545,7 @@ export default function AlbumCommunityScreen() {
                   <Text
                     style={[styles.commentActionText, { color: colors.mutedForeground }]}
                   >
-                    Editar
+                    {tr('Editar')}
                   </Text>
                 </TouchableOpacity>
 
@@ -554,7 +563,7 @@ export default function AlbumCommunityScreen() {
                       <Text
                         style={[styles.commentActionText, { color: colors.destructive }]}
                       >
-                        Excluir
+                        {tr('Excluir')}
                       </Text>
                     </>
                   )}
@@ -574,6 +583,7 @@ export default function AlbumCommunityScreen() {
       handleStartReply,
       handleStartEdit,
       handleDelete,
+      tr,
     ]
   );
 
@@ -658,7 +668,7 @@ export default function AlbumCommunityScreen() {
             >
               <Users size={10} color={colors.primary} />
               <Text style={[styles.communityBadgeText, { color: colors.primary }]}>
-                COMUNIDADE DO ÁLBUM
+                {tr('COMUNIDADE DO ÁLBUM')}
               </Text>
             </View>
 
@@ -688,7 +698,7 @@ export default function AlbumCommunityScreen() {
                 <MessageSquare size={11} color={colors.primary} />
                 <Text style={[styles.compactStatText, { color: colors.foreground }]}>
                   {comments.length}{' '}
-                  {comments.length === 1 ? 'comentário' : 'comentários'}
+                  {comments.length === 1 ? tr('comentário') : tr('comentários')}
                 </Text>
               </View>
               <View
@@ -699,8 +709,7 @@ export default function AlbumCommunityScreen() {
               >
                 <Users size={11} color={colors.primary} />
                 <Text style={[styles.compactStatText, { color: colors.foreground }]}>
-                  {membersCount}{' '}
-                  {membersCount === 1 ? 'membro' : 'membros'}
+                  {t('communities.members', { count: membersCount })}
                 </Text>
               </View>
             </View>
@@ -743,7 +752,7 @@ export default function AlbumCommunityScreen() {
                 { color: isMember ? colors.emerald : '#fff' },
               ]}
             >
-              {isMember ? 'Membro da comunidade' : 'Tornar-se membro'}
+              {isMember ? tr('Membro da comunidade') : tr('Tornar-se membro')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -771,14 +780,14 @@ export default function AlbumCommunityScreen() {
         </View>
         <View style={{ flex: 1, gap: 2 }}>
           <Text style={[styles.communityScoreLabel, { color: colors.foreground }]}>
-            NOTA DA COMUNIDADE
+            {tr('NOTA DA COMUNIDADE')}
           </Text>
           <Text style={[styles.communityScoreSub, { color: colors.mutedForeground }]}>
             {communityTotalReviews > 0
-              ? `Baseada em ${communityTotalReviews} ${
+              ? tr(`Baseada em ${communityTotalReviews} ${
                   communityTotalReviews === 1 ? 'avaliação' : 'avaliações'
-                } da comunidade`
-              : 'Este álbum ainda não recebeu avaliações da comunidade'}
+                } da comunidade`)
+              : tr('Este álbum ainda não recebeu avaliações da comunidade')}
           </Text>
         </View>
       </View>
@@ -787,7 +796,7 @@ export default function AlbumCommunityScreen() {
       <View style={styles.discussionHeadingRow}>
         <MessageSquare size={15} color={colors.primary} />
         <Text style={[styles.discussionHeading, { color: colors.foreground }]}>
-          Discussão da comunidade
+          {tr('Discussão da comunidade')}
         </Text>
       </View>
     </View>
@@ -820,7 +829,7 @@ export default function AlbumCommunityScreen() {
             activeOpacity={0.85}
           >
             <Disc size={13} color="#fff" />
-            <Text style={styles.openAlbumPillText}>Ver álbum</Text>
+            <Text style={styles.openAlbumPillText}>{tr('Ver álbum')}</Text>
           </TouchableOpacity>
         )}
       </View>
@@ -868,15 +877,15 @@ export default function AlbumCommunityScreen() {
                   style={[styles.emptyTitle, { color: colors.foreground }]}
                 >
                   {communityExists
-                    ? 'Nenhum comentário ainda'
-                    : 'Iniciar discussão na comunidade'}
+                    ? tr('Nenhum comentário ainda')
+                    : tr('Iniciar discussão na comunidade')}
                 </Text>
                 <Text
                   style={[styles.emptySub, { color: colors.mutedForeground }]}
                 >
                   {communityExists
-                    ? 'Compartilhe o que você achou deste álbum e comece a conversa com a comunidade!'
-                    : 'Esta comunidade ainda não foi iniciada. Envie o primeiro comentário abaixo para criar a comunidade oficial deste álbum!'}
+                    ? tr('Compartilhe o que você achou deste álbum e comece a conversa com a comunidade!')
+                    : tr('Esta comunidade ainda não foi iniciada. Envie o primeiro comentário abaixo para criar a comunidade oficial deste álbum!')}
                 </Text>
               </View>
             )
@@ -954,8 +963,8 @@ export default function AlbumCommunityScreen() {
               numberOfLines={1}
             >
               {editingComment
-                ? 'Editando comentário'
-                : `Respondendo a @${replyingTo?.authorUsername}`}
+                ? tr('Editando comentário')
+                : t('feed.replyingTo', { author: `@${replyingTo?.authorUsername || ''}` })}
             </Text>
             <TouchableOpacity onPress={handleCancelContext} hitSlop={8}>
               <X size={14} color={colors.mutedForeground} />
@@ -966,7 +975,7 @@ export default function AlbumCommunityScreen() {
         <View style={styles.composerRow}>
           <TextInput
             ref={inputRef}
-            placeholder="Comente sobre este álbum..."
+            placeholder={tr('Comente sobre este álbum...')}
             placeholderTextColor={colors.mutedForeground}
             value={draftText}
             onChangeText={setDraftText}
@@ -994,7 +1003,7 @@ export default function AlbumCommunityScreen() {
                 opacity: isSubmitting ? 0.65 : 1,
               },
             ]}
-            accessibilityLabel="Enviar comentário"
+            accessibilityLabel={tr('Enviar comentário')}
           >
             {isSubmitting ? (
               <ActivityIndicator size="small" color="#fff" />

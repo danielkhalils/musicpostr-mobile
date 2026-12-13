@@ -1,4 +1,5 @@
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as MediaLibrary from 'expo-media-library';
@@ -245,6 +246,7 @@ export function ShareableReviewCard({
   activityType = 'review',
 }: ShareableReviewCardProps) {
   const { colors } = useAppTheme();
+  const { tr } = useSettings();
   const cardRef = useRef<ComponentRef<typeof View>>(null);
   const [exportingAction, setExportingAction] = useState<ExportAction>(null);
   const [savedToGallery, setSavedToGallery] = useState(false);
@@ -348,9 +350,9 @@ export function ShareableReviewCard({
       console.warn('[ShareableReviewCard] Erro ao gerar/compartilhar imagem:', err);
       Alert.alert(
         action === 'save'
-          ? 'Não foi possível salvar na galeria'
-          : 'Não foi possível gerar a imagem',
-        'Tente novamente em instantes.'
+          ? tr('Não foi possível salvar na galeria')
+          : tr('Não foi possível gerar a imagem'),
+        tr('Tente novamente em instantes.')
       );
     } finally {
       setExportingAction(null);
@@ -381,7 +383,7 @@ export function ShareableReviewCard({
               { color: isStory ? '#ffffff' : colors.mutedForeground },
             ]}
           >
-            Story (9:16)
+            {tr('Story (9:16)')}
           </Text>
         </TouchableOpacity>
 
@@ -400,7 +402,7 @@ export function ShareableReviewCard({
               { color: !isStory ? '#ffffff' : colors.mutedForeground },
             ]}
           >
-            Publicação (4:5)
+            {tr('Publicação (4:5)')}
           </Text>
         </TouchableOpacity>
       </View>
@@ -537,7 +539,7 @@ export function ShareableReviewCard({
                       <Text style={styles.stickerUsername} numberOfLines={1}>
                         @{username}
                       </Text>
-                      <Text style={styles.stickerTimeLabel}>agora</Text>
+                      <Text style={styles.stickerTimeLabel}>{tr('agora')}</Text>
                     </View>
                   </View>
                 </View>
@@ -673,8 +675,8 @@ export function ShareableReviewCard({
             <View style={{ flex: 1, marginLeft: 10 }}>
               <Text style={styles.instagramStoryTitle}>
                 {exportingAction === 'stories'
-                  ? 'Gerando card...'
-                  : 'Compartilhar nos Stories'}
+                  ? tr('Gerando card...')
+                  : tr('Compartilhar nos Stories')}
               </Text>
               <Text style={styles.instagramStorySubtitle}>
                 Instagram Stories ({isStory ? '9:16' : '4:5'})
@@ -721,13 +723,13 @@ export function ShareableReviewCard({
           <View style={{ flex: 1, marginLeft: 10 }}>
             <Text style={[styles.secondaryShareTitle, { color: colors.foreground }]}>
               {exportingAction === 'save'
-                ? 'Salvando na galeria...'
+                ? tr('Salvando na galeria...')
                 : savedToGallery
-                  ? 'Salvo na galeria!'
-                  : 'Salvar como imagem'}
+                  ? tr('Salvo na galeria!')
+                  : tr('Salvar como imagem')}
             </Text>
             <Text style={[styles.secondaryShareSubtitle, { color: colors.mutedForeground }]}>
-              Salvar PNG direto na galeria ({isStory ? 'Story 9:16' : 'Publicação 4:5'})
+              PNG ({isStory ? tr('Story 9:16') : tr('Publicação 4:5')})
             </Text>
           </View>
           {exportingAction === 'save' ? (
@@ -762,11 +764,11 @@ export function ShareableReviewCard({
           <View style={{ flex: 1, marginLeft: 10 }}>
             <Text style={[styles.secondaryShareTitle, { color: colors.foreground }]}>
               {exportingAction === 'other'
-                ? 'Gerando card...'
-                : 'Outros Aplicativos'}
+                ? tr('Gerando card...')
+                : tr('Outros Aplicativos')}
             </Text>
             <Text style={[styles.secondaryShareSubtitle, { color: colors.mutedForeground }]}>
-              WhatsApp, X, Telegram e mais
+              {tr('WhatsApp, X, Telegram e mais')}
             </Text>
           </View>
           {exportingAction === 'other' ? (
