@@ -1,17 +1,18 @@
+import { decodeDisplayText } from '@/utils/text';
 import type { CatalogAlbum, CatalogArtist } from './musicBrainz.service';
 
 export function mapDbAlbumToCatalog(row: any): CatalogAlbum {
   return {
     id: String(row.id),
     releaseId: row.release_id || undefined,
-    title: row.title || 'Álbum',
+    title: decodeDisplayText(row.title) || 'Álbum',
     cover_xl: row.cover_xl || row.cover_big || row.cover_medium || '',
     cover_big: row.cover_big || row.cover_medium || row.cover_xl || '',
     cover_medium: row.cover_medium || row.cover_big || row.cover_xl || '',
     cover_small: row.cover_small || row.cover_medium || '',
     artist: {
       id: String(row.artist_id || ''),
-      name: row.artist_name || 'Artista',
+      name: decodeDisplayText(row.artist_name) || 'Artista',
     },
     release_date: row.release_date || '',
     record_type: row.record_type || 'album',
@@ -30,7 +31,7 @@ export function mapDbAlbumToCatalog(row: any): CatalogAlbum {
 export function mapDbArtistToCatalog(row: any): CatalogArtist {
   return {
     id: String(row.id),
-    name: row.name || 'Artista',
+    name: decodeDisplayText(row.name) || 'Artista',
     imageUrl: row.image_url || row.banner_url || '',
     genre: row.genre || 'Artista',
     nbFans: Number(row.nb_fans || 0),

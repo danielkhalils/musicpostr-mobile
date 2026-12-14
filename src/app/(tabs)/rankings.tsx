@@ -659,7 +659,6 @@ export default function RankingsScreen() {
                   />
                   <Text
                     style={[styles.podiumTitle, { color: colors.foreground }]}
-                    numberOfLines={1}
                   >
                     {album.title}
                   </Text>
@@ -668,7 +667,6 @@ export default function RankingsScreen() {
                       styles.podiumArtist,
                       { color: colors.mutedForeground },
                     ]}
-                    numberOfLines={1}
                   >
                     {album.artist.name}
                   </Text>
@@ -811,7 +809,6 @@ export default function RankingsScreen() {
             <View style={styles.rowInfoCol}>
               <Text
                 style={[styles.rowAlbumTitle, { color: colors.foreground }]}
-                numberOfLines={1}
               >
                 {item.title}
               </Text>
@@ -820,7 +817,6 @@ export default function RankingsScreen() {
                   styles.rowArtistName,
                   { color: colors.mutedForeground },
                 ]}
-                numberOfLines={1}
               >
                 {item.artist.name}
               </Text>

@@ -14,6 +14,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
+import { showDynamicToast } from '@/context/ToastContext';
 import {
   AtSign,
   Bell,
@@ -174,8 +175,12 @@ export default function NotificationsScreen() {
         return next;
       });
       await dismissNotification(user.id, item.id);
+      showDynamicToast({
+        title: tr('Notificação excluída'),
+        type: 'info',
+      });
     },
-    [user?.id, triggerHaptic]
+    [user?.id, triggerHaptic, tr]
   );
 
   const handleDeleteSelected = useCallback(() => {
@@ -189,6 +194,13 @@ export default function NotificationsScreen() {
       setNotifications((prev) => prev.filter((n) => !idSet.has(n.id)));
       exitSelectionMode();
       await dismissNotifications(user.id, idsToDelete);
+      showDynamicToast({
+        title:
+          count === 1
+            ? tr('Notificação excluída')
+            : tr(`${count} notificações excluídas`),
+        type: 'info',
+      });
     };
 
     const title = tr('Excluir notificações');

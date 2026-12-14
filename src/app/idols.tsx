@@ -128,7 +128,6 @@ export default function IdolsScreen() {
 
       <Text
         style={[styles.artistName, { color: colors.foreground }]}
-        numberOfLines={2}
       >
         {artist.name}
       </Text>

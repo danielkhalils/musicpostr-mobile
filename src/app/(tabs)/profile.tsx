@@ -15,6 +15,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { safeGoBack } from '@/utils/navigation';
+import { showDynamicToast } from '@/context/ToastContext';
 import {
   User,
   Star,
@@ -464,6 +465,14 @@ export function ProfileView({
       if (realPostId !== postId) {
         setActiveCommentPostId((prev) => (prev === postId ? realPostId : prev));
       }
+      showDynamicToast({
+        title: parentCommentId
+          ? tr('Resposta publicada')
+          : tr('Comentário publicado'),
+        subtitle: target.albumTitle || target.artistName,
+        type: 'success',
+        imageUri: target.albumCover || undefined,
+      });
       return true;
     }
     return false;
@@ -492,6 +501,10 @@ export function ProfileView({
             : item
         )
       );
+      showDynamicToast({
+        title: tr('Comentário editado'),
+        type: 'success',
+      });
     }
     return ok;
   };
@@ -514,11 +527,16 @@ export function ProfileView({
               : item
           )
         );
+        showDynamicToast({
+          title: tr('Comentário excluído'),
+          type: 'info',
+        });
       } else {
-        Alert.alert(
-          'Erro ao excluir comentário',
-          'Não foi possível excluir este comentário. Tente novamente.'
-        );
+        showDynamicToast({
+          title: tr('Erro ao excluir comentário'),
+          subtitle: tr('Não foi possível excluir este comentário. Tente novamente.'),
+          type: 'error',
+        });
       }
     } finally {
       setDeletingCommentId(null);
@@ -563,17 +581,22 @@ export function ProfileView({
                 )
             )
           );
+          showDynamicToast({
+            title: tr('Avaliação excluída'),
+            type: 'info',
+          });
         } else {
-          Alert.alert(
-            'Erro ao excluir',
-            'Não foi possível excluir esta avaliação. Tente novamente.'
-          );
+          showDynamicToast({
+            title: tr('Erro ao excluir'),
+            subtitle: tr('Não foi possível excluir esta avaliação. Tente novamente.'),
+            type: 'error',
+          });
         }
       } finally {
         setDeletingReviewId(null);
       }
     },
-    [isVisiting, deletingReviewId, user]
+    [isVisiting, deletingReviewId, user, tr]
   );
 
   const runConfirmation = (
@@ -607,8 +630,20 @@ export function ProfileView({
         const res = await sendFriendRequest(user.id, visitedUserId);
         if (res.ok) {
           setRelationshipStatus(res.status);
+          showDynamicToast({
+            title:
+              res.status === 'friends'
+                ? tr('Amizade aceita')
+                : tr('Solicitação enviada'),
+            subtitle: `@${displayProfile.username}`,
+            type: 'success',
+          });
         } else if (res.error) {
-          Alert.alert('Não foi possível adicionar', res.error);
+          showDynamicToast({
+            title: tr('Não foi possível adicionar'),
+            subtitle: res.error,
+            type: 'error',
+          });
         }
       } finally {
         setIsUpdatingRelationship(false);
@@ -623,6 +658,11 @@ export function ProfileView({
         if (ok) {
           setRelationshipStatus('friends');
           loadProfileData();
+          showDynamicToast({
+            title: tr('Amizade aceita'),
+            subtitle: `@${displayProfile.username}`,
+            type: 'success',
+          });
         }
       } finally {
         setIsUpdatingRelationship(false);
@@ -639,7 +679,14 @@ export function ProfileView({
           setIsUpdatingRelationship(true);
           try {
             const ok = await removeOrCancelFriendship(user.id, visitedUserId);
-            if (ok) setRelationshipStatus('none');
+            if (ok) {
+              setRelationshipStatus('none');
+              showDynamicToast({
+                title: tr('Solicitação cancelada'),
+                subtitle: `@${displayProfile.username}`,
+                type: 'info',
+              });
+            }
           } finally {
             setIsUpdatingRelationship(false);
           }
@@ -660,6 +707,11 @@ export function ProfileView({
             if (ok) {
               setRelationshipStatus('none');
               loadProfileData();
+              showDynamicToast({
+                title: tr('Amigo removido'),
+                subtitle: `@${displayProfile.username}`,
+                type: 'info',
+              });
             }
           } finally {
             setIsUpdatingRelationship(false);
@@ -674,7 +726,14 @@ export function ProfileView({
     setIsUpdatingRelationship(true);
     try {
       const ok = await removeOrCancelFriendship(user.id, visitedUserId);
-      if (ok) setRelationshipStatus('none');
+      if (ok) {
+        setRelationshipStatus('none');
+        showDynamicToast({
+          title: tr('Solicitação recusada'),
+          subtitle: `@${displayProfile.username}`,
+          type: 'info',
+        });
+      }
     } finally {
       setIsUpdatingRelationship(false);
     }
@@ -689,12 +748,11 @@ export function ProfileView({
       await syncMutedUserInSettings(user.id, displayProfile.username, nextMuted);
       setIsUserMuted(nextMuted);
       notifyCatalogUpdated();
-      Alert.alert(
-        nextMuted ? 'Usuário silenciado' : 'Usuário reativado',
-        nextMuted
-          ? `As publicações de @${displayProfile.username} foram ocultadas do seu feed e aparecem em Configurações → Contas Silenciadas.`
-          : `As publicações de @${displayProfile.username} voltarão a aparecer normalmente no seu feed.`
-      );
+      showDynamicToast({
+        title: nextMuted ? tr('Usuário silenciado') : tr('Usuário reativado'),
+        subtitle: `@${displayProfile.username}`,
+        type: nextMuted ? 'info' : 'success',
+      });
     } finally {
       setIsUpdatingRelationship(false);
     }
@@ -713,8 +771,17 @@ export function ProfileView({
           const ok = await blockUser(user.id, visitedUserId, displayProfile.username);
           if (ok) {
             setRelationshipStatus('blocked_by_me');
+            showDynamicToast({
+              title: tr('Usuário bloqueado'),
+              subtitle: `@${displayProfile.username}`,
+              type: 'info',
+            });
           } else {
-            Alert.alert('Erro', 'Não foi possível bloquear este usuário.');
+            showDynamicToast({
+              title: tr('Erro ao bloquear'),
+              subtitle: tr('Não foi possível bloquear este usuário.'),
+              type: 'error',
+            });
           }
         } finally {
           setIsUpdatingRelationship(false);
@@ -732,6 +799,11 @@ export function ProfileView({
       if (ok) {
         setRelationshipStatus('none');
         loadProfileData();
+        showDynamicToast({
+          title: tr('Usuário desbloqueado'),
+          subtitle: `@${displayProfile.username}`,
+          type: 'success',
+        });
       }
     } finally {
       setIsUpdatingRelationship(false);
@@ -745,12 +817,17 @@ export function ProfileView({
       const ok = await reportUser(user.id, visitedUserId, selectedReportReason);
       setIsReportModalOpen(false);
       if (ok) {
-        Alert.alert(
-          'Denúncia enviada',
-          'Obrigado por avisar. Nossa equipe analisará este perfil.'
-        );
+        showDynamicToast({
+          title: tr('Denúncia enviada'),
+          subtitle: tr('Obrigado por avisar. Nossa equipe analisará este perfil.'),
+          type: 'success',
+        });
       } else {
-        Alert.alert('Erro', 'Não foi possível enviar a denúncia. Tente novamente.');
+        showDynamicToast({
+          title: tr('Erro ao enviar denúncia'),
+          subtitle: tr('Não foi possível enviar a denúncia. Tente novamente.'),
+          type: 'error',
+        });
       }
     } finally {
       setIsSubmittingReport(false);
@@ -1845,13 +1922,11 @@ export function ProfileView({
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text
                     style={{ fontSize: 13.5, fontWeight: '800', color: colors.foreground }}
-                    numberOfLines={1}
                   >
                     {item.albumTitle}
                   </Text>
                   <Text
                     style={{ fontSize: 11.5, color: colors.mutedForeground }}
-                    numberOfLines={1}
                   >
                     {item.artistName}
                   </Text>

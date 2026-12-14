@@ -53,6 +53,8 @@ import {
   type GenreRecord,
   type RecordLabelRecord,
 } from '@/services/catalog.service';
+import { safeSemanticKey } from '@/utils/text';
+import { showDynamicToast } from '@/context/ToastContext';
 import { CoverImage } from '@/components/CoverImage';
 import { RecordLabelLogo } from '@/components/RecordLabelLogo';
 import { PageHeader } from '@/components/PageHeader';
@@ -115,14 +117,43 @@ export default function GlobalSearchScreen() {
         getRecordLabelsFromSupabase(),
       ]);
       if (!active) return;
-      setInitialArtists(dbArtists);
-      setInitialReleases(dbAlbums);
-      setInitialTracks(dbTracks);
+      const normSimple = (v: string) =>
+        String(v || '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '');
+
+      const seenArt = new Set<string>();
+      const uniqueInitArtists = dbArtists.filter((a) => {
+        const k = normSimple(a.name);
+        if (!k || seenArt.has(k)) return false;
+        seenArt.add(k);
+        return true;
+      });
+      const seenAlb = new Set<string>();
+      const uniqueInitAlbums = dbAlbums.filter((a) => {
+        const k = `${normSimple(a.title)}::${normSimple(a.artist?.name || '')}`;
+        if (!a.title || seenAlb.has(k)) return false;
+        seenAlb.add(k);
+        return true;
+      });
+      const seenTr = new Set<string>();
+      const uniqueInitTracks = dbTracks.filter((trItem) => {
+        const k = `${normSimple(trItem.title)}::${normSimple(trItem.artist?.name || '')}`;
+        if (!trItem.title || seenTr.has(k)) return false;
+        seenTr.add(k);
+        return true;
+      });
+
+      setInitialArtists(uniqueInitArtists);
+      setInitialReleases(uniqueInitAlbums);
+      setInitialTracks(uniqueInitTracks);
       setMusicGenres(dbGenres);
       setRecordLabels(dbLabels);
-      setArtists(dbArtists);
-      setReleases(dbAlbums);
-      setTracks(dbTracks);
+      setArtists(uniqueInitArtists);
+      setReleases(uniqueInitAlbums);
+      setTracks(uniqueInitTracks);
       setIsInitialLoading(false);
     };
     loadCatalog();
@@ -161,6 +192,12 @@ export default function GlobalSearchScreen() {
       currentlyFollowing ? prev.filter((id) => id !== artist.id) : [...prev, artist.id]
     );
     await toggleFollowArtistInSupabase(user.id, artist, currentlyFollowing);
+    showDynamicToast({
+      title: currentlyFollowing ? tr('Deixou de seguir') : tr('Seguindo artista'),
+      subtitle: artist.name,
+      type: currentlyFollowing ? 'info' : 'success',
+      imageUri: artist.imageUrl || undefined,
+    });
   };
 
   const handleSelectGenre = (genre: string) => {
@@ -190,7 +227,14 @@ export default function GlobalSearchScreen() {
         try {
           const results = await searchUsersByUsername(trimmed, 40);
           if (isMounted) {
-            setMatchedUsers(results);
+            const seenUsernames = new Set<string>();
+            const dedupUsers = results.filter((u) => {
+              const key = u.username.toLowerCase().trim();
+              if (!key || seenUsernames.has(key)) return false;
+              seenUsernames.add(key);
+              return true;
+            });
+            setMatchedUsers(dedupUsers);
             setVisibleUsersCount(10);
           }
         } finally {
@@ -244,29 +288,58 @@ export default function GlobalSearchScreen() {
 
         if (!isMounted) return;
 
-        // Mesclar artistas (Supabase + MusicBrainz)
-        const artistMap = new Map<string, CatalogArtist>();
-        dbLocal.artists.forEach((a) => artistMap.set(a.id, a));
-        artistRes.artists.forEach((a) => {
-          if (!artistMap.has(a.id)) artistMap.set(a.id, a);
-        });
-        setArtists(Array.from(artistMap.values()));
+        const normKey = (val: string) => {
+          const stripped = String(val || '')
+            .replace(/\s*\([^)]*(?:deluxe|remaster|edition|version|explicit|clean|bonus)[^)]*\)/gi, '')
+            .trim();
+          return safeSemanticKey(stripped || val);
+        };
 
-        // Mesclar álbuns / EPs
-        const releaseMap = new Map<string, CatalogAlbum>();
-        dbLocal.albums.forEach((r) => releaseMap.set(r.id, r));
-        albumRes.albums.forEach((r) => {
-          if (!releaseMap.has(r.id)) releaseMap.set(r.id, r);
-        });
-        setReleases(Array.from(releaseMap.values()));
+        // Mesclar artistas oficiais sem duplicatas (por ID e por nome normalizado)
+        // Prioriza resultados validados com obras publicadas (`artistRes.artists`)
+        const artistByName = new Map<string, CatalogArtist>();
+        const artistIds = new Set<string>();
+        const pushArtist = (a: CatalogArtist) => {
+          const nameKey = normKey(a.name);
+          if (!nameKey || artistIds.has(a.id) || artistByName.has(nameKey)) return;
+          artistIds.add(a.id);
+          artistByName.set(nameKey, a);
+        };
+        artistRes.artists.forEach(pushArtist);
+        dbLocal.artists
+          .filter((a) => Boolean(a.name && (a.nbFans > 0 || a.imageUrl || a.genre !== 'Artista')))
+          .forEach(pushArtist);
+        setArtists(Array.from(artistByName.values()));
 
-        // Mesclar músicas
-        const trackMap = new Map<string, CatalogTrack>();
-        dbLocal.tracks.forEach((t) => trackMap.set(t.id, t));
-        trackRes.forEach((t) => {
-          if (!trackMap.has(t.id)) trackMap.set(t.id, t);
-        });
-        setTracks(Array.from(trackMap.values()));
+        // Mesclar álbuns / EPs sem duplicatas (por ID e por título+artista normalizado)
+        const releaseByKey = new Map<string, CatalogAlbum>();
+        const releaseIds = new Set<string>();
+        const pushRelease = (r: CatalogAlbum) => {
+          const rKey = `${normKey(r.title)}::${normKey(r.artist?.name || '')}`;
+          if (!r.title || releaseIds.has(r.id) || (rKey !== '::' && releaseByKey.has(rKey))) {
+            return;
+          }
+          releaseIds.add(r.id);
+          releaseByKey.set(rKey, r);
+        };
+        dbLocal.albums.forEach(pushRelease);
+        albumRes.albums.forEach(pushRelease);
+        setReleases(Array.from(releaseByKey.values()));
+
+        // Mesclar músicas sem duplicatas (por ID e por título+artista normalizado)
+        const trackByKey = new Map<string, CatalogTrack>();
+        const trackIds = new Set<string>();
+        const pushTrack = (trItem: CatalogTrack) => {
+          const tKey = `${normKey(trItem.title)}::${normKey(trItem.artist?.name || '')}`;
+          if (!trItem.title || trackIds.has(trItem.id) || (tKey !== '::' && trackByKey.has(tKey))) {
+            return;
+          }
+          trackIds.add(trItem.id);
+          trackByKey.set(tKey, trItem);
+        };
+        dbLocal.tracks.forEach(pushTrack);
+        trackRes.forEach(pushTrack);
+        setTracks(Array.from(trackByKey.values()));
       } catch {
         // ignore network errors
       } finally {
@@ -683,7 +756,6 @@ export default function GlobalSearchScreen() {
                                 styles.itemTitle,
                                 { color: colors.foreground },
                               ]}
-                              numberOfLines={1}
                             >
                               {artist.name}
                             </Text>
@@ -783,7 +855,6 @@ export default function GlobalSearchScreen() {
                             styles.itemTitle,
                             { color: colors.foreground },
                           ]}
-                          numberOfLines={1}
                         >
                           {track.title}
                         </Text>
@@ -792,7 +863,6 @@ export default function GlobalSearchScreen() {
                             styles.itemSubtitle,
                             { color: colors.mutedForeground },
                           ]}
-                          numberOfLines={1}
                         >
                           {tr('Música •')} {track.artist?.name} • {track.album?.title}
                         </Text>
@@ -855,7 +925,6 @@ export default function GlobalSearchScreen() {
                             styles.itemTitle,
                             { color: colors.foreground },
                           ]}
-                          numberOfLines={1}
                         >
                           {album.title}
                         </Text>
@@ -864,7 +933,6 @@ export default function GlobalSearchScreen() {
                             styles.itemSubtitle,
                             { color: colors.mutedForeground },
                           ]}
-                          numberOfLines={1}
                         >
                           {tr('Álbum •')} {album.artist?.name} •{' '}
                           {album.release_date?.substring(0, 4) || '2025'}
@@ -921,7 +989,6 @@ export default function GlobalSearchScreen() {
                     <View style={{ flex: 1 }}>
                       <Text
                         style={[styles.itemTitle, { color: colors.foreground }]}
-                        numberOfLines={1}
                       >
                         {ep.title}
                       </Text>
@@ -930,7 +997,6 @@ export default function GlobalSearchScreen() {
                           styles.itemSubtitle,
                           { color: colors.mutedForeground },
                         ]}
-                        numberOfLines={1}
                       >
                         EP • {ep.artist?.name}
                       </Text>

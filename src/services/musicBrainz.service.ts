@@ -1,3 +1,4 @@
+import { decodeDisplayText, safeSemanticKey } from '@/utils/text';
 import {
   getFallbackImageUrl,
   getReleaseCoverUrl,
@@ -866,14 +867,14 @@ async function fetchAppleMostPlayedAlbums(
 
       const alb: CatalogAlbum = {
         id: `it-album-${item.id}`,
-        title: String(item.name).trim(),
+        title: decodeDisplayText(item.name) || String(item.name).trim(),
         cover_xl: coverBig,
         cover_big: coverBig,
         cover_medium: coverMedium,
         cover_small: coverSmall,
         artist: {
-          id: `dz-name-${encodeURIComponent(artistName)}`,
-          name: artistName,
+          id: `dz-name-${encodeURIComponent(decodeDisplayText(artistName))}`,
+          name: decodeDisplayText(artistName) || artistName,
         },
         artistCountry: country === 'br' ? 'BR' : 'US',
         release_date: String(item.releaseDate || '').slice(0, 10),
@@ -1500,14 +1501,6 @@ export async function searchArtistsInMusicBrainz(
     return { artists: [], total: 0 };
   }
 
-  const data = await mbFetchJson(
-    `artist?query=${encodeURIComponent(trimmed)}&limit=${limit}&offset=${offset}&fmt=json`
-  );
-
-  if (!data || !Array.isArray(data.artists)) {
-    return { artists: [], total: 0 };
-  }
-
   const blockedNames = new Set([
     'various artists',
     'unknown',
@@ -1516,80 +1509,163 @@ export async function searchArtistsInMusicBrainz(
     'none',
     'anonymous',
     'vários artistas',
+    'varios artistas',
     'artista desconhecido',
   ]);
+  const noiseArtistRegex = /\b(karaoke|tribute|made famous by|in the style of|lullaby)\b/i;
 
-  const normalizeName = (raw: string) =>
-    raw
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, '');
+  const normalizeName = (raw: string) => safeSemanticKey(raw);
 
   const normQuery = normalizeName(trimmed);
 
-  // Ordena priorizando correspondência exata + score + metadados oficiais (tags/país/tipo)
-  const rankedArtists = [...data.artists]
-    .filter((artist: any) => {
-      const name = (artist.name || '').toLowerCase().trim();
-      if (!name || name.startsWith('[') || blockedNames.has(name)) return false;
-      return true;
-    })
-    .sort((a: any, b: any) => {
-      const normA = normalizeName(String(a.name || ''));
-      const normB = normalizeName(String(b.name || ''));
-      const exactA = normA === normQuery ? 1 : 0;
-      const exactB = normB === normQuery ? 1 : 0;
-      if (exactA !== exactB) return exactB - exactA;
+  // Busca em paralelo no Deezer (com contagem real `nb_album > 0`) e no MusicBrainz (metadados editoriais)
+  const [dzJson, mbData] = await Promise.all([
+    fetchJsonWithTimeout(
+      `https://api.deezer.com/search/artist?q=${encodeURIComponent(trimmed)}&limit=25`,
+      5000
+    ),
+    mbFetchJson(
+      `artist?query=${encodeURIComponent(trimmed)}&limit=${limit}&offset=${offset}&fmt=json`
+    ).catch(() => null),
+  ]);
 
-      const scoreA = Number(a.score || 0);
-      const scoreB = Number(b.score || 0);
-      if (scoreA !== scoreB) return scoreB - scoreA;
+  // 1. Filtra artistas oficiais do Deezer com pelo menos 1 obra publicada (`nb_album > 0`)
+  const dzRawList: any[] = Array.isArray(dzJson?.data) ? dzJson.data : [];
+  const dzPublishedByName = new Map<string, any>();
 
-      const metaA =
-        (Array.isArray(a.tags) ? a.tags.length : 0) +
-        (a.country ? 2 : 0) +
-        (a.type ? 1 : 0);
-      const metaB =
-        (Array.isArray(b.tags) ? b.tags.length : 0) +
-        (b.country ? 2 : 0) +
-        (b.type ? 1 : 0);
-      return metaB - metaA;
-    });
+  for (const dz of dzRawList) {
+    const name = String(dz?.name || '').trim();
+    const lower = name.toLowerCase();
+    if (!name || blockedNames.has(lower) || noiseArtistRegex.test(name)) continue;
+    const nbAlbum = Number(dz?.nb_album || 0);
+    if (nbAlbum <= 0) continue; // Elimina artistas sem nenhuma obra publicada
 
-  // Deduplica por nome normalizado para não retornar o mesmo artista repetido
-  const seenNames = new Set<string>();
-  const uniqueArtists: any[] = [];
-  for (const artist of rankedArtists) {
-    const key = normalizeName(String(artist.name || ''));
-    if (!key || seenNames.has(key)) continue;
-    seenNames.add(key);
-    uniqueArtists.push(artist);
+    const key = normalizeName(name);
+    if (!key) continue;
+    const existing = dzPublishedByName.get(key);
+    if (!existing || Number(dz.nb_fan || 0) > Number(existing.nb_fan || 0)) {
+      dzPublishedByName.set(key, dz);
+    }
   }
 
-  const formatted: CatalogArtist[] = uniqueArtists.map((artist: any) => {
+  // 2. Processa candidatos do MusicBrainz, mantendo SOMENTE quem tem obra publicada confirmada
+  const mbRawList: any[] = Array.isArray(mbData?.artists) ? mbData.artists : [];
+  const mbCandidatesByName = new Map<string, any>();
+
+  for (const artist of mbRawList) {
+    const name = String(artist?.name || '').trim();
+    const lower = name.toLowerCase();
+    if (!name || name.startsWith('[') || blockedNames.has(lower) || noiseArtistRegex.test(name)) {
+      continue;
+    }
+    const key = normalizeName(name);
+    if (!key) continue;
+    const prev = mbCandidatesByName.get(key);
+    const curScore =
+      Number(artist.score || 0) +
+      (Array.isArray(artist.tags) ? artist.tags.length * 3 : 0) +
+      (artist.country ? 5 : 0) +
+      (artist.type ? 4 : 0);
+    const prevScore = prev
+      ? Number(prev.score || 0) +
+        (Array.isArray(prev.tags) ? prev.tags.length * 3 : 0) +
+        (prev.country ? 5 : 0) +
+        (prev.type ? 4 : 0)
+      : -1;
+    if (!prev || curScore > prevScore) {
+      mbCandidatesByName.set(key, artist);
+    }
+  }
+
+  // Verifica no máximo 3 candidatos fortes do MusicBrainz que não apareceram no Deezer para confirmar que têm release-groups publicados
+  const unmatchedStrongMb = Array.from(mbCandidatesByName.entries())
+    .filter(([key, art]) => {
+      if (dzPublishedByName.has(key)) return false;
+      const score = Number(art.score || 0);
+      const hasMeta = Boolean(art.type && (art.country || (Array.isArray(art.tags) && art.tags.length > 0)));
+      return score >= 90 && hasMeta;
+    })
+    .slice(0, 3);
+
+  const verifiedUnmatchedKeys = new Set<string>();
+  if (unmatchedStrongMb.length > 0) {
+    const checks = await Promise.all(
+      unmatchedStrongMb.map(async ([key, art]) => {
+        const rgRes = await mbFetchJson(
+          `release-group?artist=${encodeURIComponent(String(art.id))}&limit=1&fmt=json`
+        ).catch(() => null);
+        const count = Number(rgRes?.['release-group-count'] || 0);
+        return count > 0 ? key : null;
+      })
+    );
+    for (const okKey of checks) {
+      if (okKey) verifiedUnmatchedKeys.add(okKey);
+    }
+  }
+
+  // 3. Consolida lista final sem duplicatas (1 entrada por nome normalizado)
+  const mergedByName = new Map<string, CatalogArtist & { _rankScore: number }>();
+
+  // Primeiro: todos os artistas com obra publicada confirmada no Deezer (enriquecidos com MusicBrainz quando existir)
+  for (const [key, dz] of dzPublishedByName.entries()) {
+    const mb = mbCandidatesByName.get(key);
     const genre =
-      artist.tags && artist.tags.length > 0
-        ? artist.tags
+      mb?.tags && mb.tags.length > 0
+        ? mb.tags
             .slice(0, 2)
             .map((t: any) => t.name)
             .join(' / ')
-        : artist.disambiguation || 'Artista';
+        : mb?.disambiguation || 'Artista';
 
-    return {
-      id: String(artist.id),
-      name: artist.name,
+    const exactBonus = key === normQuery ? 10_000_000 : key.startsWith(normQuery) ? 1_000_000 : 0;
+    const fans = Number(dz.nb_fan || 0);
+
+    mergedByName.set(key, {
+      id: mb?.id ? String(mb.id) : `dz-artist-${dz.id}`,
+      name: String(mb?.name || dz.name),
+      imageUrl: dz.picture_xl || dz.picture_big || dz.picture_medium || '',
+      genre,
+      country: mb?.country || mb?.area?.name || '',
+      nbFans: fans,
+      type: mb?.type ? translateArtistType(mb.type) : 'Artista',
+      _rankScore: exactBonus + fans + Number(dz.nb_album || 0) * 50,
+    });
+  }
+
+  // Segundo: candidatos do MusicBrainz verificados com release-groups publicados
+  for (const key of verifiedUnmatchedKeys) {
+    if (mergedByName.has(key)) continue;
+    const mb = mbCandidatesByName.get(key);
+    if (!mb) continue;
+    const genre =
+      mb.tags && mb.tags.length > 0
+        ? mb.tags
+            .slice(0, 2)
+            .map((t: any) => t.name)
+            .join(' / ')
+        : mb.disambiguation || 'Artista';
+    const exactBonus = key === normQuery ? 10_000_000 : key.startsWith(normQuery) ? 1_000_000 : 0;
+
+    mergedByName.set(key, {
+      id: String(mb.id),
+      name: String(mb.name),
       imageUrl: '',
       genre,
-      country: artist.country || artist.area?.name || '',
+      country: mb.country || mb.area?.name || '',
       nbFans: 0,
-      type: artist.type,
-    };
-  });
+      type: mb.type ? translateArtistType(mb.type) : 'Artista',
+      _rankScore: exactBonus + Number(mb.score || 0),
+    });
+  }
+
+  const sorted: CatalogArtist[] = Array.from(mergedByName.values())
+    .sort((a, b) => b._rankScore - a._rankScore)
+    .slice(0, limit)
+    .map(({ _rankScore: _unused, ...artist }) => artist);
 
   return {
-    artists: formatted,
-    total: formatted.length,
+    artists: sorted,
+    total: sorted.length,
   };
 }
 
@@ -1668,16 +1744,17 @@ function formatLifeSpan(lifeSpan?: { begin?: string | null; end?: string | null;
 
 function translateArtistType(rawType?: string | null): string {
   switch ((rawType || '').toLowerCase()) {
+    case 'person':
     case 'artist':
-      return 'Artista Solo';
+      return 'Artista';
     case 'group':
-      return 'Banda / Grupo';
+      return 'Banda';
     case 'orchestra':
-      return 'Orquestra';
+      return 'Banda';
     case 'choir':
-      return 'Coral';
+      return 'Banda';
     case 'character':
-      return 'Personagem';
+      return 'Artista';
     default:
       return '';
   }
@@ -1949,7 +2026,12 @@ export async function fetchArtistDetailsFromMusicBrainz(
                 cover_small: a.cover_small || a.cover_medium || '',
                 artist: { id: artistId, name: String(art.name || 'Artista') },
                 release_date: a.release_date || '',
-                record_type: a.record_type === 'ep' ? 'ep' : 'album',
+                record_type:
+                  a.record_type === 'single'
+                    ? 'single'
+                    : a.record_type === 'ep'
+                      ? 'ep'
+                      : 'album',
                 genreName: 'Música',
                 label: 'Oficial',
                 communityRating: 0,
@@ -2122,11 +2204,7 @@ export async function fetchArtistDetailsFromMusicBrainz(
       continue;
     }
 
-    const normTitle = String(rg.title || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, '');
+    const normTitle = safeSemanticKey(rg.title);
     if (!normTitle) continue;
     const dedupeKey = `${normalizeRecordType(rg['primary-type'], rg['secondary-types'])}::${normTitle}`;
     const existing = uniqueMap.get(dedupeKey);
@@ -2390,6 +2468,79 @@ export async function fetchArtistBioFromWikipedia(
 export async function fetchAlbumDetailsFromMusicBrainz(
   albumId: string
 ): Promise<CatalogAlbum | null> {
+  // Suporte direto a álbuns resolvidos por artista + título (ex.: trabalhos de produtores vindos do Genius)
+  if (albumId.startsWith('search-album-')) {
+    const rawPayload = albumId.slice('search-album-'.length);
+    const parts = rawPayload.split('__');
+    const decodedArtist = decodeDisplayText(
+      (() => {
+        try {
+          return decodeURIComponent(parts[0] || '');
+        } catch {
+          return parts[0] || '';
+        }
+      })()
+    );
+    const decodedTitle = decodeDisplayText(
+      (() => {
+        try {
+          return decodeURIComponent(parts.slice(1).join('__') || '');
+        } catch {
+          return parts.slice(1).join('__') || '';
+        }
+      })()
+    );
+    const searchTerm = [decodedTitle, decodedArtist].filter(Boolean).join(' ').trim();
+    if (searchTerm) {
+      // 1. Tenta resolver via Deezer (rápido e completo com tracklist + capas HD)
+      try {
+        const dzRes = await fetchJsonWithTimeout(
+          `https://api.deezer.com/search/album?q=${encodeURIComponent(searchTerm)}&limit=6`,
+          5500
+        );
+        const dzHits: any[] = Array.isArray(dzRes?.data) ? dzRes.data : [];
+        const normTitle = safeSemanticKey(decodedTitle);
+        const normArtist = safeSemanticKey(decodedArtist);
+        const bestDz =
+          dzHits.find(
+            (h) =>
+              safeSemanticKey(String(h?.title || '')) === normTitle &&
+              (!normArtist || safeSemanticKey(String(h?.artist?.name || '')).includes(normArtist))
+          ) ||
+          dzHits.find((h) => safeSemanticKey(String(h?.title || '')).includes(normTitle)) ||
+          dzHits[0];
+        if (bestDz?.id) {
+          const resolved = await fetchAlbumDetailsFromMusicBrainz(`dz-album-${bestDz.id}`);
+          if (resolved) return resolved;
+        }
+      } catch {
+        // ignore
+      }
+
+      // 2. Fallback via iTunes Search API
+      try {
+        const itRes = await fetchJsonWithTimeout(
+          `https://itunes.apple.com/search?term=${encodeURIComponent(searchTerm)}&entity=album&limit=5`,
+          5500
+        );
+        const itHits: any[] = Array.isArray(itRes?.results) ? itRes.results : [];
+        const normTitle = safeSemanticKey(decodedTitle);
+        const bestIt =
+          itHits.find((h) => safeSemanticKey(String(h?.collectionName || '')) === normTitle) ||
+          itHits[0];
+        if (bestIt?.collectionId) {
+          const resolved = await fetchAlbumDetailsFromMusicBrainz(
+            `it-album-${bestIt.collectionId}`
+          );
+          if (resolved) return resolved;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return null;
+  }
+
   // Suporte direto a álbuns vindos da Apple Music / iTunes API (ex.: Rankings Internacionais e Locais)
   if (albumId.startsWith('it-album-')) {
     const itId = albumId.replace('it-album-', '');

@@ -1,5 +1,6 @@
 import { AwardLogo } from '@/components/AwardLogo';
 import { CoverImage } from '@/components/CoverImage';
+import { CreditPersonAvatar } from '@/components/CreditPersonAvatar';
 import { FavoriteTrackBadge } from '@/components/FavoriteTrackBadge';
 import { FeedPostCard } from '@/components/FeedPostCard';
 import { KeyboardAwareSheetModal } from '@/components/KeyboardAwareSheetModal';
@@ -7,11 +8,11 @@ import { MobileHeader } from '@/components/MobileHeader';
 import { ShareableReviewCard } from '@/components/ShareableReviewCard';
 import { SmoothModal } from '@/components/SmoothModal';
 import { StreamingIcon } from '@/components/StreamingIcon';
-import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
 import { useAuth } from '@/context/AuthContext';
-import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
+import { useAppTheme } from '@/context/ThemeContext';
 import { useToast } from '@/context/ToastContext';
+import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
 import {
   addAlbumToUserListInSupabase,
   createUserListInSupabase,
@@ -29,6 +30,13 @@ import {
   findAlbumCoverArt,
   type CoverArtResult,
 } from '@/services/coverArt.service';
+import {
+  fetchAlbumCreditsFromApi,
+  fetchTrackCreditsOnDemand,
+  normalizeCreditTrackKey,
+  type AlbumCreditsResult,
+  type TrackCreditsData,
+} from '@/services/credits.service';
 import {
   fetchAlbumDetailsFromMusicBrainz,
   getFallbackImageUrl,
@@ -59,9 +67,11 @@ import {
   ExternalLink,
   Headphones,
   Heart,
+  Info,
   Layers,
   ListPlus,
   Maximize2,
+  Mic,
   MoreVertical,
   Music,
   Plus,
@@ -160,8 +170,6 @@ export default function AlbumDetailScreen() {
   const [savingListId, setSavingListId] = useState<string | null>(null);
   const [isCreatingList, setIsCreatingList] = useState<boolean>(false);
 
-  const [coverSlideIndex, setCoverSlideIndex] = useState<number>(0);
-  const coverSliderRef = useRef<any>(null);
   const [scoreSlideIndex, setScoreSlideIndex] = useState<number>(0);
   const scoreSliderRef = useRef<any>(null);
   const reviewScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -169,6 +177,18 @@ export default function AlbumDetailScreen() {
   const scorePagerWidth = screenWidth - 40;
 
   const [submittedReviews, setSubmittedReviews] = useState<AlbumUserReview[]>([]);
+
+  // Créditos do álbum e modal de créditos por faixa (estilo streaming)
+  const [albumCredits, setAlbumCredits] = useState<AlbumCreditsResult | null>(null);
+  const [isLoadingCredits, setIsLoadingCredits] = useState<boolean>(false);
+  const [showAllCredits, setShowAllCredits] = useState<boolean>(false);
+  const [selectedTrackForCredits, setSelectedTrackForCredits] = useState<{
+    id: string;
+    title: string;
+    duration: number;
+  } | null>(null);
+  const [activeTrackCredits, setActiveTrackCredits] = useState<TrackCreditsData | null>(null);
+  const [isLoadingTrackCredits, setIsLoadingTrackCredits] = useState<boolean>(false);
 
   // Animação estilo Plavio da barra inferior flutuante (contrai altura + laterais ao rolar para baixo)
   const [bottomBarAnim] = useState(() => new Animated.Value(1));
@@ -443,10 +463,17 @@ export default function AlbumDetailScreen() {
       setFavoriteTrack(created.favoriteTrack || '');
       setPostSuccess(true);
       setIsReviewModalOpen(false);
+      const albumCoverUri =
+        coverArt?.frontUrl ||
+        album.cover_big ||
+        album.cover_medium ||
+        album.cover_xl ||
+        undefined;
       showToast({
         title: isEdited ? tr('Avaliação atualizada') : tr('Avaliação publicada'),
         subtitle: `${album.title} • ${formatRating(chosenRating)}`,
         type: 'success',
+        imageUri: albumCoverUri,
       });
     } finally {
       setIsSubmittingReview(false);
@@ -492,6 +519,17 @@ export default function AlbumDetailScreen() {
       setReviewText('');
       setPostSuccess(false);
       setIsReviewModalOpen(false);
+      showToast({
+        title: tr('Avaliação excluída'),
+        subtitle: album.title,
+        type: 'info',
+        imageUri:
+          coverArt?.frontUrl ||
+          album.cover_big ||
+          album.cover_medium ||
+          album.cover_xl ||
+          undefined,
+      });
     } finally {
       setIsDeletingReview(false);
     }
@@ -549,6 +587,11 @@ export default function AlbumDetailScreen() {
       currentlyFollowing
     );
     notifyCatalogUpdated();
+    showToast({
+      title: currentlyFollowing ? tr('Deixou de seguir') : tr('Seguindo artista'),
+      subtitle: album.artist.name,
+      type: currentlyFollowing ? 'info' : 'success',
+    });
   };
 
   const handleShareAlbum = async () => {
@@ -592,6 +635,12 @@ export default function AlbumDetailScreen() {
           title: tr('Adicionado à lista'),
           subtitle: `${album.title} • ${listTitle}`,
           type: 'success',
+          imageUri:
+            coverArt?.frontUrl ||
+            album.cover_big ||
+            album.cover_medium ||
+            album.cover_xl ||
+            undefined,
         });
       } else {
         showToast({
@@ -626,6 +675,12 @@ export default function AlbumDetailScreen() {
           title: tr('Lista criada'),
           subtitle: `${album.title} • ${createdTitle}`,
           type: 'success',
+          imageUri:
+            coverArt?.frontUrl ||
+            album.cover_big ||
+            album.cover_medium ||
+            album.cover_xl ||
+            undefined,
         });
       } else {
         showToast({
@@ -657,6 +712,17 @@ export default function AlbumDetailScreen() {
     });
     await toggleListenedAlbumInSupabase(user.id, album, prev);
     notifyCatalogUpdated();
+    showToast({
+      title: prev ? tr('Removido dos ouvidos') : tr('Marcado como ouvido'),
+      subtitle: album.title,
+      type: prev ? 'info' : 'success',
+      imageUri:
+        coverArt?.frontUrl ||
+        album.cover_big ||
+        album.cover_medium ||
+        album.cover_xl ||
+        undefined,
+    });
   };
 
   const handleToggleFavorite = async () => {
@@ -686,6 +752,17 @@ export default function AlbumDetailScreen() {
       return { ...curr, isFavorite: isFav, listenersCount: resolvedListenersCount };
     });
     notifyCatalogUpdated();
+    showToast({
+      title: isFav ? tr('Adicionado aos favoritos') : tr('Removido dos favoritos'),
+      subtitle: album.title,
+      type: isFav ? 'success' : 'info',
+      imageUri:
+        coverArt?.frontUrl ||
+        album.cover_big ||
+        album.cover_medium ||
+        album.cover_xl ||
+        undefined,
+    });
   };
 
   const formatDuration = (seconds: number) => {
@@ -793,6 +870,44 @@ export default function AlbumDetailScreen() {
     });
   }, [submittedReviews, friendUsernames]);
 
+  const trackTitlesList = useMemo(
+    () => (album?.tracks?.data || []).map((t) => t.title).filter(Boolean),
+    [album?.tracks?.data]
+  );
+
+  // Carrega créditos oficiais (produtores, escritores, engenheiros, músicos) via Genius + MusicBrainz
+  useEffect(() => {
+    let alive = true;
+    if (!album?.id || !album?.title) {
+      setAlbumCredits(null);
+      setIsLoadingCredits(false);
+      return;
+    }
+
+    setShowAllCredits(false);
+    setIsLoadingCredits(true);
+    fetchAlbumCreditsFromApi({
+      albumId: album.id,
+      releaseId: album.releaseId,
+      albumTitle: album.title,
+      artistName: album.artist?.name || '',
+      trackTitles: trackTitlesList,
+    })
+      .then((res) => {
+        if (alive) setAlbumCredits(res);
+      })
+      .catch(() => {
+        if (alive) setAlbumCredits(null);
+      })
+      .finally(() => {
+        if (alive) setIsLoadingCredits(false);
+      });
+
+    return () => {
+      alive = false;
+    };
+  }, [album?.id, album?.releaseId, album?.title, album?.artist?.name, trackTitlesList]);
+
   if (isLoading) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -848,6 +963,53 @@ export default function AlbumDetailScreen() {
   const averageRating = hideCommunityAvg ? '?' : formatRating(album.communityRating);
   const currentGenZ = GEN_Z_PHRASES[Math.floor(rating)] || GEN_Z_PHRASES[0];
 
+  const handleOpenTrackCredits = async (track: {
+    id: string;
+    title: string;
+    duration: number;
+  }) => {
+    setSelectedTrackForCredits(track);
+    const trackKey = normalizeCreditTrackKey(track.title);
+    const preloaded = albumCredits?.trackCreditsByKey.get(trackKey);
+    if (preloaded && preloaded.people.length > 0) {
+      setActiveTrackCredits(preloaded);
+      setIsLoadingTrackCredits(false);
+      return;
+    }
+
+    setActiveTrackCredits(preloaded || null);
+    setIsLoadingTrackCredits(true);
+    try {
+      const fetched = await fetchTrackCreditsOnDemand({
+        trackTitle: track.title,
+        artistName: album?.artist?.name || '',
+        recordingId: preloaded?.recordingId || track.id,
+      });
+      setActiveTrackCredits(fetched);
+    } finally {
+      setIsLoadingTrackCredits(false);
+    }
+  };
+
+  const formatAlbumTotalDuration = (
+    tracksList?: { duration: number }[]
+  ): string => {
+    if (!Array.isArray(tracksList) || tracksList.length === 0) return '—';
+    const totalSec = tracksList.reduce(
+      (acc, trItem) => acc + (Number(trItem.duration) || 0),
+      0
+    );
+    if (totalSec <= 0) return '—';
+    const hours = Math.floor(totalSec / 3600);
+    const mins = Math.round((totalSec % 3600) / 60);
+    if (hours > 0) {
+      return mins > 0 ? `${hours}h ${mins} min` : `${hours}h`;
+    }
+    return `${Math.max(1, mins)} min`;
+  };
+
+  const totalAlbumDuration = formatAlbumTotalDuration(album?.tracks?.data);
+
   const friendsRated = friendReviews.filter((r) => r.isFriend && r.rating > 0);
   const friendsAverage =
     friendsRated.length > 0
@@ -885,23 +1047,38 @@ export default function AlbumDetailScreen() {
   const streamingLinks = [
     {
       label: 'Spotify',
-      color: '#1db954',
+      color: '#1DB954',
       url: `https://open.spotify.com/search/${encodeURIComponent(`${album.title} ${artistName}`)}`,
     },
     {
       label: 'Apple Music',
-      color: '#fa2d4b',
+      color: '#FA2D48',
       url: `https://music.apple.com/us/search?term=${encodeURIComponent(`${album.title} ${artistName}`)}`,
     },
     {
       label: 'YouTube Music',
-      color: '#ff0000',
+      color: '#FF0000',
       url: `https://music.youtube.com/search?q=${encodeURIComponent(`${album.title} ${artistName}`)}`,
     },
     {
+      label: 'Deezer',
+      color: '#A238FF',
+      url: `https://www.deezer.com/search/${encodeURIComponent(`${album.title} ${artistName}`)}`,
+    },
+    {
+      label: 'Amazon Music',
+      color: '#00A8E1',
+      url: `https://music.amazon.com/search/${encodeURIComponent(`${album.title} ${artistName}`)}`,
+    },
+    {
       label: 'Tidal',
-      color: '#00bcd4',
+      color: '#9CA3AF',
       url: `https://tidal.com/search?q=${encodeURIComponent(`${album.title} ${artistName}`)}`,
+    },
+    {
+      label: 'SoundCloud',
+      color: '#FF5500',
+      url: `https://soundcloud.com/search?q=${encodeURIComponent(`${album.title} ${artistName}`)}`,
     },
   ];
 
@@ -972,91 +1149,26 @@ export default function AlbumDetailScreen() {
           />
         </View>
 
-          {/* Carrossel Deslizante no Hero: 1) Capa do Álbum  2) Informações do Álbum */}
-          <View style={{ paddingTop: Math.max(insets.top + 48, 60) }}>
-            <ScrollView
-              ref={coverSliderRef}
-              horizontal
-              pagingEnabled
-              showsHorizontalScrollIndicator={false}
-              onMomentumScrollEnd={(e: NativeSyntheticEvent<NativeScrollEvent>) => {
-                setCoverSlideIndex(
-                  Math.round(e.nativeEvent.contentOffset.x / screenWidth)
-                );
-              }}
+          {/* Capa do Álbum centralizada */}
+          <View style={[styles.heroSlidePage, { paddingTop: Math.max(insets.top + 48, 60) }]}>
+            <TouchableOpacity
+              onPress={handleOpenCoverModal}
+              style={styles.heroCoverTouch}
+              activeOpacity={0.88}
             >
-              {/* Slide 0: Capa do Álbum */}
-              <View style={[styles.heroSlidePage, { width: screenWidth }]}>
-                <TouchableOpacity
-                  onPress={handleOpenCoverModal}
-                  style={styles.heroCoverTouch}
-                  activeOpacity={0.88}
-                >
-                  <CoverImage
-                    uri={coverImage}
-                    style={styles.heroCoverImage}
-                    quality="high"
-                  />
-                  <View style={styles.hdBadgeOverlay}>
-                    <Maximize2 size={11} color="#fff" />
-                    <Text style={styles.hdBadgeText}>HD</Text>
-                  </View>
-                </TouchableOpacity>
+              <CoverImage
+                uri={coverImage}
+                style={styles.heroCoverImage}
+                quality="high"
+              />
+              <View style={styles.hdBadgeOverlay}>
+                <Maximize2 size={11} color="#fff" />
+                <Text style={styles.hdBadgeText}>HD</Text>
               </View>
-
-              {/* Slide 1: Informações do Álbum */}
-              <View style={[styles.heroSlidePage, { width: screenWidth, justifyContent: 'center' }]}>
-                <View style={[styles.heroInfoGridCard, { width: scorePagerWidth }]}>
-                  {[
-                    { icon: Layers, label: tr('Formato'), value: recordTypeLabel },
-                    { icon: Calendar, label: tr('Lançamento'), value: album.release_date?.substring(0, 4) || '—' },
-                    { icon: Music, label: tr('Gênero'), value: tr(album.genreName || 'Música') },
-                    { icon: Users, label: tr('Ouvintes'), value: album.listenersCount.toLocaleString() },
-                  ].map(({ icon: Icon, label, value }) => (
-                    <View
-                      key={label}
-                      style={[
-                        styles.heroInfoGridItem,
-                        { backgroundColor: colors.card, borderColor: colors.border },
-                      ]}
-                    >
-                      <View style={styles.heroInfoItemHeader}>
-                        <Icon size={13} color={colors.primary} />
-                        <Text style={[styles.albumInfoLabel, { color: colors.mutedForeground }]}>
-                          {label}
-                        </Text>
-                      </View>
-                      <Text
-                        style={[styles.albumInfoValue, { color: colors.foreground, fontSize: 13.5 }]}
-                        numberOfLines={1}
-                      >
-                        {value}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              </View>
-            </ScrollView>
-
-            <View style={[styles.heroPaginationDots, { marginTop: 10, marginBottom: 4 }]}>
-              {[0, 1].map((i) => (
-                <TouchableOpacity
-                  key={i}
-                  onPress={() => {
-                    coverSliderRef.current?.scrollTo({ x: i * screenWidth, animated: true });
-                    setCoverSlideIndex(i);
-                  }}
-                  style={[
-                    styles.heroDot,
-                    coverSlideIndex === i ? styles.heroDotActive : styles.heroDotInactive,
-                    { backgroundColor: coverSlideIndex === i ? colors.primary : colors.border },
-                  ]}
-                />
-              ))}
-            </View>
+            </TouchableOpacity>
           </View>
 
-          {/* Conteúdo Central do Hero: Título, Artista e Nota Pitchfork Style */}
+          {/* Conteúdo Central do Hero: Título, Artista, Badges de Informações e Notas */}
           <View style={styles.heroForegroundContent}>
             {/* Título e Artista */}
             <View style={styles.heroTitlesBlock}>
@@ -1065,7 +1177,6 @@ export default function AlbumDetailScreen() {
                   styles.heroAlbumTitle,
                   { color: colors.foreground },
                 ]}
-                numberOfLines={2}
               >
                 {album.title}
               </Text>
@@ -1082,7 +1193,40 @@ export default function AlbumDetailScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Notas em swipe: 1) Amigos  2) Comunidade */}
+            {/* Badges em Destaque abaixo da Capa: Formato, Lançamento, Gênero, Duração e Ouvintes */}
+            <View style={styles.heroMetaBadgesWrap}>
+              {[
+                { icon: Layers, label: tr('Formato'), value: recordTypeLabel },
+                { icon: Calendar, label: tr('Lançamento'), value: album.release_date?.substring(0, 4) || '—' },
+                { icon: Music, label: tr('Gênero'), value: tr(album.genreName || 'Música') },
+                { icon: Clock, label: tr('Duração'), value: totalAlbumDuration },
+                { icon: Users, label: tr('Ouvintes'), value: album.listenersCount.toLocaleString('pt-BR') },
+              ].map(({ icon: Icon, label, value }) => (
+                <View
+                  key={label}
+                  style={[
+                    styles.heroMetaPill,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: `${colors.primary}38`,
+                    },
+                  ]}
+                >
+                  <Icon size={12} color={colors.primary} />
+                  <Text style={[styles.heroMetaPillLabel, { color: colors.mutedForeground }]}>
+                    {label}:
+                  </Text>
+                  <Text
+                    style={[styles.heroMetaPillValue, { color: colors.foreground }]}
+                    numberOfLines={1}
+                  >
+                    {value}
+                  </Text>
+                </View>
+              ))}
+            </View>
+
+            {/* Notas em swipe: 1) Comunidade  2) Amigos */}
             <View style={{ width: scorePagerWidth, alignSelf: 'center' }}>
               <ScrollView
                 horizontal
@@ -1097,16 +1241,6 @@ export default function AlbumDetailScreen() {
               >
                 {[
                   {
-                    key: 'friends',
-                    numericScore: friendsAverage,
-                    score: friendsAverage !== null ? formatRating(friendsAverage) : '—',
-                    label: t('album.friendsScore'),
-                    sub:
-                      friendsAverage !== null
-                        ? `(${friendsRated.length})`
-                        : t('album.noFriendsRated'),
-                  },
-                  {
                     key: 'community',
                     numericScore:
                       !hideCommunityAvg && album.totalReviews > 0
@@ -1117,6 +1251,16 @@ export default function AlbumDetailScreen() {
                     sub: hideCommunityAvg
                       ? t('album.communityAvgHidden')
                       : t('album.basedOnCommunity', { count: album.totalReviews }),
+                  },
+                  {
+                    key: 'friends',
+                    numericScore: friendsAverage,
+                    score: friendsAverage !== null ? formatRating(friendsAverage) : '—',
+                    label: t('album.friendsScore'),
+                    sub:
+                      friendsAverage !== null
+                        ? `(${friendsRated.length})`
+                        : t('album.noFriendsRated'),
                   },
                 ].map((slide) => {
                   const circleColor =
@@ -1319,10 +1463,10 @@ export default function AlbumDetailScreen() {
           >
             <View style={styles.streamingHeaderRow}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Headphones size={15} color={colors.primary} />
+                <Headphones size={14} color={colors.primary} />
                 <Text
                   style={{
-                    fontSize: 12,
+                    fontSize: 11.5,
                     fontWeight: '800',
                     color: colors.foreground,
                     textTransform: 'uppercase',
@@ -1332,49 +1476,53 @@ export default function AlbumDetailScreen() {
                   {tr('Ouvir no Streaming')}
                 </Text>
               </View>
-              <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
-                {tr('Escolha seu app favorito')}
+              <Text style={{ fontSize: 10.5, fontWeight: '600', color: colors.mutedForeground }}>
+                {streamingLinks.length} {tr('plataformas')}
               </Text>
             </View>
 
-            <View style={styles.streamingPlatformGrid}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.streamingCarouselContent}
+            >
               {streamingLinks.map((st) => (
                 <TouchableOpacity
                   key={st.label}
                   onPress={() => Linking.openURL(st.url).catch(() => {})}
                   style={[
-                    styles.streamingPlatformCard,
+                    styles.streamingPlatformTile,
                     {
                       backgroundColor: colors.secondary,
-                      borderColor: colors.border,
+                      borderColor: `${st.color}38`,
                     },
                   ]}
-                  activeOpacity={0.75}
+                  activeOpacity={0.78}
                   accessibilityLabel={st.label}
                   accessibilityRole="button"
                 >
-                  <View style={[styles.streamingIconWrapper, { backgroundColor: `${st.color}15` }]}>
-                    <StreamingIcon name={st.label} size={24} />
+                  <View
+                    style={[
+                      styles.streamingTileIconWrap,
+                      {
+                        backgroundColor: `${st.color}18`,
+                        borderColor: `${st.color}35`,
+                      },
+                    ]}
+                  >
+                    <StreamingIcon name={st.label} size={34} />
                   </View>
-                  <View style={{ flex: 1 }}>
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: '700',
-                        color: colors.foreground,
-                      }}
-                      numberOfLines={1}
-                    >
-                      {st.label}
-                    </Text>
-                    <Text style={{ fontSize: 10.5, color: colors.mutedForeground }}>
-                      {tr('Reproduzir álbum')}
-                    </Text>
-                  </View>
-                  <ExternalLink size={13} color={colors.mutedForeground} />
+                  <Text
+                    style={[
+                      styles.streamingTileLabel,
+                      { color: colors.foreground },
+                    ]}
+                  >
+                    {st.label}
+                  </Text>
                 </TouchableOpacity>
               ))}
-            </View>
+            </ScrollView>
           </View>
         </View>
 
@@ -1417,7 +1565,6 @@ export default function AlbumDetailScreen() {
                   </Text>
                   <Text
                     style={[styles.trackName, { color: colors.foreground }]}
-                    numberOfLines={1}
                   >
                     {track.title}
                   </Text>
@@ -1429,9 +1576,33 @@ export default function AlbumDetailScreen() {
                   >
                     {formatDuration(track.duration)}
                   </Text>
+                  <TouchableOpacity
+                    onPress={() => handleOpenTrackCredits(track)}
+                    activeOpacity={0.7}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    accessibilityLabel={`Ver créditos de ${track.title}`}
+                    accessibilityRole="button"
+                    style={{ padding: 2 }}
+                  >
+                    <Info
+                      size={16}
+                      color={colors.mutedForeground}
+                      style={{ opacity: 0.8 }}
+                    />
+                  </TouchableOpacity>
                 </View>
               ))}
             </View>
+            <Text
+              style={{
+                fontSize: 11,
+                color: colors.mutedForeground,
+                marginTop: 6,
+                paddingHorizontal: 2,
+              }}
+            >
+              {tr('Toque no ícone de informação para ver os produtores e créditos da faixa.')}
+            </Text>
           </View>
         ) : isLoadingTracks ? (
           <View
@@ -1449,6 +1620,143 @@ export default function AlbumDetailScreen() {
             </Text>
           </View>
         ) : null}
+
+        {/* Sessão: Produção e Créditos do Álbum (Produtores, Compositores, Engenheiros e Participantes) */}
+        {(isLoadingCredits || (albumCredits && albumCredits.albumPeople.length > 0)) && (
+          <View
+            style={[
+              styles.sectionCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <View style={styles.sectionHeadingLine}>
+              <Mic size={18} color={colors.primary} />
+              <Text
+                style={[
+                  styles.sectionTitle,
+                  { color: colors.foreground, marginBottom: 0 },
+                ]}
+              >
+                {tr(
+                  albumCredits && albumCredits.albumPeople.length > 0
+                    ? `Produção e Créditos (${albumCredits.albumPeople.length})`
+                    : 'Produção e Créditos'
+                )}
+              </Text>
+            </View>
+            <Text
+              style={{
+                fontSize: 12,
+                color: colors.mutedForeground,
+                marginTop: 4,
+                marginBottom: 12,
+              }}
+            >
+              {tr('Produtores, escritores, engenheiros e demais pessoas que participaram da criação deste álbum.')}
+              {albumCredits?.source ? ` (${albumCredits.source})` : ''}
+            </Text>
+
+            {isLoadingCredits ? (
+              <View style={{ paddingVertical: 18, alignItems: 'center', gap: 6 }}>
+                <ActivityIndicator size="small" color={colors.primary} />
+                <Text style={{ fontSize: 11.5, color: colors.mutedForeground }}>
+                  {tr('Buscando ficha técnica oficial...')}
+                </Text>
+              </View>
+            ) : albumCredits && albumCredits.albumPeople.length > 0 ? (
+              <>
+                <View style={styles.creditsGrid}>
+                  {(showAllCredits
+                    ? albumCredits.albumPeople
+                    : albumCredits.albumPeople.slice(0, 8)
+                  ).map((person) => (
+                    <TouchableOpacity
+                      key={person.id}
+                      activeOpacity={0.8}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/artist/[id]',
+                          params: {
+                            id: person.mbid
+                              ? person.mbid
+                              : `dz-name-${encodeURIComponent(person.name)}`,
+                            name: person.name,
+                            photo: person.photoUrl || '',
+                            role: person.roles[0] || 'Produtor',
+                            isProducer: '1',
+                            geniusId: person.id.startsWith('genius-')
+                              ? person.id.replace('genius-', '')
+                              : '',
+                          },
+                        } as any)
+                      }
+                      style={[
+                        styles.creditPersonCard,
+                        {
+                          backgroundColor: colors.secondary,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    >
+                      <CreditPersonAvatar
+                        name={person.name}
+                        initialPhotoUrl={person.photoUrl}
+                        size={42}
+                      />
+                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                        <Text
+                          style={[
+                            styles.creditPersonName,
+                            { color: colors.foreground },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {person.name}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.creditPersonRoles,
+                            { color: colors.mutedForeground },
+                          ]}
+                          numberOfLines={2}
+                        >
+                          {person.roles.join(' • ')}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                {albumCredits.albumPeople.length > 8 && (
+                  <TouchableOpacity
+                    onPress={() => setShowAllCredits((prev) => !prev)}
+                    activeOpacity={0.8}
+                    style={[
+                      styles.moreReviewsBtn,
+                      {
+                        backgroundColor: colors.secondary,
+                        borderColor: colors.border,
+                        marginTop: 12,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '700',
+                        color: colors.foreground,
+                      }}
+                    >
+                      {showAllCredits
+                        ? tr('Ver menos créditos')
+                        : tr(`Ver todos os ${albumCredits.albumPeople.length} créditos`)}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </>
+            ) : null}
+          </View>
+        )}
 
         {/* Sessão: Indicações e Premiações */}
         <View
@@ -2402,13 +2710,6 @@ export default function AlbumDetailScreen() {
                 })}
               </View>
 
-              {/* Dica de ajuste decimal pelas estrelas */}
-              <View style={{ alignItems: 'center', marginTop: 2, marginBottom: 4 }}>
-                <Text style={{ fontSize: 11, color: colors.mutedForeground, textAlign: 'center' }}>
-                  {tr('Use as estrelas ou -0.1 / +0.1 para notas de 1.0 a 10.0 (ex: 1.2, 3.5, 9.4)')}
-                </Text>
-              </View>
-
               {/* Seletor de Música Favorita do Álbum */}
               {(isLoadingTracks || (album.tracks?.data && album.tracks.data.length > 0)) && (
                 <View style={{ gap: 6, marginBottom: 2 }}>
@@ -2521,7 +2822,7 @@ export default function AlbumDetailScreen() {
                 </View>
               )}
 
-              {postSuccess && (
+              {/* {postSuccess && (
                 <View
                   style={[
                     styles.successBanner,
@@ -2541,7 +2842,7 @@ export default function AlbumDetailScreen() {
                     {tr('✓ Sua avaliação foi publicada com sucesso!')}
                   </Text>
                 </View>
-              )}
+              )} */}
 
               <TextInput
                 multiline
@@ -3109,6 +3410,227 @@ export default function AlbumDetailScreen() {
             )}
           </View>
       </SmoothModal>
+
+      {/* MODAL 5: Créditos da Música (estilo streaming ao clicar na faixa) */}
+      <SmoothModal
+        visible={selectedTrackForCredits !== null}
+        onClose={() => setSelectedTrackForCredits(null)}
+        variant="sheet"
+      >
+        <View
+          style={[
+            styles.sheetModalContent,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              paddingBottom: Math.max(insets.bottom + 14, 22),
+              marginBottom: 0,
+            },
+          ]}
+        >
+          <View style={styles.sheetModalDragIndicator} />
+
+          <View style={styles.sheetModalHeader}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+              <CoverImage
+                uri={coverImage}
+                style={{ width: 42, height: 42, borderRadius: 8 }}
+                quality="low"
+              />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text
+                  style={[styles.sheetModalTitle, { color: colors.foreground }]}
+                >
+                  {selectedTrackForCredits?.title || 'Créditos'}
+                </Text>
+                <Text
+                  style={{ fontSize: 12, color: colors.mutedForeground, marginTop: 1 }}
+                >
+                  {artistName}
+                  {selectedTrackForCredits?.duration
+                    ? ` • ${formatDuration(selectedTrackForCredits.duration)}`
+                    : ''}
+                </Text>
+              </View>
+            </View>
+            <TouchableOpacity
+              onPress={() => setSelectedTrackForCredits(null)}
+              style={styles.sheetCloseBtn}
+              accessibilityLabel="Fechar créditos"
+            >
+              <X size={18} color={colors.mutedForeground} />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView
+            style={{
+              maxHeight: Math.round(Dimensions.get('window').height * 0.56),
+            }}
+            bounces={false}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ gap: 12, paddingTop: 4, paddingBottom: 6 }}
+          >
+            {/* Intérprete */}
+            <View
+              style={[
+                styles.trackCreditGroupCard,
+                { backgroundColor: colors.secondary, borderColor: colors.border },
+              ]}
+            >
+              <Text style={[styles.trackCreditGroupTitle, { color: colors.mutedForeground }]}>
+                {tr('INTERPRETADA POR')}
+              </Text>
+              <Text style={[styles.trackCreditMainValue, { color: colors.foreground }]}>
+                {activeTrackCredits?.performers?.length
+                  ? activeTrackCredits.performers.join(', ')
+                  : artistName}
+              </Text>
+            </View>
+
+            {isLoadingTrackCredits ? (
+              <View style={{ paddingVertical: 24, alignItems: 'center', gap: 8 }}>
+                <ActivityIndicator size="small" color={colors.primary} />
+                <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
+                  {tr('Carregando produtores e créditos da faixa...')}
+                </Text>
+              </View>
+            ) : activeTrackCredits && activeTrackCredits.people.length > 0 ? (
+              (
+                [
+                  {
+                    key: 'production',
+                    title: tr('PRODUZIDA POR'),
+                    items: activeTrackCredits.people.filter(
+                      (p) => p.primaryCategory === 'production'
+                    ),
+                  },
+                  {
+                    key: 'writing',
+                    title: tr('COMPOSIÇÃO E LETRA'),
+                    items: activeTrackCredits.people.filter(
+                      (p) => p.primaryCategory === 'writing'
+                    ),
+                  },
+                  {
+                    key: 'engineering',
+                    title: tr('ENGENHARIA E MIXAGEM'),
+                    items: activeTrackCredits.people.filter(
+                      (p) => p.primaryCategory === 'engineering'
+                    ),
+                  },
+                  {
+                    key: 'performance',
+                    title: tr('MÚSICOS E OUTROS CRÉDITOS'),
+                    items: activeTrackCredits.people.filter(
+                      (p) =>
+                        p.primaryCategory === 'performance' ||
+                        p.primaryCategory === 'other'
+                    ),
+                  },
+                ] as const
+              )
+                .filter((g) => g.items.length > 0)
+                .map((group) => (
+                  <View
+                    key={group.key}
+                    style={[
+                      styles.trackCreditGroupCard,
+                      { backgroundColor: colors.secondary, borderColor: colors.border },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.trackCreditGroupTitle,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      {group.title}
+                    </Text>
+                    <View style={{ gap: 10, marginTop: 4 }}>
+                      {group.items.map((person) => (
+                        <TouchableOpacity
+                          key={person.id}
+                          activeOpacity={0.8}
+                          onPress={() => {
+                            setSelectedTrackForCredits(null);
+                            router.push({
+                              pathname: '/artist/[id]',
+                              params: {
+                                id: person.mbid
+                                  ? person.mbid
+                                  : `dz-name-${encodeURIComponent(person.name)}`,
+                                name: person.name,
+                                photo: person.photoUrl || '',
+                                role: person.roles[0] || 'Produtor',
+                                isProducer: '1',
+                                geniusId: person.id.startsWith('genius-')
+                                  ? person.id.replace('genius-', '')
+                                  : '',
+                              },
+                            } as any);
+                          }}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 10,
+                          }}
+                        >
+                          <CreditPersonAvatar
+                            name={person.name}
+                            initialPhotoUrl={person.photoUrl}
+                            size={36}
+                          />
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text
+                              style={{
+                                fontSize: 13.5,
+                                fontWeight: '800',
+                                color: colors.foreground,
+                              }}
+                              numberOfLines={1}
+                            >
+                              {person.name}
+                            </Text>
+                            <Text
+                              style={{
+                                fontSize: 11.5,
+                                color: colors.mutedForeground,
+                              }}
+                              numberOfLines={1}
+                            >
+                              {person.roles.join(' • ')}
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </View>
+                ))
+            ) : (
+              <View
+                style={[
+                  styles.trackCreditGroupCard,
+                  { backgroundColor: colors.secondary, borderColor: colors.border },
+                ]}
+              >
+                <Text style={{ fontSize: 12.5, color: colors.mutedForeground, lineHeight: 18 }}>
+                  {tr(
+                    'Créditos detalhados de produção para esta faixa ainda não foram catalogados no Genius ou MusicBrainz.'
+                  )}
+                </Text>
+              </View>
+            )}
+
+            {/* Fonte / Gravadora (igual aos streamings) */}
+            <View style={{ paddingHorizontal: 4, gap: 2 }}>
+              <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
+                {tr('Fonte')}: {album.label || 'Oficial'} •{' '}
+                {activeTrackCredits?.source || albumCredits?.source || 'Genius • MusicBrainz'}
+              </Text>
+            </View>
+          </ScrollView>
+        </View>
+      </SmoothModal>
     </View>
   );
 }
@@ -3167,20 +3689,65 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     minHeight: 255,
   },
-  heroInfoGridCard: {
+  heroMetaBadgesWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
-    justifyContent: 'space-between',
-    paddingVertical: 14,
+    justifyContent: 'center',
+    gap: 7,
+    marginTop: -4,
   },
-  heroInfoGridItem: {
-    width: '48%',
-    borderRadius: 16,
+  heroMetaPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
     borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    gap: 6,
+  },
+  heroMetaPillLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  heroMetaPillValue: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    maxWidth: 130,
+  },
+  creditsGrid: {
+    gap: 8,
+  },
+  creditPersonCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    padding: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  creditPersonName: {
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  creditPersonRoles: {
+    fontSize: 11.5,
+    lineHeight: 15.5,
+  },
+  trackCreditGroupCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+    gap: 4,
+  },
+  trackCreditGroupTitle: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+  },
+  trackCreditMainValue: {
+    fontSize: 14,
+    fontWeight: '800',
+    marginTop: 2,
   },
   heroCoverTouch: {
     position: 'relative',
@@ -3545,34 +4112,46 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   streamingBox: {
-    borderRadius: 18,
+    borderRadius: 16,
     borderWidth: 1,
-    padding: 14,
-    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    gap: 10,
   },
   streamingHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  streamingPlatformGrid: {
-    gap: 8,
-  },
-  streamingPlatformCard: {
+  streamingCarouselContent: {
     flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 9,
+    paddingRight: 4,
+  },
+  streamingPlatformTile: {
+    width: 82,
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 12,
+    justifyContent: 'flex-start',
     paddingVertical: 10,
+    paddingHorizontal: 6,
     borderRadius: 14,
     borderWidth: 1,
+    gap: 7,
   },
-  streamingIconWrapper: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+  streamingTileIconWrap: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  streamingTileLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    lineHeight: 14,
+    textAlign: 'center',
   },
   emptyAwardsBox: {
     alignItems: 'center',

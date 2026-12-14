@@ -112,13 +112,11 @@ export default function FavoritesScreen() {
                 <CoverImage uri={album.cover} style={styles.cover} />
                 <Text
                   style={[styles.title, { color: colors.foreground }]}
-                  numberOfLines={1}
                 >
                   {album.title}
                 </Text>
                 <Text
                   style={{ fontSize: 11, color: colors.mutedForeground }}
-                  numberOfLines={1}
                 >
                   {album.artist}
                 </Text>

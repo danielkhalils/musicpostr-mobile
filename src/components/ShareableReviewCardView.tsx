@@ -299,6 +299,12 @@ export function ShareableReviewCard({
           }
           setSavedToGallery(true);
           setTimeout(() => setSavedToGallery(false), 2500);
+          showDynamicToast({
+            title: tr('Imagem salva!'),
+            subtitle: tr('O card em HD foi salvo com sucesso.'),
+            type: 'success',
+            imageUri: albumCover || undefined,
+          });
           return;
         }
 
@@ -327,6 +333,7 @@ export function ShareableReviewCard({
           title: tr('Imagem salva!'),
           subtitle: tr('O card em HD foi salvo na sua galeria.'),
           type: 'success',
+          imageUri: albumCover || undefined,
         });
         return;
       }
@@ -576,10 +583,10 @@ export function ShareableReviewCard({
                   </View>
 
                   <View style={styles.stickerInfoCol}>
-                    <Text style={styles.stickerTitle} numberOfLines={2}>
+                    <Text style={styles.stickerTitle}>
                       {albumTitle}
                     </Text>
-                    <Text style={styles.stickerSubtitle} numberOfLines={1}>
+                    <Text style={styles.stickerSubtitle}>
                       {isIdol ? 'Artista' : `${artistName} · Álbum`}
                     </Text>
 

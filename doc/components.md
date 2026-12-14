@@ -1,91 +1,30 @@
-# 🧩 Catálogo de Componentes — Musicpostr Mobile
+# 🧩 Componentes de Interface — Musicpostr Mobile
 
-Esta seção documenta os componentes reutilizáveis presentes em `src/components/`, suas propriedades, comportamentos e padrões de uso.
-
----
-
-## 🖼️ 1. `CoverImage` (`src/components/CoverImage.tsx`)
-
-Componente responsável pela renderização otimizada de capas de álbuns e fotos de artistas, com tratamento inteligente de cache e fallbacks progressivos.
-
-### Propriedades (`CoverImageProps`)
-
-| Propriedade | Tipo | Padrão | Descrição |
-| :--- | :--- | :--- | :--- |
-| `uri` | `string \| null` | `undefined` | URL primária da capa ou imagem. |
-| `style` | `StyleProp<ImageStyle>` | `undefined` | Estilo da imagem interna. |
-| `containerStyle` | `StyleProp<ViewStyle>` | `undefined` | Estilo do contêiner da imagem. |
-| `fallbackType` | `'album' \| 'artist'` | `'album'` | Define o pool de fallback caso a imagem falhe. |
-| `contentFit` | `'cover' \| 'contain'` | `'cover'` | Modo de preenchimento (`expo-image`). |
-| `quality` | `'low' \| 'medium' \| 'high'` | `'low'` | Seleciona o sufixo de dimensão (250px ou 500px). |
-| `artistName` | `string \| null` | `undefined` | Quando informado, resolve automaticamente a foto do artista via Deezer API com correspondência exata de nome. |
-
-### Lógica de Fallback em Cascata
-
-1. Se `artistName` for passado:
-   - Consulta o cache local persistido de fotos de artistas.
-   - Dispara requisição assíncrona para a API do Deezer.
-   - Caso o artista não possua foto ou ocorra erro, exibe o ícone de estrela oficial do Musicpostr (`assets/icon_transparent_256x256.png`), nunca exibindo foto de outro artista.
-2. Para álbuns:
-   - Otimiza a URL para o Cover Art Archive.
-   - Se a imagem principal falhar (`onError`), troca para o pool determinístico de imagens de alta resolução do Unsplash baseado no hash do título/ID.
-   - Se ainda assim falhar, renderiza o ícone de disco com fundo adaptado ao tema atual.
+Catálogo dos componentes reutilizáveis em `src/components/` e provedores globais em `src/context/`.
 
 ---
 
-## 🏷️ 2. `MobileHeader` (`src/components/MobileHeader.tsx`)
+## 📦 Principais Componentes
 
-Barra de cabeçalho global localizada no topo da aplicação.
-
-### Características
-
-- **Identidade da Marca**: Exibe a logo oficial do Musicpostr e o título estilizado com tipografia de alta legibilidade.
-- **Navegação Rápida**: Ao tocar na marca, redireciona o usuário para a tela inicial `(tabs)/index`.
-- **Animação Conectada ao Scroll**: Consome o `HeaderVisibilityContext` para animar sua altura e opacidade (ocultando-se suavemente ao rolar telas longas e reaparecendo quando necessário).
-- **Tratamento de Notch / Dynamic Island**: Utiliza `useSafeAreaInsets` do `react-native-safe-area-context` para garantir o espaçamento correto em qualquer aparelho iOS ou Android.
-
----
-
-## 🎵 3. `StreamingIcon` (`src/components/StreamingIcon.tsx`)
-
-Renderiza ícones vetoriais nativos em SVG dos principais serviços de streaming de música do mercado.
-
-### Plataformas Suportadas
-
-- `spotify` (Fundo verde oficial `#1DB954` com glifo branco)
-- `apple` / `apple music` (Fundo vermelho `#FA2D48` com nota musical)
-- `youtube` / `youtube music` (Fundo vermelho `#FF0000` com player)
-- `tidal` (Glifo em forma de diamante)
-- `deezer` (Cores e barras do equalizador do Deezer)
-- `amazon music`
-- `soundcloud`
-- `bandcamp`
+| Componente | Arquivo | Responsabilidade |
+| :--- | :--- | :--- |
+| **`FeedPostCard`** | `src/components/FeedPostCard.tsx` | Card padronizado e memoizado (`React.memo`) para atividades e avaliações na Home, Perfil, Comunidades e Minhas Reviews (modos expandido e compacto, badge de faixa favorita, citação em aspas). |
+| **`FeedPostModals`** | `src/components/FeedPostModals.tsx` | Modais de comentários (com respostas em thread, edição, exclusão e menções `@`) e compartilhamento associadas aos cards do feed. |
+| **`ShareableReviewCard`** | `src/components/ShareableReviewCardView.tsx` | Gerador de cards de compartilhamento (Story e Publicação) com fundo desfocado, citação centralizada em itálico, salvamento direto na galeria e toast com miniatura da capa. |
+| **`SmoothModal`** | `src/components/SmoothModal.tsx` | Modal padronizada com fade suave (`variant="sheet"` e `variant="dialog"`) usada em comentários, opções, créditos de faixa e configurações. |
+| **`CoverImage`** | `src/components/CoverImage.tsx` | Renderizador otimizado com `expo-image` (`cachePolicy="memory-disk"`), controle de qualidade (`low`/`medium`/`high`) e fallback automático de capas/fotos via Deezer e Cover Art Archive. |
+| **`CreditPersonAvatar`** | `src/components/CreditPersonAvatar.tsx` | Avatar circular para produtores, escritores e engenheiros com foto oficial (Genius → Deezer → Wikipedia) e fallback elegante de iniciais. |
+| **`StreamingIcon`** | `src/components/StreamingIcon.tsx` | Logos SVG oficiais para **Spotify, Apple Music, YouTube Music, Deezer, Amazon Music, Tidal e SoundCloud**. |
+| **`AwardLogo`** | `src/components/AwardLogo.tsx` | Emblemas oficiais de premiações musicais (Grammy, Latin Grammy, VMA, BRIT, Billboard, Multishow, etc.). |
+| **`FavoriteTrackBadge`** | `src/components/FavoriteTrackBadge.tsx` | Selo padronizado que exibe a faixa favoritada pelo usuário no card da avaliação. |
+| **`MobileHeader`** / **`PageHeader`** | `src/components/MobileHeader.tsx`, `PageHeader.tsx` | Cabeçalhos consistentes com SafeArea, navegação de retorno e acesso a notificações. |
+| **`RecordLabelLogo`** | `src/components/RecordLabelLogo.tsx` | Logotipo oficial de gravadoras. |
+| **`SuperfanCelebration`** | `src/components/SuperfanCelebration.tsx` | Animação celebratória ao ativar o modo Superfã em um artista. |
 
 ---
 
-## 🌐 4. `SocialIcon` (`src/components/SocialIcon.tsx`)
+## 🔔 Sistema de Toast Global (`src/context/ToastContext.tsx`)
 
-Renderiza ícones vetoriais em SVG com desenho oficial para as principais redes sociais e perfis comunitários.
-
-### Redes Suportadas
-
-- `instagram`
-- `twitter` / `x`
-- `threads`
-- `discord`
-- `bluesky`
-- `tiktok`
-- `youtube`
-- `github`
-- `spotify`
-- `lastfm`
-- `website` (ícone de globo genérico)
-
----
-
-## 🧱 5. Componentes Tipográficos e Estruturais
-
-- **`ThemedText` (`src/components/themed-text.tsx`)**: Texto adaptado automaticamente à cor do tema ativo (`dark` / `light`).
-- **`ThemedView` (`src/components/themed-view.tsx`)**: Contêiner com cor de fundo padrão alinhada ao tema.
-- **`Collapsible` (`src/components/ui/collapsible.tsx`)**: Seção sanfona expansível com animação de seta para agrupamento de conteúdos secundários.
-- **`HintRow` (`src/components/hint-row.tsx`)**: Faixa de dica e informações contextuais com ícone de ajuda.
+- **`ToastProvider` / `useToast()` / `showDynamicToast()`**:
+  - Exibe notificações animadas estilo **Dynamic Island** no topo da tela para todas as ações de salvar, editar, excluir, favoritar, seguir, comentar, gerenciar listas/amigos/comunidades (exceto telas de Configurações, que possuem banner inline próprio).
+  - Suporta **`imageUri?: string`** para exibir a **miniatura da capa do álbum** (`36×36` com selo de confirmação) ao publicar/atualizar avaliações ou interagir com álbuns.

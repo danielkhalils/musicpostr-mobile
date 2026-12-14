@@ -15,6 +15,7 @@ import { Music } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
 import { useAuth } from '@/context/AuthContext';
+import { showDynamicToast } from '@/context/ToastContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PageHeader } from '@/components/PageHeader';
 import { FeedPostCard } from '@/components/FeedPostCard';
@@ -72,17 +73,22 @@ export default function MyReviewsScreen() {
         const ok = user ? await deleteReviewFromSupabase(id, user.id) : true;
         if (ok) {
           setReviews((prev) => prev.filter((r) => r.id !== id));
+          showDynamicToast({
+            title: tr('Avaliação excluída'),
+            type: 'info',
+          });
         } else {
-          Alert.alert(
-            'Erro ao excluir',
-            'Não foi possível excluir esta avaliação. Tente novamente.'
-          );
+          showDynamicToast({
+            title: tr('Erro ao excluir'),
+            subtitle: tr('Não foi possível excluir esta avaliação. Tente novamente.'),
+            type: 'error',
+          });
         }
       } finally {
         setDeletingReviewId(null);
       }
     },
-    [deletingReviewId, user]
+    [deletingReviewId, user, tr]
   );
 
   const handleDelete = useCallback(

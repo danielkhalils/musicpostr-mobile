@@ -30,9 +30,11 @@ import {
   Calendar,
   ExternalLink,
   Trophy,
+  Mic,
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
+import { showDynamicToast } from '@/context/ToastContext';
 import { useTranslatedText } from '@/hooks/use-translated-text';
 import { useAuth } from '@/context/AuthContext';
 import { Image } from 'expo-image';
@@ -46,10 +48,15 @@ import {
   fetchDeezerArtistAlbums,
   fetchOfficialArtistFacts,
   formatStrictActiveYears,
-  matchDeezerCover,
   resolveDeezerArtistProfile,
   type DeezerAlbumCover,
 } from '@/services/artistImage.service';
+import {
+  fetchMultiSourceArtistValidation,
+  normalizeReleaseBaseKey,
+  reconcileArtistDiscography,
+  type MultiSourceValidationResult,
+} from '@/services/discographyValidator.service';
 import {
   type CatalogAlbum,
   type CatalogArtist,
@@ -59,6 +66,11 @@ import {
   fetchSimilarArtistsFromApi,
   subscribeAlbumsUpdated,
 } from '@/services/musicBrainz.service';
+import {
+  fetchPersonProducedAlbums,
+  resolvePersonOfficialPhoto,
+  type CreditedAlbumWork,
+} from '@/services/credits.service';
 import {
   getArtistFromSupabase,
   getArtistAwardsFromSupabase,
@@ -76,14 +88,33 @@ const CARD_WIDTH = (SCREEN_WIDTH - 32 - GRID_GAP) / 2;
 const HERO_HEIGHT = Math.round(SCREEN_HEIGHT * 0.46);
 
 export default function ArtistDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const {
+    id,
+    name: paramName,
+    photo: paramPhoto,
+    role: paramRole,
+    isProducer,
+    geniusId,
+  } = useLocalSearchParams<{
+    id: string;
+    name?: string;
+    photo?: string;
+    role?: string;
+    isProducer?: string;
+    geniusId?: string;
+  }>();
+  const isProducerView = isProducer === '1';
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
   const { t, tr } = useSettings();
   const { user } = useAuth();
 
-  const [artistName, setArtistName] = useState('');
-  const [artistBanner, setArtistBanner] = useState('');
+  const [artistName, setArtistName] = useState(
+    typeof paramName === 'string' ? paramName : ''
+  );
+  const [artistBanner, setArtistBanner] = useState(
+    typeof paramPhoto === 'string' ? paramPhoto : ''
+  );
   const [artistGenre, setArtistGenre] = useState('Artista');
   const [artistCountry, setArtistCountry] = useState('');
   const [artistFans, setArtistFans] = useState(0);
@@ -114,11 +145,145 @@ export default function ArtistDetailScreen() {
 
   const [visibleAlbumsCount, setVisibleAlbumsCount] = useState(10);
   const [visibleEpsCount, setVisibleEpsCount] = useState(10);
+  const [singlesFilter, setSinglesFilter] = useState<'all' | 'ep' | 'single'>('all');
   const [visibleAwardsCount, setVisibleAwardsCount] = useState(5);
   const [awardsFilter, setAwardsFilter] = useState<'all' | 'wins' | 'nominations'>('all');
   const [isInfoModalOpen, setIsInfoModalOpen] = useState(false);
   const [isBioExpanded, setIsBioExpanded] = useState(false);
   const [artistAwards, setArtistAwards] = useState<ArtistAwardRecord[]>([]);
+  const [producedAlbums, setProducedAlbums] = useState<CreditedAlbumWork[]>([]);
+  const [isLoadingProduced, setIsLoadingProduced] = useState(false);
+  const [isLoadingMoreProduced, setIsLoadingMoreProduced] = useState(false);
+  const [producedNextPage, setProducedNextPage] = useState<number | null>(null);
+  const [resolvedGeniusArtistId, setResolvedGeniusArtistId] = useState<number | undefined>(
+    undefined
+  );
+  const [visibleProducedCount, setVisibleProducedCount] = useState(10);
+  const [producedFilter, setProducedFilter] = useState<'all' | 'others' | 'own'>('all');
+
+  useEffect(() => {
+    let active = true;
+    const cleanName = artistName.trim();
+    if (!id || !cleanName) {
+      setProducedAlbums([]);
+      setProducedNextPage(null);
+      setIsLoadingProduced(false);
+      return;
+    }
+
+    setIsLoadingProduced(true);
+    setVisibleProducedCount(10);
+    setProducedFilter('all');
+    setProducedNextPage(null);
+
+    const uuidRe =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const parsedGeniusId =
+      geniusId && /^\d+$/.test(String(geniusId)) ? Number(geniusId) : undefined;
+
+    fetchPersonProducedAlbums({
+      personName: cleanName,
+      mbid: uuidRe.test(id) ? id : undefined,
+      geniusArtistId: parsedGeniusId,
+      page: 1,
+    })
+      .then((res) => {
+        if (!active) return;
+        setProducedAlbums(res.albums);
+        setProducedNextPage(res.hasMore ? res.nextPage : null);
+        if (res.geniusArtistId) {
+          setResolvedGeniusArtistId(res.geniusArtistId);
+        }
+        if (res.photoUrl) {
+          setArtistBanner((prev) => prev || res.photoUrl || '');
+        }
+        if (res.bio) {
+          setArtistInfo((prev) => ({
+            ...prev,
+            bio:
+              prev.bio &&
+              !prev.bio.includes('ainda não disponíveis')
+                ? prev.bio
+                : res.bio || prev.bio,
+          }));
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setProducedAlbums([]);
+          setProducedNextPage(null);
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoadingProduced(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [id, artistName, geniusId]);
+
+  const handleLoadMoreProduced = useCallback(async () => {
+    const nextVisible = visibleProducedCount + 10;
+    const currentFilteredLen =
+      producedFilter === 'others'
+        ? producedAlbums.filter((w) => !w.isOwnWork).length
+        : producedFilter === 'own'
+          ? producedAlbums.filter((w) => w.isOwnWork).length
+          : producedAlbums.length;
+
+    // Se já existem mais itens carregados em memória, apenas revela os próximos 10 instantaneamente
+    if (visibleProducedCount < currentFilteredLen && nextVisible <= currentFilteredLen) {
+      setVisibleProducedCount(nextVisible);
+      return;
+    }
+
+    setVisibleProducedCount(nextVisible);
+
+    // Se chegou ao fim dos itens já carregados e o Genius tem próxima página, busca mais 10 sob demanda
+    if (!producedNextPage || isLoadingMoreProduced || !artistName.trim()) {
+      return;
+    }
+
+    setIsLoadingMoreProduced(true);
+    try {
+      const res = await fetchPersonProducedAlbums({
+        personName: artistName.trim(),
+        geniusArtistId: resolvedGeniusArtistId,
+        page: producedNextPage,
+      });
+      setProducedNextPage(res.hasMore ? res.nextPage : null);
+      if (res.albums.length > 0) {
+        setProducedAlbums((prev) => {
+          const seen = new Set(
+            prev.map(
+              (a) =>
+                `${a.title.trim().toLowerCase()}::${a.artistName.trim().toLowerCase()}`
+            )
+          );
+          const merged = [...prev];
+          for (const item of res.albums) {
+            const k = `${item.title.trim().toLowerCase()}::${item.artistName.trim().toLowerCase()}`;
+            if (!seen.has(k)) {
+              seen.add(k);
+              merged.push(item);
+            }
+          }
+          return merged;
+        });
+      }
+    } finally {
+      setIsLoadingMoreProduced(false);
+    }
+  }, [
+    visibleProducedCount,
+    producedFilter,
+    producedAlbums,
+    producedNextPage,
+    isLoadingMoreProduced,
+    artistName,
+    resolvedGeniusArtistId,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -203,14 +368,34 @@ export default function ArtistDetailScreen() {
     let isMounted = true;
     if (!id) return;
 
-    // Limpa estado anterior ao trocar de artista (ex.: clique em Artista Relacionado)
-    setArtistName('');
-    setArtistBanner('');
-    setArtistGenre('Artista');
+    // Limpa estado anterior ao trocar de artista (ex.: clique em Artista Relacionado ou Produtor)
+    const fallbackParamName =
+      typeof paramName === 'string' && paramName.trim()
+        ? paramName.trim()
+        : id.startsWith('dz-name-')
+          ? (() => {
+              try {
+                return decodeURIComponent(id.replace('dz-name-', '')).trim();
+              } catch {
+                return id.replace('dz-name-', '').trim();
+              }
+            })()
+          : '';
+    const fallbackParamPhoto =
+      typeof paramPhoto === 'string' ? paramPhoto.trim() : '';
+
+    setArtistName(fallbackParamName);
+    setArtistBanner(fallbackParamPhoto);
+    setArtistGenre(
+      typeof paramRole === 'string' && paramRole.trim()
+        ? paramRole.trim()
+        : 'Artista'
+    );
     setArtistCountry('');
     setArtistFans(0);
     setAlbums([]);
     setEpsAndSingles([]);
+    setProducedAlbums([]);
     setRelatedArtists([]);
     setArtistInfo({
       bio: '',
@@ -222,66 +407,84 @@ export default function ArtistDetailScreen() {
     });
     setVisibleAlbumsCount(10);
     setVisibleEpsCount(10);
+    setVisibleProducedCount(10);
+    setProducedFilter('all');
+    setSinglesFilter('all');
     setVisibleAwardsCount(5);
     setAwardsFilter('all');
-    setIsLoading(true);
+    setIsLoading(!fallbackParamName);
     setIsSyncing(false);
     setIsSyncingBio(false);
     setIsLoadingOfficialFacts(false);
-
-    const applyDeezerCovers = (
-      list: CatalogAlbum[],
-      index: { exact: Map<string, DeezerAlbumCover>; base: Map<string, DeezerAlbumCover> }
-    ): CatalogAlbum[] =>
-      list.map((item) => {
-        const matched = matchDeezerCover(item.title, index);
-        if (!matched) return item;
-        return {
-          ...item,
-          cover_xl: matched.cover_xl || item.cover_xl,
-          cover_big: matched.cover_big || item.cover_big,
-          cover_medium: matched.cover_medium || item.cover_medium,
-          cover_small: matched.cover_small || item.cover_small,
-          release_date: item.release_date || matched.release_date,
-        };
-      });
-
-    const normTitleKey = (title: string) =>
-      String(title || '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase()
-        .replace(/\([^)]*\)/g, '')
-        .replace(/[^a-z0-9]/g, '');
-
-    const mergeDiscography = (
-      base: CatalogAlbum[],
-      incoming: CatalogAlbum[],
-      deezerIndex: { exact: Map<string, DeezerAlbumCover>; base: Map<string, DeezerAlbumCover> } | null
-    ): CatalogAlbum[] => {
-      const byId = new Map<string, CatalogAlbum>();
-      const seenTitleKeys = new Set<string>();
-      for (const a of base) {
-        byId.set(a.id, a);
-        const tk = normTitleKey(a.title);
-        if (tk) seenTitleKeys.add(tk);
-      }
-      for (const a of incoming) {
-        const tk = normTitleKey(a.title);
-        if (byId.has(a.id) || (tk && seenTitleKeys.has(tk))) continue;
-        byId.set(a.id, a);
-        if (tk) seenTitleKeys.add(tk);
-      }
-      const merged = Array.from(byId.values()).sort((a, b) =>
-        String(b.release_date || '').localeCompare(String(a.release_date || ''))
-      );
-      return deezerIndex ? applyDeezerCovers(merged, deezerIndex) : merged;
-    };
 
     const loadArtist = async () => {
       let deezerIndex: { exact: Map<string, DeezerAlbumCover>; base: Map<string, DeezerAlbumCover> } | null = null;
       let deezerStartedFor = '';
       let officialFactsStartedFor = '';
+      let multiSourceStartedFor = '';
+
+      let dbCandidates: CatalogAlbum[] = [];
+      let mbCandidates: CatalogAlbum[] = [];
+      let dzCandidates: CatalogAlbum[] = [];
+      let dzRawList: DeezerAlbumCover[] = [];
+      let validationResult: MultiSourceValidationResult | null = null;
+
+      const applyReconciledDiscography = () => {
+        if (!isMounted) return;
+
+        const baseKnown = [...dbCandidates, ...mbCandidates];
+        const knownKeys = new Set(
+          baseKnown.map((a) => normalizeReleaseBaseKey(a.title)).filter(Boolean)
+        );
+
+        const dzHasOverlap =
+          knownKeys.size === 0 ||
+          dzCandidates.some((item) => knownKeys.has(normalizeReleaseBaseKey(item.title)));
+
+        const itCandidates = validationResult?.itunesAlbums || [];
+        const itHasOverlap =
+          knownKeys.size === 0 ||
+          itCandidates.some((item) => knownKeys.has(normalizeReleaseBaseKey(item.title)));
+
+        const allCandidates: CatalogAlbum[] = [
+          ...dbCandidates,
+          ...mbCandidates,
+          ...(dzHasOverlap ? dzCandidates : []),
+          ...(itHasOverlap ? itCandidates : []),
+        ];
+
+        const reconciled = reconcileArtistDiscography({
+          candidates: allCandidates,
+          validation: validationResult,
+          deezerAlbums: dzHasOverlap ? dzRawList : [],
+          deezerCoverIndex: dzHasOverlap ? deezerIndex : null,
+        });
+
+        setAlbums(reconciled.albums);
+        setEpsAndSingles(reconciled.epsAndSingles);
+
+        const prefetchUrls = reconciled.albums
+          .slice(0, 10)
+          .map((a) => a.cover_medium || a.cover_big)
+          .filter(Boolean);
+        if (prefetchUrls.length > 0) {
+          Image.prefetch(prefetchUrls).catch(() => {});
+        }
+      };
+
+      const triggerMultiSourceValidation = (name: string) => {
+        const trimmed = name.trim();
+        if (!trimmed || multiSourceStartedFor === trimmed.toLowerCase()) return;
+        multiSourceStartedFor = trimmed.toLowerCase();
+
+        fetchMultiSourceArtistValidation(trimmed, id)
+          .then((result) => {
+            if (!isMounted) return;
+            validationResult = result;
+            applyReconciledDiscography();
+          })
+          .catch(() => {});
+      };
 
       const triggerOfficialFactsEnrichment = (name: string, knownWikidataId?: string) => {
         const trimmed = name.trim();
@@ -319,6 +522,9 @@ export default function ArtistDetailScreen() {
         if (!trimmed || deezerStartedFor === trimmed.toLowerCase()) return;
         deezerStartedFor = trimmed.toLowerCase();
 
+        // Dispara validação cruzada multi-fonte (iTunes trackCount + MusicBrainz) em paralelo
+        triggerMultiSourceValidation(trimmed);
+
         // Carrega perfil (foto HD + fãs), gravadora oficial atual e TODA a discografia (álbuns, EPs e singles) no Deezer
         resolveDeezerArtistProfile(trimmed)
           .then((profile) => {
@@ -346,9 +552,10 @@ export default function ArtistDetailScreen() {
         fetchDeezerArtistAlbums(trimmed)
           .then((deezerAlbums) => {
             if (!isMounted || deezerAlbums.length === 0) return;
+            dzRawList = deezerAlbums;
             deezerIndex = buildDeezerCoverIndex(deezerAlbums);
 
-            const toCatalog = (alb: DeezerAlbumCover): CatalogAlbum => ({
+            dzCandidates = deezerAlbums.map((alb) => ({
               id: `dz-album-${alb.id}`,
               title: alb.title,
               cover_xl: alb.cover_xl,
@@ -367,39 +574,9 @@ export default function ArtistDetailScreen() {
               isFavorite: false,
               tracks: { data: [] },
               reviews: [],
-            });
+            }));
 
-            const dzOfficialAlbums = deezerAlbums
-              .filter((a) => a.record_type === 'album')
-              .map(toCatalog);
-            const dzOfficialEpsAndSingles = deezerAlbums
-              .filter((a) => a.record_type === 'ep' || a.record_type === 'single')
-              .map(toCatalog);
-
-            // Validação anti-homônimo: se já temos discografia oficial do artista selecionado,
-            // só mescla obras do Deezer se houver sobreposição de pelo menos 1 título real
-            // (evitando misturar álbuns de outro artista com o mesmo nome).
-            const dzTitleKeys = new Set(
-              deezerAlbums.map((a) => normTitleKey(a.title)).filter(Boolean)
-            );
-            const hasOverlapWithKnown = (existingList: CatalogAlbum[]) =>
-              existingList.length === 0 ||
-              existingList.some((item) => dzTitleKeys.has(normTitleKey(item.title)));
-
-            setAlbums((prev) => {
-              if (!hasOverlapWithKnown(prev)) return prev;
-              const merged = mergeDiscography(prev, dzOfficialAlbums, deezerIndex);
-              const urls = merged
-                .slice(0, 10)
-                .map((a) => a.cover_medium || a.cover_big)
-                .filter(Boolean);
-              if (urls.length > 0) Image.prefetch(urls).catch(() => {});
-              return merged;
-            });
-            setEpsAndSingles((prev) => {
-              if (!hasOverlapWithKnown(prev)) return prev;
-              return mergeDiscography(prev, dzOfficialEpsAndSingles, deezerIndex);
-            });
+            applyReconciledDiscography();
           })
           .catch(() => {});
       };
@@ -419,8 +596,8 @@ export default function ArtistDetailScreen() {
         setArtistGenre(dbData.artist.genre);
         setArtistCountry(dbData.artist.country || '');
         setArtistFans(dbData.artist.nbFans);
-        setAlbums(dbData.albums);
-        setEpsAndSingles(dbData.epsAndSingles);
+        dbCandidates = [...dbData.albums, ...dbData.epsAndSingles];
+        applyReconciledDiscography();
         setRelatedArtists(dbData.related);
         setArtistInfo((prev) => ({
           ...prev,
@@ -441,7 +618,25 @@ export default function ArtistDetailScreen() {
       const mbDetails = await mbPromise;
       if (!isMounted) return;
 
-      const resolvedName = dbData?.artist.name || mbDetails?.name || '';
+      const resolvedName =
+        dbData?.artist.name || mbDetails?.name || fallbackParamName || '';
+
+      if (!dbData && !mbDetails && fallbackParamName) {
+        setArtistName(fallbackParamName);
+        if (fallbackParamPhoto) {
+          setArtistBanner((prev) => prev || fallbackParamPhoto);
+        } else {
+          resolvePersonOfficialPhoto(fallbackParamName)
+            .then((photo) => {
+              if (isMounted && photo) {
+                setArtistBanner((prev) => prev || photo);
+              }
+            })
+            .catch(() => {});
+        }
+        triggerDeezerEnrichment(fallbackParamName, false);
+        triggerOfficialFactsEnrichment(fallbackParamName);
+      }
 
       if (mbDetails) {
         if (!dbData) {
@@ -497,9 +692,9 @@ export default function ArtistDetailScreen() {
         triggerDeezerEnrichment(resolvedName, Boolean(dbData && dbData.artist.nbFans > 0));
         triggerOfficialFactsEnrichment(resolvedName, mbDetails.wikidataId);
 
-        // Mescla discografia do Supabase com MusicBrainz sem duplicar e aplica capas do Deezer
-        setAlbums((prev) => mergeDiscography(prev, mbDetails.albums, deezerIndex));
-        setEpsAndSingles((prev) => mergeDiscography(prev, mbDetails.epsAndSingles, deezerIndex));
+        // Reconcilia discografia completa separando estritamente Álbuns Oficiais de Singles e EPs
+        mbCandidates = [...mbDetails.albums, ...mbDetails.epsAndSingles];
+        applyReconciledDiscography();
       }
 
       setIsLoading(false);
@@ -536,7 +731,7 @@ export default function ArtistDetailScreen() {
     return () => {
       isMounted = false;
     };
-  }, [id]);
+  }, [id, paramName, paramPhoto, paramRole]);
 
   const handleGoBack = () => {
     safeGoBack('/(tabs)/artists');
@@ -546,6 +741,26 @@ export default function ArtistDetailScreen() {
   const isSuperfan = Boolean(id && superfanIds.includes(id));
 
   const translatedArtistBio = useTranslatedText(artistInfo.bio);
+  const artistKindLabel = (() => {
+    if (isProducerView && typeof paramRole === 'string' && paramRole.trim()) {
+      return paramRole.trim();
+    }
+    const raw = String(artistInfo.type || '').toLowerCase();
+    if (
+      raw.includes('banda') ||
+      raw.includes('grupo') ||
+      raw.includes('group') ||
+      raw.includes('band') ||
+      raw.includes('orquestra') ||
+      raw.includes('orchestra') ||
+      raw.includes('coral') ||
+      raw.includes('choir') ||
+      raw.includes('duo')
+    ) {
+      return 'Banda';
+    }
+    return 'Artista';
+  })();
   const formattedActiveYears = (() => {
     const strict = formatStrictActiveYears(artistInfo.activeYears);
     if (!strict) return '';
@@ -577,6 +792,12 @@ export default function ArtistDetailScreen() {
       },
       currentlyFollowing
     );
+    showDynamicToast({
+      title: currentlyFollowing ? tr('Deixou de seguir') : tr('Seguindo artista'),
+      subtitle: artistName || 'Artista',
+      type: currentlyFollowing ? 'info' : 'success',
+      imageUri: artistBanner || undefined,
+    });
   };
 
   const handleToggleSuperfan = async () => {
@@ -622,6 +843,14 @@ export default function ArtistDetailScreen() {
       },
       currentlySuperfan
     );
+    showDynamicToast({
+      title: currentlySuperfan
+        ? tr('Superfã removido')
+        : tr('Agora você é Superfã!'),
+      subtitle: artistName || 'Artista',
+      type: currentlySuperfan ? 'info' : 'success',
+      imageUri: artistBanner || undefined,
+    });
   };
 
   if (isLoading) {
@@ -649,7 +878,228 @@ export default function ArtistDetailScreen() {
   }
 
   const displayedAlbums = albums.slice(0, visibleAlbumsCount);
-  const displayedEps = epsAndSingles.slice(0, visibleEpsCount);
+  const epsOnlyCount = epsAndSingles.filter((i) => i.record_type === 'ep').length;
+  const singlesOnlyCount = epsAndSingles.filter((i) => i.record_type === 'single').length;
+  const filteredEpsAndSingles =
+    singlesFilter === 'ep'
+      ? epsAndSingles.filter((i) => i.record_type === 'ep')
+      : singlesFilter === 'single'
+        ? epsAndSingles.filter((i) => i.record_type === 'single')
+        : epsAndSingles;
+  const displayedEps = filteredEpsAndSingles.slice(0, visibleEpsCount);
+
+  const producedOthersCount = producedAlbums.filter((w) => !w.isOwnWork).length;
+  const producedOwnCount = producedAlbums.filter((w) => w.isOwnWork).length;
+  const filteredProducedAlbums =
+    producedFilter === 'others'
+      ? producedAlbums.filter((w) => !w.isOwnWork)
+      : producedFilter === 'own'
+        ? producedAlbums.filter((w) => w.isOwnWork)
+        : producedAlbums;
+  const displayedProducedAlbums = filteredProducedAlbums.slice(
+    0,
+    visibleProducedCount
+  );
+
+  const producedWorksSection =
+    isLoadingProduced || producedAlbums.length > 0 ? (
+      <View style={styles.sectionBlock}>
+        <View style={styles.sectionHeaderRow}>
+          <Mic size={20} color={colors.primary} />
+          <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+            {tr(
+              producedAlbums.length > 0
+                ? `Trabalhos em Produção e Créditos (${producedAlbums.length})`
+                : 'Trabalhos em Produção e Créditos'
+            )}
+          </Text>
+        </View>
+
+        {producedOthersCount > 0 && producedOwnCount > 0 && (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+            {(
+              [
+                { key: 'all', label: `Todos (${producedAlbums.length})` },
+                {
+                  key: 'others',
+                  label: `Para outros artistas (${producedOthersCount})`,
+                },
+                { key: 'own', label: `Obras próprias (${producedOwnCount})` },
+              ] as const
+            ).map((chip) => {
+              const active = producedFilter === chip.key;
+              return (
+                <TouchableOpacity
+                  key={chip.key}
+                  onPress={() => {
+                    setProducedFilter(chip.key);
+                    setVisibleProducedCount(10);
+                  }}
+                  activeOpacity={0.8}
+                  style={{
+                    paddingHorizontal: 11,
+                    paddingVertical: 5,
+                    borderRadius: 999,
+                    borderWidth: 1,
+                    backgroundColor: active
+                      ? `${colors.primary}18`
+                      : 'transparent',
+                    borderColor: active
+                      ? `${colors.primary}55`
+                      : colors.border,
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11.5,
+                      fontWeight: '700',
+                      color: active
+                        ? colors.primary
+                        : colors.mutedForeground,
+                    }}
+                  >
+                    {tr(chip.label)}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+
+        {isLoadingProduced && producedAlbums.length === 0 ? (
+          <View style={{ paddingVertical: 24, alignItems: 'center', gap: 8 }}>
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
+              {tr('Carregando álbuns produzidos e creditados...')}
+            </Text>
+          </View>
+        ) : (
+          <>
+            <View style={styles.grid}>
+              {displayedProducedAlbums.map((work) => (
+                <TouchableOpacity
+                  key={`${work.id}-${work.artistName}`}
+                  style={[
+                    styles.releaseCard,
+                    {
+                      width: CARD_WIDTH,
+                      backgroundColor: colors.card,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                  onPress={() => router.push(`/album/${work.id}` as any)}
+                  activeOpacity={0.85}
+                >
+                  <CoverImage
+                    uri={work.coverUrl}
+                    albumTitle={work.title}
+                    albumArtist={work.artistName}
+                    style={styles.releaseCover}
+                    quality="low"
+                  />
+                  <Text
+                    style={[
+                      styles.releaseTitle,
+                      { color: colors.foreground },
+                    ]}
+                  >
+                    {work.title}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 11.5,
+                      fontWeight: '600',
+                      color: colors.primary,
+                      marginTop: 2,
+                    }}
+                  >
+                    {work.artistName}
+                  </Text>
+                  <View style={[styles.releaseFooter, { marginTop: 6 }]}>
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        color: colors.mutedForeground,
+                      }}
+                    >
+                      {work.releaseDate?.substring(0, 4) || '—'}
+                    </Text>
+                    <View
+                      style={[
+                        styles.tagPill,
+                        { backgroundColor: `${colors.primary}18`, maxWidth: CARD_WIDTH - 64 },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 9.5,
+                          fontWeight: '700',
+                          color: colors.primary,
+                        }}
+                        numberOfLines={1}
+                      >
+                        {tr(work.roles[0] || 'Créditos')}
+                      </Text>
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {(visibleProducedCount < filteredProducedAlbums.length ||
+              producedNextPage !== null) && (
+              <TouchableOpacity
+                onPress={handleLoadMoreProduced}
+                disabled={isLoadingMoreProduced}
+                style={[
+                  styles.loadMoreBtn,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.border,
+                    opacity: isLoadingMoreProduced ? 0.7 : 1,
+                  },
+                ]}
+              >
+                {isLoadingMoreProduced ? (
+                  <>
+                    <ActivityIndicator size="small" color={colors.primary} />
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '700',
+                        color: colors.foreground,
+                      }}
+                    >
+                      {tr('Carregando mais trabalhos...')}
+                    </Text>
+                  </>
+                ) : (
+                  <>
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '700',
+                        color: colors.foreground,
+                      }}
+                    >
+                      {visibleProducedCount < filteredProducedAlbums.length
+                        ? tr(
+                            `Ver mais trabalhos (+${Math.min(
+                              10,
+                              filteredProducedAlbums.length - visibleProducedCount
+                            )})`
+                          )
+                        : tr('Carregar mais trabalhos (+10)')}
+                    </Text>
+                    <ChevronDown size={16} color={colors.foreground} />
+                  </>
+                )}
+              </TouchableOpacity>
+            )}
+          </>
+        )}
+      </View>
+    ) : null;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -757,7 +1207,6 @@ export default function ArtistDetailScreen() {
                     textShadowColor: isDark ? 'rgba(0, 0, 0, 0.65)' : 'transparent',
                   },
                 ]}
-                numberOfLines={2}
               >
                 {artistName || 'Detalhes do Artista'}
               </Text>
@@ -771,7 +1220,7 @@ export default function ArtistDetailScreen() {
 
             <View style={styles.artistMetaRow}>
 
-              {/* Estilo Musical */}
+              {/* Tipo: Artista ou Banda */}
               <View
                 style={[
                   styles.genreBadge,
@@ -792,7 +1241,7 @@ export default function ArtistDetailScreen() {
                     color: isDark ? '#c4b5fd' : '#7c3aed',
                   }}
                 >
-                  {artistGenre}
+                  {tr(artistKindLabel)}
                 </Text>
               </View>
 
@@ -889,18 +1338,33 @@ export default function ArtistDetailScreen() {
               },
             ]}
           >
-            <View style={styles.statItem}>
-              <Text
-                style={[styles.statValue, { color: colors.foreground }]}
-              >
-                {albums.length}
-              </Text>
-              <Text
-                style={[styles.statLabel, { color: colors.mutedForeground }]}
-              >
-                {tr('Álbuns')}
-              </Text>
-            </View>
+            {isProducerView ? (
+              <View style={styles.statItem}>
+                <Text
+                  style={[styles.statValue, { color: colors.foreground }]}
+                >
+                  {producedAlbums.length}
+                </Text>
+                <Text
+                  style={[styles.statLabel, { color: colors.mutedForeground }]}
+                >
+                  {tr('Produções')}
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.statItem}>
+                <Text
+                  style={[styles.statValue, { color: colors.foreground }]}
+                >
+                  {albums.length}
+                </Text>
+                <Text
+                  style={[styles.statLabel, { color: colors.mutedForeground }]}
+                >
+                  {tr('Álbuns')}
+                </Text>
+              </View>
+            )}
 
             <View
               style={[
@@ -913,12 +1377,12 @@ export default function ArtistDetailScreen() {
               <Text
                 style={[styles.statValue, { color: colors.foreground }]}
               >
-                {epsAndSingles.length}
+                {isProducerView ? albums.length : epsAndSingles.length}
               </Text>
               <Text
                 style={[styles.statLabel, { color: colors.mutedForeground }]}
               >
-                {tr('EPs & Singles')}
+                {isProducerView ? tr('Álbuns Próprios') : tr('EPs & Singles')}
               </Text>
             </View>
 
@@ -943,13 +1407,16 @@ export default function ArtistDetailScreen() {
             </View>
           </View>
 
+          {/* Quando aberto via Produção e Créditos, exibe os álbuns produzidos/creditados em destaque primeiro */}
+          {isProducerView && producedWorksSection}
+
           {/* Seção de Álbuns */}
           {albums.length > 0 && (
             <View style={styles.sectionBlock}>
               <View style={styles.sectionHeaderRow}>
                 <Disc size={20} color={colors.primary} />
                 <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-                  {tr(`Álbuns de Estúdio (${albums.length})`)}
+                  {tr(`Álbuns Oficiais (${albums.length})`)}
                 </Text>
               </View>
 
@@ -980,7 +1447,6 @@ export default function ArtistDetailScreen() {
                         styles.releaseTitle,
                         { color: colors.foreground },
                       ]}
-                      numberOfLines={1}
                     >
                       {album.title}
                     </Text>
@@ -1040,78 +1506,134 @@ export default function ArtistDetailScreen() {
             </View>
           )}
 
-          {/* Seção de EPs e Singles */}
+          {/* Seção de Singles e EPs */}
           {epsAndSingles.length > 0 && (
             <View style={styles.sectionBlock}>
               <View style={styles.sectionHeaderRow}>
                 <Radio size={20} color={colors.primary} />
                 <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-                  {tr(`EPs e Singles (${epsAndSingles.length})`)}
+                  {tr(`Singles e EPs (${epsAndSingles.length})`)}
                 </Text>
               </View>
 
-              <View style={styles.grid}>
-                {displayedEps.map((item) => (
-                  <TouchableOpacity
-                    key={item.id}
-                    style={[
-                      styles.releaseCard,
-                      {
-                        width: CARD_WIDTH,
-                        backgroundColor: colors.card,
-                        borderColor: colors.border,
-                      },
-                    ]}
-                    onPress={() => router.push(`/album/${item.id}` as any)}
-                    activeOpacity={0.85}
-                  >
-                    <CoverImage
-                      uri={item.cover_medium || item.cover_big || item.cover_small}
-                      albumTitle={item.title}
-                      albumArtist={artistName || item.artist?.name}
-                      style={styles.releaseCover}
-                      quality="medium"
-                    />
-                    <Text
-                      style={[
-                        styles.releaseTitle,
-                        { color: colors.foreground },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {item.title}
-                    </Text>
-                    <View style={styles.releaseFooter}>
-                      <Text
-                        style={{
-                          fontSize: 11,
-                          color: colors.mutedForeground,
+              {epsOnlyCount > 0 && singlesOnlyCount > 0 && (
+                <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+                  {(
+                    [
+                      { key: 'all', label: `Todos (${epsAndSingles.length})` },
+                      { key: 'ep', label: `EPs (${epsOnlyCount})` },
+                      { key: 'single', label: `Singles (${singlesOnlyCount})` },
+                    ] as const
+                  ).map((chip) => {
+                    const active = singlesFilter === chip.key;
+                    return (
+                      <TouchableOpacity
+                        key={chip.key}
+                        onPress={() => {
+                          setSinglesFilter(chip.key);
+                          setVisibleEpsCount(10);
                         }}
-                      >
-                        {item.release_date?.substring(0, 4) || '—'}
-                      </Text>
-                      <View
-                        style={[
-                          styles.tagPill,
-                          { backgroundColor: colors.secondary },
-                        ]}
+                        activeOpacity={0.8}
+                        style={{
+                          paddingHorizontal: 11,
+                          paddingVertical: 5,
+                          borderRadius: 999,
+                          borderWidth: 1,
+                          backgroundColor: active
+                            ? `${colors.primary}18`
+                            : 'transparent',
+                          borderColor: active
+                            ? `${colors.primary}55`
+                            : colors.border,
+                        }}
                       >
                         <Text
                           style={{
-                            fontSize: 9.5,
+                            fontSize: 11.5,
                             fontWeight: '700',
+                            color: active
+                              ? colors.primary
+                              : colors.mutedForeground,
+                          }}
+                        >
+                          {chip.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
+
+              <View style={styles.grid}>
+                {displayedEps.map((item) => {
+                  const isEp = item.record_type === 'ep';
+                  return (
+                    <TouchableOpacity
+                      key={item.id}
+                      style={[
+                        styles.releaseCard,
+                        {
+                          width: CARD_WIDTH,
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                      onPress={() => router.push(`/album/${item.id}` as any)}
+                      activeOpacity={0.85}
+                    >
+                      <CoverImage
+                        uri={item.cover_medium || item.cover_big || item.cover_small}
+                        albumTitle={item.title}
+                        albumArtist={artistName || item.artist?.name}
+                        style={styles.releaseCover}
+                        quality="medium"
+                      />
+                      <Text
+                        style={[
+                          styles.releaseTitle,
+                          { color: colors.foreground },
+                        ]}
+                      >
+                        {item.title}
+                      </Text>
+                      <View style={styles.releaseFooter}>
+                        <Text
+                          style={{
+                            fontSize: 11,
                             color: colors.mutedForeground,
                           }}
                         >
-                          {item.record_type?.toUpperCase() || 'SINGLE'}
+                          {item.release_date?.substring(0, 4) || '—'}
                         </Text>
+                        <View
+                          style={[
+                            styles.tagPill,
+                            {
+                              backgroundColor: isEp
+                                ? `${colors.primary}18`
+                                : colors.secondary,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 9.5,
+                              fontWeight: '700',
+                              color: isEp
+                                ? colors.primary
+                                : colors.mutedForeground,
+                            }}
+                          >
+                            {isEp ? 'EP' : 'SINGLE'}
+                          </Text>
+                        </View>
                       </View>
-                    </View>
-                  </TouchableOpacity>
-                ))}
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
 
-              {visibleEpsCount < epsAndSingles.length && (
+              {visibleEpsCount < filteredEpsAndSingles.length && (
                 <TouchableOpacity
                   onPress={() => setVisibleEpsCount((prev) => prev + 10)}
                   style={[
@@ -1129,13 +1651,16 @@ export default function ArtistDetailScreen() {
                       color: colors.foreground,
                     }}
                   >
-                    {tr('Ver mais EPs e Singles')}
+                    {tr('Ver mais Singles e EPs')}
                   </Text>
                   <ChevronDown size={16} color={colors.foreground} />
                 </TouchableOpacity>
               )}
             </View>
           )}
+
+          {/* Para artistas abertos normalmente, exibe também os álbuns que produziram/creditaram para outros artistas */}
+          {!isProducerView && producedWorksSection}
 
           {/* Seção de Indicações e Premiações (todas as premiações e indicações da carreira) */}
           {(isLoadingAwards || artistAwards.length > 0) && (() => {
@@ -1486,7 +2011,6 @@ export default function ArtistDetailScreen() {
                         styles.relatedArtistName,
                         { color: colors.foreground },
                       ]}
-                      numberOfLines={1}
                     >
                       {relArtist.name}
                     </Text>

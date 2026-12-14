@@ -1,12 +1,12 @@
 import React from 'react';
-import Svg, { Path, Rect } from 'react-native-svg';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 interface StreamingIconProps {
   name: string;
   size?: number;
 }
 
-export function StreamingIcon({ name, size = 26 }: StreamingIconProps) {
+export function StreamingIcon({ name, size = 24 }: StreamingIconProps) {
   const norm = name.toLowerCase().trim();
 
   switch (norm) {
@@ -38,9 +38,48 @@ export function StreamingIcon({ name, size = 26 }: StreamingIconProps) {
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
           <Rect width="24" height="24" rx="12" fill="#FF0000" />
+          <Circle cx="12" cy="12" r="7.2" stroke="#ffffff" strokeWidth="1.4" />
+          <Path d="M10.1 8.8L15.6 12L10.1 15.2V8.8Z" fill="#ffffff" />
+        </Svg>
+      );
+
+    case 'deezer':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Rect width="24" height="24" rx="12" fill="#A238FF" />
+          {/* Oficial coração roxo/branco Deezer */}
           <Path
-            d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm-1.8 11.4V8.6L15.4 12l-5.2 3.4z"
+            d="M12 18.2c-.32 0-.64-.11-.9-.33-2.66-2.22-5.3-4.38-5.3-7.31 0-2.06 1.56-3.66 3.55-3.66 1.13 0 2.09.54 2.65 1.38.56-.84 1.52-1.38 2.65-1.38 1.99 0 3.55 1.6 3.55 3.66 0 2.93-2.64 5.09-5.3 7.31-.26.22-.58.33-.9.33z"
             fill="#ffffff"
+          />
+        </Svg>
+      );
+
+    case 'amazon music':
+    case 'amazon':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Rect width="24" height="24" rx="12" fill="#00A8E1" />
+          {/* Sorriso icônico Amazon + seta */}
+          <Path
+            d="M6.4 13.6c3.2 2.2 7.5 2.4 10.7.5"
+            stroke="#ffffff"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+          <Path
+            d="M15.4 12.9l2.4.7-.6 2.3"
+            stroke="#ffffff"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          {/* Barras de áudio estilizadas */}
+          <Path
+            d="M8.5 8.5v2.6M11 7.2v3.9M13.5 8.1v3M16 9v2.1"
+            stroke="#ffffff"
+            strokeWidth="1.7"
+            strokeLinecap="round"
           />
         </Svg>
       );
@@ -48,10 +87,27 @@ export function StreamingIcon({ name, size = 26 }: StreamingIconProps) {
     case 'tidal':
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-          <Rect width="24" height="24" rx="12" fill="#000000" />
+          <Rect width="24" height="24" rx="12" fill="#0B0B0D" />
           <Path
-            d="M8.2 9.1L6 6.9 3.8 9.1 6 11.3 8.2 9.1zm4.4 4.4l-2.2-2.2-2.2 2.2 2.2 2.2 2.2-2.2zm0-8.8L10.4 2.5 8.2 4.7l2.2 2.2 2.2-2.2zm4.4 4.4L14.8 6.9 12.6 9.1l2.2 2.2 2.2-2.2zm4.4 0l-2.2-2.2-2.2 2.2 2.2 2.2 2.2-2.2z"
-            fill="#00FFFF"
+            d="M7.6 10.2L5.6 8.2 3.6 10.2 5.6 12.2 7.6 10.2zm4.4 0L10 8.2 8 10.2 10 12.2 12 10.2zm4.4 0L14.4 8.2 12.4 10.2 14.4 12.2 16.4 10.2zm-4.4 4.4L10 12.6 8 14.6 10 16.6 12 14.6zm8.4-4.4L18.4 8.2 16.4 10.2 18.4 12.2 20.4 10.2z"
+            fill="#ffffff"
+          />
+        </Svg>
+      );
+
+    case 'soundcloud':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Rect width="24" height="24" rx="12" fill="#FF5500" />
+          <Path
+            d="M16.9 10.6c-.28 0-.55.05-.8.15-.3-1.85-1.9-3.25-3.83-3.25-.47 0-.93.09-1.34.25-.16.06-.2.13-.2.26v6.99c0 .15.12.27.27.27h5.9c1.24 0 2.25-1.01 2.25-2.25 0-1.34-1.01-2.42-2.25-2.42z"
+            fill="#ffffff"
+          />
+          <Path
+            d="M9.5 9.2v6M7.7 10.3v4.9M5.9 11.7v3.3"
+            stroke="#ffffff"
+            strokeWidth="1.25"
+            strokeLinecap="round"
           />
         </Svg>
       );

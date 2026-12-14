@@ -33,6 +33,7 @@ import { CoverImage } from '@/components/CoverImage';
 import { TranslatableUserText } from '@/components/TranslatableUserText';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
+import { showDynamicToast } from '@/context/ToastContext';
 import { useAuth } from '@/context/AuthContext';
 import { safeGoBack } from '@/utils/navigation';
 import { formatRating } from '@/utils/rating';
@@ -255,14 +256,39 @@ export default function AlbumCommunityScreen() {
           if (editingComment?.id === commentId) {
             handleCancelContext();
           }
+          showDynamicToast({
+            title: tr('Comentário excluído'),
+            subtitle: album?.title || String(paramTitle || ''),
+            type: 'info',
+            imageUri:
+              album?.cover_medium ||
+              album?.cover_big ||
+              String(paramCover || '') ||
+              undefined,
+          });
         } else {
-          Alert.alert('Erro', 'Não foi possível excluir o comentário.');
+          showDynamicToast({
+            title: tr('Erro ao excluir'),
+            subtitle: tr('Não foi possível excluir o comentário.'),
+            type: 'error',
+          });
         }
       } finally {
         setDeletingCommentId(null);
       }
     },
-    [user?.id, deletingCommentId, editingComment?.id, handleCancelContext]
+    [
+      user?.id,
+      deletingCommentId,
+      editingComment?.id,
+      handleCancelContext,
+      album?.title,
+      album?.cover_medium,
+      album?.cover_big,
+      paramTitle,
+      paramCover,
+      tr,
+    ]
   );
 
   const handleDelete = useCallback(
@@ -312,8 +338,22 @@ export default function AlbumCommunityScreen() {
           );
           setEditingComment(null);
           setDraftText('');
+          showDynamicToast({
+            title: tr('Comentário editado'),
+            subtitle: album?.title || String(paramTitle || ''),
+            type: 'success',
+            imageUri:
+              album?.cover_medium ||
+              album?.cover_big ||
+              String(paramCover || '') ||
+              undefined,
+          });
         } else {
-          Alert.alert('Erro', 'Não foi possível editar o comentário.');
+          showDynamicToast({
+            title: tr('Erro ao editar'),
+            subtitle: tr('Não foi possível editar o comentário.'),
+            type: 'error',
+          });
         }
         return;
       }
@@ -354,8 +394,24 @@ export default function AlbumCommunityScreen() {
         }
         setReplyingTo(null);
         setDraftText('');
+        showDynamicToast({
+          title: rootParentId
+            ? tr('Resposta publicada')
+            : tr('Comentário publicado'),
+          subtitle: album?.title || String(paramTitle || ''),
+          type: 'success',
+          imageUri:
+            album?.cover_medium ||
+            album?.cover_big ||
+            String(paramCover || '') ||
+            undefined,
+        });
       } else {
-        Alert.alert('Erro', 'Não foi possível enviar seu comentário. Tente novamente.');
+        showDynamicToast({
+          title: tr('Erro ao publicar'),
+          subtitle: tr('Não foi possível enviar seu comentário. Tente novamente.'),
+          type: 'error',
+        });
       }
     } finally {
       setIsSubmitting(false);
@@ -373,6 +429,7 @@ export default function AlbumCommunityScreen() {
     paramCover,
     authProfile,
     isMember,
+    tr,
   ]);
 
   const handleToggleMembership = useCallback(async () => {
@@ -403,10 +460,22 @@ export default function AlbumCommunityScreen() {
       setIsMember(res.isMember);
       setMembersCount(res.membersCount);
       setCommunityExists(res.exists);
+      showDynamicToast({
+        title: res.isMember
+          ? tr('Você entrou na comunidade')
+          : tr('Você saiu da comunidade'),
+        subtitle: album?.title || String(paramTitle || ''),
+        type: res.isMember ? 'success' : 'info',
+        imageUri:
+          album?.cover_medium ||
+          album?.cover_big ||
+          String(paramCover || '') ||
+          undefined,
+      });
     } finally {
       setIsTogglingMember(false);
     }
-  }, [isTogglingMember, user?.id, album, albumId, paramTitle, paramArtist, paramCover]);
+  }, [isTogglingMember, user?.id, album, albumId, paramTitle, paramArtist, paramCover, tr]);
 
   // Agrupa comentários principais com suas respostas aninhadas
   const threads = useMemo<CommentThreadGroup[]>(() => {
@@ -674,14 +743,12 @@ export default function AlbumCommunityScreen() {
 
             <Text
               style={[styles.compactAlbumTitle, { color: colors.foreground }]}
-              numberOfLines={2}
             >
               {album?.title || String(paramTitle || 'Álbum')}
             </Text>
 
             <Text
               style={[styles.compactAlbumArtist, { color: colors.mutedForeground }]}
-              numberOfLines={1}
             >
               {album?.artist?.name || String(paramArtist || 'Artista')}
               {releaseYear ? ` • ${releaseYear}` : ''}

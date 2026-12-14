@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { safeGoBack } from '@/utils/navigation';
+import { showDynamicToast } from '@/context/ToastContext';
 import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
@@ -101,6 +102,11 @@ export default function FriendsScreen() {
       const ok = await acceptFriendRequest(user.id, req.requesterId);
       if (ok) {
         await loadData();
+        showDynamicToast({
+          title: tr('Solicitação aceita'),
+          subtitle: `@${req.username}`,
+          type: 'success',
+        });
       }
     } finally {
       setProcessingRequesterId(null);
@@ -116,6 +122,11 @@ export default function FriendsScreen() {
         setPendingRequests((prev) =>
           prev.filter((r) => r.requesterId !== req.requesterId)
         );
+        showDynamicToast({
+          title: tr('Solicitação recusada'),
+          subtitle: `@${req.username}`,
+          type: 'info',
+        });
       }
     } finally {
       setProcessingRequesterId(null);
@@ -153,6 +164,11 @@ export default function FriendsScreen() {
       return next;
     });
     notifyCatalogUpdated();
+    showDynamicToast({
+      title: currentlyMuted ? tr('Usuário reativado') : tr('Usuário silenciado'),
+      subtitle: `@${friend.username}`,
+      type: currentlyMuted ? 'success' : 'info',
+    });
   };
 
   const handleRemoveFriend = (friend: FriendProfileRecord) => {
@@ -166,6 +182,11 @@ export default function FriendsScreen() {
         const ok = await removeOrCancelFriendship(user.id, friend.id);
         if (ok) {
           setFriends((prev) => prev.filter((f) => f.id !== friend.id));
+          showDynamicToast({
+            title: tr('Amigo removido'),
+            subtitle: `@${friend.username}`,
+            type: 'info',
+          });
         }
       }
     );
@@ -182,6 +203,11 @@ export default function FriendsScreen() {
         const ok = await blockUser(user.id, friend.id, friend.username);
         if (ok) {
           setFriends((prev) => prev.filter((f) => f.id !== friend.id));
+          showDynamicToast({
+            title: tr('Usuário bloqueado'),
+            subtitle: `@${friend.username}`,
+            type: 'info',
+          });
         }
       }
     );

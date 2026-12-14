@@ -14,7 +14,6 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useSettings } from '@/context/SettingsContext';
 import { useAppTheme } from '@/context/ThemeContext';
-import { showDynamicToast } from '@/context/ToastContext';
 import { useKeyboardHeight } from '@/hooks/use-keyboard-height';
 import { signInWithOAuthProvider } from '@/services/auth.service';
 import {
@@ -498,11 +497,6 @@ export default function SettingsScreen() {
     const finalMsg = message ? tr(message) : t('common.savedMessage');
     triggerHaptic(15);
     showToast(finalMsg);
-    showDynamicToast({
-      title: t('common.savedTitle'),
-      subtitle: finalMsg,
-      type: 'success',
-    });
 
     if (openedDirectlySection && activeSection === openedDirectlySection) {
       safeGoBack('/(tabs)/profile');

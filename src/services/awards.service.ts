@@ -29,6 +29,7 @@ const allArtistAwardsCache = new Map<string, ArtistAwardRecord[]>();
 const inflightAllArtistAwards = new Map<string, Promise<ArtistAwardRecord[]>>();
 const albumAwardsCache = new Map<string, AlbumAward[]>();
 const inflightAlbumAwards = new Map<string, Promise<AlbumAward[]>>();
+const discoveredAlbumAwardsByArtist = new Map<string, ArtistAwardRecord[]>();
 
 interface CeremonyDefinition {
   key: string;
@@ -1280,7 +1281,9 @@ function detectWikiAwardResult(raw: string): 'winner' | 'nominee' | null {
 }
 
 function normAwardTitle(s: string): string {
-  return s
+  const raw = (s || '').trim();
+  if (!raw) return '';
+  const stripped = raw
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
@@ -1288,6 +1291,64 @@ function normAwardTitle(s: string): string {
     .replace(/\[[^\]]*\]/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
+  return stripped || raw.toLowerCase();
+}
+
+export function getCanonicalAwardKey(
+  award: {
+    ceremonyName?: string;
+    awardName?: string;
+    category?: string;
+    year?: string;
+    albumTitle?: string;
+  },
+  includeWork = false
+): string {
+  const detected = detectAwardCeremony(
+    award.ceremonyName || award.awardName || award.category || ''
+  );
+  const normCat = normAwardTitle(award.category || '');
+  const year = String(award.year || '').trim();
+  if (!includeWork) {
+    return `${detected.ceremonyKey}::${normCat}::${year}`;
+  }
+  const normWork = award.albumTitle ? normAwardTitle(award.albumTitle) : '';
+  return `${detected.ceremonyKey}::${normCat}::${year}::${normWork}`;
+}
+
+function mergeLanguageWikiAwards(
+  enList: ArtistAwardRecord[],
+  ptList: ArtistAwardRecord[],
+  esList: ArtistAwardRecord[]
+): ArtistAwardRecord[] {
+  const lists = [
+    { lang: 'en', items: enList },
+    { lang: 'pt', items: ptList },
+    { lang: 'es', items: esList },
+  ].sort((a, b) => b.items.length - a.items.length);
+
+  const primary = lists[0];
+  if (!primary || primary.items.length === 0) return [];
+
+  const merged: ArtistAwardRecord[] = [...primary.items];
+  const coveredCeremonyYear = new Set<string>();
+
+  for (const aw of primary.items) {
+    const det = detectAwardCeremony(aw.ceremonyName || aw.awardName || aw.category);
+    coveredCeremonyYear.add(`${det.ceremonyKey}::${aw.year || ''}`);
+  }
+
+  for (const secondary of lists.slice(1)) {
+    for (const aw of secondary.items) {
+      const det = detectAwardCeremony(aw.ceremonyName || aw.awardName || aw.category);
+      const cyKey = `${det.ceremonyKey}::${aw.year || ''}`;
+      if (!coveredCeremonyYear.has(cyKey)) {
+        merged.push(aw);
+      }
+    }
+  }
+
+  return merged;
 }
 
 function stripAlbumEditionSuffix(title: string): string {
@@ -1384,6 +1445,7 @@ function parseWikiAwardTables(
     albumTitle: string;
     altAlbumTitles?: string[];
     requireWorkMatch: boolean;
+    filterExplicitWorkMismatch?: boolean;
     fallbackYear?: string;
   }
 ): ArtistAwardRecord[] {
@@ -1456,7 +1518,13 @@ function parseWikiAwardTables(
     if (!result) return;
 
     const work = cols.work >= 0 && values[cols.work] ? cleanWikiText(values[cols.work]!) : '';
+    const isGenericAlbumRef =
+      /^(n\/a|—|-|album|the album|o [aá]lbum|el [aá]lbum|this album|este [aá]lbum|itself)$/i.test(
+        work
+      );
     if (options.requireWorkMatch) {
+      if (!matchesTargetAlbum(work, targets)) return;
+    } else if (options.filterExplicitWorkMismatch && cols.work >= 0 && work && !isGenericAlbumRef) {
       if (!matchesTargetAlbum(work, targets)) return;
     }
 
@@ -1651,56 +1719,9 @@ async function fetchAlbumAwardsFromWikipediaTables(
   const normArtist = artistName ? normAwardTitle(artistName) : '';
   const altTitles = Array.from(new Set([rawOriginalTitle, albumTitle, cleanBase].filter(Boolean)));
 
-  const tasks: Promise<AlbumAward[]>[] = [];
-
-  // 1. Página dedicada de prêmios do artista na Wikipedia EN
-  if (artistName && normArtist) {
-    tasks.push(
-      (async () => {
-        const listTitle = await searchWikipediaPageTitle(
-          'en',
-          `List of awards and nominations received by ${artistName}`,
-          (t) => /awards and nominations/i.test(t) && normAwardTitle(t).includes(normArtist)
-        );
-        if (!listTitle) return [];
-        const wt = await fetchWikipediaWikitext('en', listTitle);
-        return wt
-          ? parseWikiAwardTables(wt, {
-              albumTitle: cleanBase,
-              altAlbumTitles: altTitles,
-              requireWorkMatch: true,
-              fallbackYear: releaseYear,
-            })
-          : [];
-      })()
-    );
-
-    // 2. Página dedicada de prêmios do artista na Wikipedia PT (essencial para artistas brasileiros)
-    tasks.push(
-      (async () => {
-        const listTitle = await searchWikipediaPageTitle(
-          'pt',
-          `Lista de prêmios e indicações recebidos por ${artistName}`,
-          (t) =>
-            /pr[eê]mios e indica[cç][oõ]es/i.test(t) && normAwardTitle(t).includes(normArtist)
-        );
-        if (!listTitle) return [];
-        const wt = await fetchWikipediaWikitext('pt', listTitle);
-        return wt
-          ? parseWikiAwardTables(wt, {
-              albumTitle: cleanBase,
-              altAlbumTitles: altTitles,
-              requireWorkMatch: true,
-              fallbackYear: releaseYear,
-            })
-          : [];
-      })()
-    );
-  }
-
-  // 3. Artigo oficial do álbum na Wikipedia EN
-  tasks.push(
-    (async () => {
+  const [enAlbumAwards, ptAlbumAwards, esAlbumAwards] = await Promise.all([
+    // 1. Artigo oficial do álbum na Wikipedia EN
+    (async (): Promise<ArtistAwardRecord[]> => {
       const query = artistName ? `"${cleanBase}" ${artistName} album` : `"${cleanBase}" album`;
       const albTitle = await searchWikipediaPageTitle('en', query, (t, s) =>
         isMatchingAlbumPageTitle(t, s, normAlbum, normArtist)
@@ -1712,15 +1733,14 @@ async function fetchAlbumAwardsFromWikipediaTables(
             albumTitle: cleanBase,
             altAlbumTitles: altTitles,
             requireWorkMatch: false,
+            filterExplicitWorkMismatch: true,
             fallbackYear: releaseYear,
           })
         : [];
-    })()
-  );
+    })(),
 
-  // 4. Artigo oficial do álbum na Wikipedia PT
-  tasks.push(
-    (async () => {
+    // 2. Artigo oficial do álbum na Wikipedia PT
+    (async (): Promise<ArtistAwardRecord[]> => {
       const query = artistName ? `"${cleanBase}" ${artistName} álbum` : `"${cleanBase}" álbum`;
       const albTitle = await searchWikipediaPageTitle('pt', query, (t, s) =>
         isMatchingAlbumPageTitle(t, s, normAlbum, normArtist)
@@ -1732,15 +1752,14 @@ async function fetchAlbumAwardsFromWikipediaTables(
             albumTitle: cleanBase,
             altAlbumTitles: altTitles,
             requireWorkMatch: false,
+            filterExplicitWorkMismatch: true,
             fallbackYear: releaseYear,
           })
         : [];
-    })()
-  );
+    })(),
 
-  // 5. Artigo oficial do álbum na Wikipedia ES (álbuns latinos/espanhóis)
-  tasks.push(
-    (async () => {
+    // 3. Artigo oficial do álbum na Wikipedia ES (álbuns latinos/espanhóis)
+    (async (): Promise<ArtistAwardRecord[]> => {
       const query = artistName ? `"${cleanBase}" ${artistName} álbum` : `"${cleanBase}" álbum`;
       const albTitle = await searchWikipediaPageTitle('es', query, (t, s) =>
         isMatchingAlbumPageTitle(t, s, normAlbum, normArtist)
@@ -1752,14 +1771,14 @@ async function fetchAlbumAwardsFromWikipediaTables(
             albumTitle: cleanBase,
             altAlbumTitles: altTitles,
             requireWorkMatch: false,
+            filterExplicitWorkMismatch: true,
             fallbackYear: releaseYear,
           })
         : [];
-    })()
-  );
+    })(),
+  ]);
 
-  const settled = await Promise.all(tasks);
-  return settled.flat();
+  return mergeLanguageWikiAwards(enAlbumAwards, ptAlbumAwards, esAlbumAwards);
 }
 
 /**
@@ -1813,9 +1832,9 @@ export async function fetchAlbumAwardsFromApi(
     try {
       const cleanBaseTitle = stripAlbumEditionSuffix(cleanTitle) || cleanTitle;
 
-      const [wikiTableAwards, artistAwards, wikidataAlbumClaims] = await Promise.all([
+      const [wikiTableAwards, allArtistAwards, wikidataAlbumClaims] = await Promise.all([
         fetchAlbumAwardsFromWikipediaTables(cleanBaseTitle, cleanTitle, artistName, releaseYear),
-        artistName ? fetchArtistAwardsFromWikidata(artistName) : Promise.resolve([]),
+        artistName ? fetchAllArtistAwardsFromApi(artistName) : Promise.resolve([]),
         (async (): Promise<AlbumAward[]> => {
           const out: AlbumAward[] = [];
           try {
@@ -1829,17 +1848,17 @@ export async function fetchAlbumAwardsFromApi(
             const wdSearchJson = await wdSearchRes.json();
             const candidates: any[] = Array.isArray(wdSearchJson?.search) ? wdSearchJson.search : [];
             const normArtist = (artistName || '').toLowerCase().trim();
-            const albumCand =
-              candidates.find((c) => {
-                const desc = String(c?.description || '').toLowerCase();
-                const isAlbumDesc = /album|extended play|ep|mixtape|soundtrack|disco|álbum/.test(desc);
-                return isAlbumDesc && (!normArtist || desc.includes(normArtist));
-              }) ||
-              candidates.find((c) =>
-                /album|extended play|ep|mixtape|soundtrack|disco|álbum/i.test(
-                  String(c?.description || '')
-                )
-              );
+            const albumCand = normArtist
+              ? candidates.find((c) => {
+                  const desc = String(c?.description || '').toLowerCase();
+                  const isAlbumDesc = /album|extended play|ep|mixtape|soundtrack|disco|álbum/.test(desc);
+                  return isAlbumDesc && desc.includes(normArtist);
+                })
+              : candidates.find((c) =>
+                  /album|extended play|ep|mixtape|soundtrack|disco|álbum/i.test(
+                    String(c?.description || '')
+                  )
+                );
 
             if (!albumCand?.id) return out;
 
@@ -1885,21 +1904,12 @@ export async function fetchAlbumAwardsFromApi(
         })(),
       ]);
 
-      for (const aw of wikiTableAwards) pushUnique(aw);
-      for (const aw of wikidataAlbumClaims) pushUnique(aw);
-
+      // 1. Primeiro adiciona os prêmios/indicações deste álbum vindos da lista oficial do artista
+      //    (garante sincronização exata com a tela do artista, sem vazar prêmios de outros álbuns ou de carreira)
       const targetNorms = [normAwardTitle(cleanBaseTitle), normAwardTitle(cleanTitle)].filter(Boolean);
-      const minYear = releaseYear ? Number(releaseYear) : 0;
-      for (const aa of artistAwards) {
+      for (const aa of allArtistAwards) {
         const workMatch = aa.albumTitle ? matchesTargetAlbum(aa.albumTitle, targetNorms) : false;
-        const yearNum = Number(aa.year || 0);
-        const isAlbumCategoryInWindow =
-          minYear > 0 &&
-          yearNum >= minYear &&
-          yearNum <= minYear + 2 &&
-          /album|álbum|disco|record of the year|gravação do ano/i.test(aa.category);
-
-        if (workMatch || isAlbumCategoryInWindow) {
+        if (workMatch) {
           pushUnique({
             id: `art-alb-${aa.id}`,
             ceremony: aa.ceremony,
@@ -1910,6 +1920,58 @@ export async function fetchAlbumAwardsFromApi(
             isWinner: aa.isWinner,
             result: aa.result,
           });
+        }
+      }
+
+      // 2. Complementa com prêmios específicos encontrados na página do próprio álbum (Wikipedia + Wikidata)
+      //    sem duplicar cerimônias/anos já trazidos pela lista oficial do artista
+      const artistAlbumCountBefore = collected.length;
+      for (const aw of wikiTableAwards) pushUnique(aw);
+      for (const aw of wikidataAlbumClaims) pushUnique(aw);
+
+      // 3. Sincronização reversa: se a página do álbum descobriu prêmios extras que não estavam na lista do artista,
+      //    registra para que a tela do artista também reflita 100% dessas indicações/vitórias
+      if (artistName && collected.length > artistAlbumCountBefore) {
+        const artistNormKey = artistName.trim().toLowerCase();
+        const extraAwards: ArtistAwardRecord[] = collected
+          .slice(artistAlbumCountBefore)
+          .map((aw) => ({ ...aw, albumTitle: cleanBaseTitle }));
+        const prevExtras = discoveredAlbumAwardsByArtist.get(artistNormKey) || [];
+        const existingKeys = new Set(prevExtras.map((a) => getCanonicalAwardKey(a, true)));
+        const mergedExtras = [...prevExtras];
+        for (const ea of extraAwards) {
+          const k = getCanonicalAwardKey(ea, true);
+          if (!existingKeys.has(k)) {
+            existingKeys.add(k);
+            mergedExtras.push(ea);
+          }
+        }
+        discoveredAlbumAwardsByArtist.set(artistNormKey, mergedExtras);
+
+        // Atualiza o cache do artista em memória se já estiver populado
+        for (const [ck, cachedList] of allArtistAwardsCache.entries()) {
+          if (ck.startsWith(`${artistNormKey}::`)) {
+            const cKeys = new Set(cachedList.map((a) => getCanonicalAwardKey(a, false)));
+            let changed = false;
+            const nextList = [...cachedList];
+            for (const ea of extraAwards) {
+              const k = getCanonicalAwardKey(ea, false);
+              if (!cKeys.has(k)) {
+                cKeys.add(k);
+                nextList.push(ea);
+                changed = true;
+              }
+            }
+            if (changed) {
+              nextList.sort((a, b) => {
+                const yearDiff = Number(b.year || 0) - Number(a.year || 0);
+                if (yearDiff !== 0) return yearDiff;
+                if (a.isWinner !== b.isWinner) return a.isWinner ? -1 : 1;
+                return a.ceremonyName.localeCompare(b.ceremonyName);
+              });
+              allArtistAwardsCache.set(ck, nextList);
+            }
+          }
         }
       }
 
@@ -2052,10 +2114,13 @@ export async function fetchAllArtistAwardsFromApi(
         fetchArtistAwardsFromWikidata(cleanName, knownWikidataId),
       ]);
 
-      for (const aw of enWikiAwards) pushUnique(aw);
-      for (const aw of ptWikiAwards) pushUnique(aw);
-      for (const aw of esWikiAwards) pushUnique(aw);
+      const mergedWikiAwards = mergeLanguageWikiAwards(enWikiAwards, ptWikiAwards, esWikiAwards);
+      for (const aw of mergedWikiAwards) pushUnique(aw);
       for (const aw of wdAwards) pushUnique(aw);
+
+      // Inclui também quaisquer prêmios extras descobertos ao visitar álbuns desse artista
+      const discoveredExtras = discoveredAlbumAwardsByArtist.get(cleanName.toLowerCase()) || [];
+      for (const ea of discoveredExtras) pushUnique(ea);
 
       collected.sort((a, b) => {
         const yearDiff = Number(b.year || 0) - Number(a.year || 0);

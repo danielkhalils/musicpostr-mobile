@@ -667,13 +667,11 @@ export default function CommunityReviewsScreen() {
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                       <Text
                         style={{ fontSize: 13.5, fontWeight: '800', color: colors.foreground }}
-                        numberOfLines={1}
                       >
                         {alb.title}
                       </Text>
                       <Text
                         style={{ fontSize: 11.5, color: colors.mutedForeground }}
-                        numberOfLines={1}
                       >
                         {alb.artist?.name || 'Artista'}
                       </Text>
@@ -806,7 +804,6 @@ export default function CommunityReviewsScreen() {
                 </View>
                 <Text
                   style={[styles.circleCommunityTitle, { color: colors.foreground }]}
-                  numberOfLines={2}
                 >
                   {alb.title}
                 </Text>

@@ -305,7 +305,6 @@ export const FeedPostCard = React.memo(function FeedPostCard({
             <View style={styles.compactTitleLine}>
               <Text
                 style={[styles.compactTitle, { color: colors.foreground }]}
-                numberOfLines={1}
               >
                 {item.albumTitle}
               </Text>
@@ -338,7 +337,6 @@ export const FeedPostCard = React.memo(function FeedPostCard({
             {!isIdolActivity && (
               <Text
                 style={[styles.compactArtist, { color: colors.mutedForeground }]}
-                numberOfLines={1}
               >
                 {item.artistName}
               </Text>

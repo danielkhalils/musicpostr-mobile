@@ -1,3 +1,4 @@
+import { safeSemanticKey } from '@/utils/text';
 import { onStorageHydrated, Storage } from './storage';
 
 /**
@@ -9,7 +10,7 @@ import { onStorageHydrated, Storage } from './storage';
 
 const CACHE_KEY = 'musicpostr_artist_images_v1';
 const PROFILE_CACHE_KEY = 'musicpostr_artist_profiles_v1';
-const DISCOGRAPHY_CACHE_PREFIX = 'musicpostr_deezer_discog_v1_';
+const DISCOGRAPHY_CACHE_PREFIX = 'musicpostr_deezer_discog_v2_';
 const DISCOGRAPHY_TTL_MS = 1000 * 60 * 60 * 24 * 3; // 3 dias
 
 export interface DeezerArtistProfile {
@@ -29,6 +30,7 @@ export interface DeezerAlbumCover {
   cover_small: string;
   release_date: string;
   record_type: 'album' | 'ep' | 'single';
+  trackCount?: number;
 }
 
 const memory = new Map<string, string | null>();
@@ -86,21 +88,11 @@ function persist() {
 }
 
 export function normalizeArtistKey(name: string): string {
-  return name
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/&/g, 'and')
-    .replace(/[^a-z0-9]/g, '');
+  return safeSemanticKey(String(name || '').replace(/&/g, 'and'));
 }
 
 export function normalizeAlbumTitle(title: string): string {
-  return title
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/&/g, 'and')
-    .replace(/[^a-z0-9]/g, '');
+  return safeSemanticKey(String(title || '').replace(/&/g, 'and'));
 }
 
 export function normalizeAlbumTitleBase(title: string): string {
@@ -261,7 +253,9 @@ export async function fetchDeezerArtistAlbums(
       for (const alb of rawList) {
         const coverBig = alb?.cover_big || alb?.cover_xl || alb?.cover_medium || '';
         if (isAlbumPlaceholder(coverBig)) continue;
-        const rt = String(alb?.record_type || 'album').toLowerCase();
+        const rt = String(alb?.record_type || '').toLowerCase();
+        // Ignora compilações/coletâneas (`compile`) para nunca misturar com álbuns oficiais
+        if (rt !== 'album' && rt !== 'ep' && rt !== 'single') continue;
         const recordType: 'album' | 'ep' | 'single' =
           rt === 'ep' ? 'ep' : rt === 'single' ? 'single' : 'album';
 
@@ -274,6 +268,7 @@ export async function fetchDeezerArtistAlbums(
           cover_small: alb.cover_small || alb.cover_medium || coverBig,
           release_date: String(alb.release_date || ''),
           record_type: recordType,
+          trackCount: typeof alb.nb_tracks === 'number' ? alb.nb_tracks : undefined,
         });
       }
 

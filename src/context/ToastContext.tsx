@@ -16,8 +16,10 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Image } from 'expo-image';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   Info,
   XCircle,
@@ -30,6 +32,7 @@ export interface DynamicToastPayload {
   subtitle?: string;
   type?: DynamicToastType;
   durationMs?: number;
+  imageUri?: string;
 }
 
 interface ToastContextValue {
@@ -196,14 +199,33 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               activeOpacity={0.9}
               style={styles.islandInner}
             >
-              <View
-                style={[
-                  styles.iconCircle,
-                  { backgroundColor: `${accentColor}22` },
-                ]}
-              >
-                {renderIcon()}
-              </View>
+              {toast.imageUri ? (
+                <View style={styles.thumbWrap}>
+                  <Image
+                    source={{ uri: toast.imageUri }}
+                    style={styles.thumbImage}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                  />
+                  <View
+                    style={[
+                      styles.thumbBadge,
+                      { backgroundColor: accentColor },
+                    ]}
+                  >
+                    <Check size={9} color="#ffffff" strokeWidth={3} />
+                  </View>
+                </View>
+              ) : (
+                <View
+                  style={[
+                    styles.iconCircle,
+                    { backgroundColor: `${accentColor}22` },
+                  ]}
+                >
+                  {renderIcon()}
+                </View>
+              )}
               <View style={styles.textCol}>
                 <Text style={styles.titleText} numberOfLines={1}>
                   {toast.title}
@@ -258,6 +280,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
+  },
+  thumbWrap: {
+    width: 36,
+    height: 36,
+    position: 'relative',
+    flexShrink: 0,
+  },
+  thumbImage: {
+    width: 36,
+    height: 36,
+    borderRadius: 9,
+    backgroundColor: '#27272a',
+  },
+  thumbBadge: {
+    position: 'absolute',
+    right: -3,
+    bottom: -3,
+    width: 15,
+    height: 15,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#111114',
   },
   textCol: {
     flexShrink: 1,

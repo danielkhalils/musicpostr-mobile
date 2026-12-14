@@ -2,6 +2,7 @@ import { formatSocialDate } from '@/utils/date';
 import {
   fetchAlbumAwardsFromApi,
   fetchAllArtistAwardsFromApi,
+  getCanonicalAwardKey,
 } from './awards.service';
 import {
   notifyCatalogUpdated,
@@ -1171,16 +1172,30 @@ export async function getAlbumAwardsFromSupabase(
         artistName?.trim(),
         releaseDate
       );
-      const seen = new Set(
-        dbResults.map((a) => `${(a.awardName || a.ceremonyName).toLowerCase()}::${a.category.toLowerCase()}`)
-      );
+      const indexByKey = new Map<string, number>();
+      dbResults.forEach((a, idx) => {
+        indexByKey.set(getCanonicalAwardKey(a, false), idx);
+      });
       for (const aw of apiAwards) {
-        const key = `${(aw.awardName || aw.ceremonyName).toLowerCase()}::${aw.category.toLowerCase()}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          dbResults.push(aw);
+        const key = getCanonicalAwardKey(aw, false);
+        const existingIdx = indexByKey.get(key);
+        if (existingIdx !== undefined) {
+          if (aw.isWinner && !dbResults[existingIdx].isWinner) {
+            dbResults[existingIdx] = {
+              ...dbResults[existingIdx],
+              isWinner: true,
+              result: 'winner',
+            };
+          }
+          continue;
         }
+        indexByKey.set(key, dbResults.length);
+        dbResults.push(aw);
       }
+      dbResults.sort((a, b) => {
+        if (a.isWinner !== b.isWinner) return a.isWinner ? -1 : 1;
+        return Number(b.year || 0) - Number(a.year || 0);
+      });
     } catch {
       // ignore
     }
@@ -1262,18 +1277,25 @@ export async function getArtistAwardsFromSupabase(
   if (artistName && artistName.trim()) {
     try {
       const wikiAwards = await fetchAllArtistAwardsFromApi(artistName.trim());
-      const seen = new Set(
-        dbAwards.map(
-          (a) =>
-            `${(a.ceremonyName || a.awardName || '').toLowerCase()}::${a.category.toLowerCase()}::${a.year}::${(a.albumTitle || '').toLowerCase()}`
-        )
-      );
+      const indexByKey = new Map<string, number>();
+      dbAwards.forEach((a, idx) => {
+        indexByKey.set(getCanonicalAwardKey(a, true), idx);
+      });
       for (const wa of wikiAwards) {
-        const key = `${(wa.ceremonyName || wa.awardName || '').toLowerCase()}::${wa.category.toLowerCase()}::${wa.year}::${(wa.albumTitle || '').toLowerCase()}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          dbAwards.push(wa);
+        const key = getCanonicalAwardKey(wa, true);
+        const existingIdx = indexByKey.get(key);
+        if (existingIdx !== undefined) {
+          if (wa.isWinner && !dbAwards[existingIdx].isWinner) {
+            dbAwards[existingIdx] = {
+              ...dbAwards[existingIdx],
+              isWinner: true,
+              result: 'winner',
+            };
+          }
+          continue;
         }
+        indexByKey.set(key, dbAwards.length);
+        dbAwards.push(wa);
       }
       dbAwards.sort((a, b) => {
         const yearDiff = Number(b.year || 0) - Number(a.year || 0);

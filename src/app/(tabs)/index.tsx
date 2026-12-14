@@ -7,6 +7,7 @@ import { useTabBarScroll } from '@/hooks/use-tab-bar-scroll';
 import { useHeaderVisibility } from '@/context/HeaderVisibilityContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
+import { showDynamicToast } from '@/context/ToastContext';
 import { getProfileByUsername } from '@/services/profile.service';
 import { extractProfilePrivacy } from '@/utils/moderation';
 import { INFINITE_PAGE_SIZE } from '@/utils/pagination';
@@ -278,6 +279,14 @@ export default function HomeScreen() {
       if (realPostId !== id) {
         setActiveCommentPostId((prev) => (prev === id ? realPostId : prev));
       }
+      showDynamicToast({
+        title: parentCommentId
+          ? tr('Resposta publicada')
+          : tr('Comentário publicado'),
+        subtitle: target.albumTitle || target.artistName,
+        type: 'success',
+        imageUri: target.albumCover || undefined,
+      });
       return true;
     }
     return false;
@@ -306,6 +315,10 @@ export default function HomeScreen() {
             : item
         )
       );
+      showDynamicToast({
+        title: tr('Comentário editado'),
+        type: 'success',
+      });
     }
     return ok;
   };
@@ -328,11 +341,16 @@ export default function HomeScreen() {
               : item
           )
         );
+        showDynamicToast({
+          title: tr('Comentário excluído'),
+          type: 'info',
+        });
       } else {
-        Alert.alert(
-          'Erro ao excluir comentário',
-          'Não foi possível excluir este comentário. Tente novamente.'
-        );
+        showDynamicToast({
+          title: tr('Erro ao excluir comentário'),
+          subtitle: tr('Não foi possível excluir este comentário. Tente novamente.'),
+          type: 'error',
+        });
       }
     } finally {
       setDeletingCommentId(null);

@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { safeGoBack } from '@/utils/navigation';
+import { showDynamicToast } from '@/context/ToastContext';
 import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
 import {
   Check,
@@ -249,11 +250,19 @@ export default function ListDetailScreen() {
               }
             : prev
         );
+        showDynamicToast({
+          title: tr('Álbum adicionado à lista'),
+          subtitle: album.title,
+          type: 'success',
+          imageUri:
+            album.cover_big || album.cover_medium || album.cover_xl || undefined,
+        });
       } else {
-        Alert.alert(
-          'Erro ao adicionar',
-          'Não foi possível adicionar este álbum à lista. Tente novamente.'
-        );
+        showDynamicToast({
+          title: tr('Erro ao adicionar'),
+          subtitle: tr('Não foi possível adicionar este álbum à lista.'),
+          type: 'error',
+        });
       }
     } finally {
       setAddingAlbumId(null);
@@ -266,6 +275,7 @@ export default function ListDetailScreen() {
     try {
       const ok = await removeAlbumFromUserListInSupabase(id, albumId);
       if (ok) {
+        const removedAlbum = list?.albums?.find((a) => a.id === albumId);
         setList((prev) => {
           if (!prev) return prev;
           const nextAlbums = (prev.albums || []).filter((a) => a.id !== albumId);
@@ -274,6 +284,12 @@ export default function ListDetailScreen() {
             count: nextAlbums.length,
             albums: nextAlbums,
           };
+        });
+        showDynamicToast({
+          title: tr('Álbum removido da lista'),
+          subtitle: removedAlbum?.title,
+          type: 'info',
+          imageUri: removedAlbum?.cover || undefined,
         });
       }
     } finally {
@@ -308,11 +324,17 @@ export default function ListDetailScreen() {
             : prev
         );
         setIsEditModalOpen(false);
+        showDynamicToast({
+          title: tr('Lista atualizada'),
+          subtitle: editTitle.trim(),
+          type: 'success',
+        });
       } else {
-        Alert.alert(
-          'Erro ao editar lista',
-          'Não foi possível salvar as alterações. Tente novamente.'
-        );
+        showDynamicToast({
+          title: tr('Erro ao editar lista'),
+          subtitle: tr('Não foi possível salvar as alterações. Tente novamente.'),
+          type: 'error',
+        });
       }
     } finally {
       setIsSavingEdit(false);
@@ -325,12 +347,18 @@ export default function ListDetailScreen() {
     try {
       const ok = await deleteUserListInSupabase(id, user.id);
       if (ok) {
+        showDynamicToast({
+          title: tr('Lista excluída'),
+          subtitle: list?.title,
+          type: 'info',
+        });
         safeGoBack('/lists');
       } else {
-        Alert.alert(
-          'Erro ao excluir lista',
-          'Não foi possível excluir esta lista. Tente novamente.'
-        );
+        showDynamicToast({
+          title: tr('Erro ao excluir lista'),
+          subtitle: tr('Não foi possível excluir esta lista. Tente novamente.'),
+          type: 'error',
+        });
       }
     } finally {
       setIsDeletingList(false);

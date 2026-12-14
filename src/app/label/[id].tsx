@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { showDynamicToast } from '@/context/ToastContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Building2,
@@ -118,6 +119,12 @@ export default function RecordLabelDetailScreen() {
       isFollowing ? prev.filter((item) => item !== artist.id) : [...prev, artist.id]
     );
     await toggleFollowArtistInSupabase(user.id, artist, isFollowing);
+    showDynamicToast({
+      title: isFollowing ? tr('Deixou de seguir') : tr('Seguindo artista'),
+      subtitle: artist.name,
+      type: isFollowing ? 'info' : 'success',
+      imageUri: artist.imageUrl || undefined,
+    });
   };
 
   const translatedLabelBio = useTranslatedText(details?.bio);

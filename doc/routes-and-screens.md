@@ -1,41 +1,46 @@
 # 📱 Telas e Rotas — Musicpostr Mobile
 
-O aplicativo utiliza o sistema de roteamento baseado em arquivos do **Expo Router**, localizado na pasta `src/app/`.
+O aplicativo utiliza roteamento baseado em arquivos com **Expo Router**, localizado em `src/app/`.
 
 ---
 
-## 🗂️ Visão Geral das Rotas
+## 🗂️ Mapa de Rotas
 
 ```mermaid
 flowchart TD
-    Root["src/app/_layout.tsx (Root Stack)"]
-    
+    Root["src/app/_layout.tsx (Root Stack + Providers)"]
+
     subgraph Tabs ["(tabs)/_layout.tsx (Floating Bottom Tabs)"]
-        TabHome["(tabs)/index.tsx (Início)"]
+        TabHome["(tabs)/index.tsx (Início — Feed de Amigos)"]
         TabReviews["(tabs)/reviews.tsx (Comunidades)"]
         TabRankings["(tabs)/rankings.tsx (Rankings)"]
         TabArtists["(tabs)/artists.tsx (Buscar)"]
         TabProfile["(tabs)/profile.tsx (Perfil)"]
-        TabFeed["(tabs)/feed.tsx (Timeline - Oculto)"]
     end
 
     subgraph Dynamic ["Rotas Dinâmicas"]
         AlbumDetail["album/[id].tsx (Detalhes do Álbum)"]
-        ArtistDetail["artist/[id].tsx (Detalhes do Artista)"]
+        AlbumReviews["album-reviews/[id].tsx (Avaliações de Amigos)"]
+        ArtistDetail["artist/[id].tsx (Artista / Produtor)"]
+        CommunityDetail["community/[albumId].tsx (Comunidade do Álbum)"]
+        LabelDetail["label/[id].tsx (Gravadora)"]
         ListDetail["list/[id].tsx (Detalhes da Lista)"]
-        UserDetail["user/[username].tsx (Perfil de Outro Usuário)"]
+        UserDetail["user/[username].tsx (Perfil de Usuário)"]
     end
 
-    subgraph Stacks ["Telas Auxiliares Stack"]
-        Favorites["favorites.tsx (Favoritos)"]
-        Friends["friends.tsx (Amigos)"]
-        Idols["idols.tsx (Ídolos Seguidos)"]
-        Lists["lists.tsx (Gerenciador de Listas)"]
-        MyReviews["my-reviews.tsx (Minhas Reviews)"]
-        Settings["settings.tsx (Configurações)"]
-        TopAlbuns["top-albuns.tsx (Top Álbuns)"]
-        Login["login.tsx (Modal Login)"]
-        Register["register.tsx (Modal Cadastro)"]
+    subgraph Stacks ["Telas Auxiliares e Auth"]
+        Favorites["favorites.tsx"]
+        Friends["friends.tsx"]
+        Idols["idols.tsx"]
+        Lists["lists.tsx"]
+        MyReviews["my-reviews.tsx"]
+        Notifications["notifications.tsx"]
+        Settings["settings.tsx"]
+        TopAlbuns["top-albuns.tsx"]
+        Login["login.tsx"]
+        Register["register.tsx"]
+        ForgotPassword["forgot-password.tsx"]
+        AuthCallback["auth/callback.tsx"]
     end
 
     Root --> Tabs
@@ -47,66 +52,47 @@ flowchart TD
 
 ## 📑 Detalhamento das Telas
 
-### 1. Abas Inferiores (`src/app/(tabs)/`)
+### 1. Abas Principais (`src/app/(tabs)/`)
 
-A barra de navegação flutuante (`FloatingTabsBar`) fornece acesso rápido às seções principais:
-
-- **Início (`src/app/(tabs)/index.tsx`)**:
-  - Hero card com o álbum em destaque do momento.
-  - Carrosséis com "Mais Populares", "Novos Lançamentos" e "Top Músicas em Alta".
-  - Acesso direto a rankings e discografias.
-- **Comunidades & Catálogo (`src/app/(tabs)/reviews.tsx`)**:
-  - Feed de álbuns e resenhas catalogadas com filtros interativos por gênero (*Rock, Pop, Hip-Hop, Indie, MPB, Eletrônica, R&B, Metal*).
-  - Filtro por década / ano de lançamento e ordenação por nota ou popularidade.
-- **Rankings & Pódio (`src/app/(tabs)/rankings.tsx`)**:
-  - Pódio visual com os três primeiros colocados do Top Álbuns.
-  - Tabela de classificação com posições, pontuações médias (1 a 10) e total de avaliações.
-  - Filtros rápidos para refinar o ranking por estilo musical.
-- **Buscar & Artistas (`src/app/(tabs)/artists.tsx`)**:
-  - Campo de busca instantânea de artistas com fotos resolvidas via Deezer.
-  - Botão de ação rápida para seguir/deixar de seguir o artista como **Ídolo**.
-  - Lista de artistas em destaque e número de fãs.
-- **Perfil do Usuário (`src/app/(tabs)/profile.tsx`)**:
-  - Cabeçalho personalizável com avatar, imagem de capa (banner), nome e bio.
-  - Estatísticas de engajamento: número de álbuns ouvidos, tempo estimado de audição, gênero favorito e média das notas atribuídas.
-  - Atalhos diretos para Listas, Amigos, Ídolos, Reviews e Configurações.
-  - Galeria de álbuns favoritados recentemente.
-- **Feed da Comunidade (`src/app/(tabs)/feed.tsx`)**:
-  - Timeline social exibindo em tempo real as atividades da comunidade (novas reviews, favoritos, listas criadas e ídolos seguidos).
-
----
+- **Início (`index.tsx`)**:
+  - Timeline virtualizada (`FlatList`) exibindo exclusivamente atividades e avaliações de **amigos** (com suporte a modo expandido/compacto, curtidas, comentários com respostas, edição, exclusão e menções `@`).
+- **Comunidades (`reviews.tsx`)**:
+  - Seção **Comunidades dos álbuns** em formato circular com o nome completo do álbum abaixo.
+  - Busca ao vivo de álbuns com opção *"Ver comunidade"* ou *"Iniciar discussão na comunidade"* (criando a comunidade sob demanda).
+  - Feed comunitário virtualizado com filtros e paginação.
+- **Rankings (`rankings.tsx`)**:
+  - Abas **Mais bem avaliados** (paginação 10 em 10), **Populares** e **Novos lançamentos**.
+  - Filtro discreto entre **Internacionais** (padrão) e **Locais (Brasil)**.
+  - Pódio Top 3 com troféus Ouro, Prata e Bronze + listagem a partir da 4ª posição sem repetição, e filtros de *Momentos e Gêneros*.
+- **Buscar (`artists.tsx`)**:
+  - Busca unificada por artistas oficiais publicados (sem duplicatas), álbuns, EPs, músicas, gravadoras, gêneros e usuários (usando `@`).
+- **Perfil (`profile.tsx`)**:
+  - Estatísticas sincronizadas em tempo real: Avaliações, Média, Listas, Amigos, **Comunidades** e Favoritos.
+  - Abas **Avaliados**, **Favoritados** e **Comunidades** (atividades de comentários/respostas em comunidades).
+  - Em perfis de outros usuários (`user/[username].tsx`), ações sociais completas: adicionar/aceitar/remover amigo, silenciar, bloquear e denunciar.
 
 ### 2. Rotas Dinâmicas
 
-- **Detalhes do Álbum (`src/app/album/[id].tsx`)**:
-  - **Visualizador de Capas Frente e Verso**: Alternância animada entre a capa frontal e o verso do encarte em alta resolução via Cover Art Archive.
-  - **Sistema de Avaliação 1-10 Estrelas**: Seleção interativa de notas com mensagens dinâmicas de reação de acordo com a pontuação dada.
-  - **Resenha Escrita**: Campo para escrever resenhas detalhadas e publicar no feed.
-  - **Tracklist Completa**: Listagem de todas as faixas do álbum com suas respectivas durações em minutos e segundos.
-  - **Links de Streaming**: Botões com ícones oficiais de serviços (Spotify, Apple Music, YouTube Music, Deezer, etc.) que abrem links externos.
-  - **Compartilhamento**: Suporte nativo para compartilhar a avaliação nos Stories do Instagram ou através da folha de compartilhamento do sistema operacional.
-- **Detalhes do Artista (`src/app/artist/[id].tsx`)**:
-  - Banner com a foto oficial do artista em alta resolução.
-  - Discografia completa dividida em abas: **Álbuns de Estúdio**, **EPs** e **Singles**.
-  - Botão para seguir ou deixar de seguir o artista.
-- **Perfil de Outro Usuário (`src/app/user/[username].tsx`)**:
-  - Exibição pública de perfis da comunidade.
-  - Botão para adicionar aos amigos (Seguir / Deixar de Seguir).
-  - Consulta das listas públicas, álbuns favoritados e reviews postadas pelo usuário.
-- **Detalhes de uma Lista (`src/app/list/[id].tsx`)**:
-  - Exibe os álbuns pertencentes a uma lista (ex.: lista padrão *Quero Ouvir* ou listas criadas pelo usuário).
-  - Permite remover álbuns e navegar diretamente para os detalhes do álbum selecionado.
+- **Detalhes do Álbum (`album/[id].tsx`)**:
+  - Capa em destaque (frente/verso via Cover Art Archive), título completo sem truncamento e badges de **Formato, Lançamento, Gênero, Duração e Ouvintes**.
+  - Notas em swipe: **Nota da Comunidade** em primeiro e **Nota dos Amigos** em segundo.
+  - Seção **"Ouvir no Streaming"** em carrossel horizontal deslizante com logos oficiais grandes (`34px`) e quebra de linha natural para **Spotify, Apple Music, YouTube Music, Deezer, Amazon Music, Tidal e SoundCloud**.
+  - **Músicas do Álbum**: lista limpa com ícone de informação (`Info`) que carrega sob demanda (Genius + MusicBrainz) os produtores e créditos da faixa na modal inferior alinhada à base da tela.
+  - **Produção e Créditos**: ficha técnica com foto oficial; tocar em qualquer produtor abre o perfil dele com foto e todos os álbuns produzidos.
+  - **Indicações e Premiações**: somente prêmios/indicações deste álbum específico, sincronizados com a tela do artista.
+  - **Avaliações de Amigos** + link para `album-reviews/[id].tsx`, e acesso à **Comunidade do álbum** no menu de três pontos.
+  - Publicar/editar avaliação dispara o toast estilo Dynamic Island com a **miniatura da capa do álbum**.
+- **Detalhes do Artista / Produtor (`artist/[id].tsx`)**:
+  - Banner com foto oficial em alta resolução, badge de tipo (`Artista`, `Banda` ou papel de produção como `Produtor`), botões **Seguir** e **Superfã**.
+  - **Álbuns Oficiais** estritamente separados de **Singles e EPs** (com validação multi-fonte).
+  - **Trabalhos em Produção e Créditos**: lista paginada (**10 em 10**) de todos os álbuns em que o produtor/creditado trabalhou (próprios ou para outros artistas), com filtros (*Todos*, *Para outros artistas*, *Obras próprias*) e navegação direta para cada álbum.
+  - **Indicações e Premiações**: todas as premiações e indicações da carreira inteira.
+- **Comunidade do Álbum (`community/[albumId].tsx`)**:
+  - Hero compacto com capa desfocada, card de **Nota da Comunidade**, botão **Tornar-se Membro** e discussões em threads com respostas, edição e exclusão.
+- **Avaliações de Amigos do Álbum (`album-reviews/[id].tsx`)**:
+  - Tela dedicada com todas as avaliações de amigos para um álbum específico.
+- **Gravadora (`label/[id].tsx`)**, **Lista (`list/[id].tsx`)** e **Perfil de Usuário (`user/[username].tsx`)**.
 
----
+### 3. Telas Auxiliares e Autenticação
 
-### 3. Telas Stack Auxiliares
-
-- **`favorites.tsx`**: Grade de todos os álbuns marcados pelo usuário com a estrela de favoritos.
-- **`friends.tsx`**: Gerenciamento de conexões sociais (amigos que você segue e seus seguidores).
-- **`idols.tsx`**: Relação de todos os artistas marcados como ídolos com opção de desseleção rápida.
-- **`lists.tsx`**: Interface para criação de novas listas temáticas personalizadas e visualização das existentes.
-- **`my-reviews.tsx`**: Histórico completo de todas as reviews que o usuário já escreveu no aplicativo.
-- **`settings.tsx`**: Edição de perfil (nome, username, bio, links sociais), preferências de notificação e **alternador de tema (Modo Escuro / Modo Claro)**.
-- **`top-albuns.tsx`**: Lista detalhada e paginada dos 100 álbuns com as melhores avaliações históricas.
-- **`login.tsx`**: Apresentação modal com formulário de login por e-mail e botões de autenticação social com **Google** e **Apple**, além de recuperação de senha e alternância instantânea para cadastro.
-- **`register.tsx`**: Apresentação modal com formulário completo de cadastro (Nome, Username `@`, E-mail, Senha, Confirmação e Termos), além de cadastro rápido em um clique com **Google** e **Apple**.
+- `favorites.tsx`, `friends.tsx` (com contagem real de avaliações e menu de opções), `idols.tsx`, `lists.tsx`, `my-reviews.tsx`, `notifications.tsx`, `top-albuns.tsx`, `settings.tsx` (incluindo Contas Bloqueadas, Contas Silenciadas, Trocar de Conta e tema), `login.tsx`, `register.tsx`, `forgot-password.tsx` e `auth/callback.tsx`.

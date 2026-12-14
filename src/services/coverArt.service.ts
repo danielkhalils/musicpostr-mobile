@@ -1,3 +1,4 @@
+import { safeSemanticKey } from '@/utils/text';
 import { onStorageHydrated, Storage } from './storage';
 
 const MB_RELEASE_SEARCH = 'https://musicbrainz.org/ws/2/release';
@@ -112,12 +113,7 @@ export function markCoverAsMissing(url: string): void {
 }
 
 function normalizeText(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/&/g, 'and')
-    .replace(/[^a-z0-9]/g, '');
+  return safeSemanticKey(String(value || '').replace(/&/g, 'and'));
 }
 
 function stripEditionSuffix(title: string): string {

@@ -1,6 +1,6 @@
 # 🌐 Serviços e APIs Externas — Musicpostr Mobile
 
-Este documento descreve detalhadamente a camada de integração de dados localizada em `src/services/`, as APIs de terceiros consumidas e as políticas de cache.
+Este documento descreve a camada de integração de dados localizada em `src/services/`, as APIs de terceiros consumidas, a persistência no Supabase e as políticas de cache e segurança.
 
 ---
 
@@ -8,92 +8,86 @@ Este documento descreve detalhadamente a camada de integração de dados localiz
 
 ```mermaid
 flowchart LR
-    App["Musicpostr App"]
-    
-    subgraph Deezer ["Deezer API"]
-        DZ["api.deezer.com/search/artist<br/>Fotos Oficiais de Artistas"]
+    App["Musicpostr Mobile"]
+
+    subgraph Supabase ["Supabase (Backend Oficial)"]
+        SB_DB["PostgreSQL + RLS<br/>Reviews, Comunidades, Listas, Amigos"]
+        SB_AUTH["Supabase Auth<br/>Email/Senha + Google OAuth PKCE"]
     end
 
-    subgraph CAA ["Cover Art Archive"]
-        CAA1["coverartarchive.org/release/{mbid}/front"]
-        CAA2["coverartarchive.org/release-group/{mbid}/front"]
+    subgraph Genius ["Genius API"]
+        GN["api.genius.com / genius.com/api<br/>Créditos de Produção, Produtores & Fotos"]
     end
 
-    subgraph MB ["MusicBrainz API"]
-        MB1["musicbrainz.org/ws/2/release"]
-        MB2["musicbrainz.org/ws/2/artist"]
+    subgraph MB ["MusicBrainz + Cover Art Archive"]
+        MB1["musicbrainz.org/ws/2<br/>Catálogo, Discografia, Relações"]
+        CAA["coverartarchive.org<br/>Capas Frente / Verso HD"]
     end
 
-    subgraph Unsplash ["Unsplash CDN"]
-        UN["Pool Determinístico de Fallback"]
+    subgraph Streaming ["Deezer & Apple Music / iTunes"]
+        DZ["api.deezer.com<br/>Fotos Oficiais, Álbuns, Busca"]
+        IT["itunes.apple.com / rss.marketingtools.apple.com<br/>Rankings Globais & Brasil, Lançamentos"]
     end
 
-    App -->|Busca foto oficial| DZ
-    App -->|Capas frente / verso HD| CAA
-    App -->|Metadados de catálogo| MB
-    App -->|Fallback inteligente| UN
+    subgraph Wiki ["Wikipedia & Wikidata"]
+        WK["wikipedia.org / wikidata.org<br/>Premiações Oficiais, Biografias, Gravadoras"]
+    end
+
+    App --> SB_DB
+    App --> SB_AUTH
+    App --> GN
+    App --> MB1
+    App --> CAA
+    App --> DZ
+    App --> IT
+    App --> WK
 ```
 
 ---
 
-## 🔍 2. `artistImage.service.ts`
+## 🗄️ 2. Camada Supabase (`supabase.ts`, `auth.service.ts`, `catalog.service.ts`, `profile.service.ts`, `community.service.ts`, `notifications.service.ts`, `settings.service.ts`)
 
-Responsável por resolver fotos oficiais de artistas através da API pública do Deezer.
-
-- **Endpoint**: `https://api.deezer.com/search/artist?q={name}&limit=10`
-- **Validação Estrita de Normalização**:
-  - Remove acentos, pontuação e converte para minúsculas (`normalize(name)`).
-  - Garante correspondência exata do nome antes de aceitar a imagem, evitando que artistas homônimos ou resultados aproximados exibam fotos erradas.
-- **Cache Local & Debounce**:
-  - Armazena as URLs mapeadas no `Storage` sob a chave `musicpostr_artist_images_v1`.
-  - Agrupa gravações no disco através de um timer de debounce de 800ms para evitar I/O excessivo.
-- **Prevenção de Requisições Concorrentes**:
-  - Utiliza um mapa de promessas `inflight` para garantir que múltiplas chamadas simultâneas para o mesmo artista compartilhem a mesma requisição de rede.
-
----
-
-## 🖼️ 3. `coverArt.service.ts`
-
-Gerencia o acesso ao **Cover Art Archive** para download de capas de lançamentos musicais em alta definição.
-
-- **Endpoints Suportados**:
-  - `https://coverartarchive.org/release-group/{mbid}/front`
-  - `https://coverartarchive.org/release/{mbid}/front`
-  - `https://coverartarchive.org/release/{mbid}/back` (para inspecionar a parte traseira do encarte)
-- **Seleção de Resolução Otimizada**:
-  - Miniaturas para listas rápidas: `front-250.jpg`
-  - Resolução média para cards: `front-500.jpg`
-  - Tela cheia / Detalhes do álbum: `front-1200.jpg` ou imagem original
-- **Negative Caching (Cache Negativo)**:
-  - Se um álbum não possuir capa cadastrada no Cover Art Archive (status 404), o MBID é adicionado ao conjunto `missingCoversMemory` e persistido em `musicpostr_missing_covers_v2` com TTL de 24 horas, evitando requisições 404 repetitivas.
-- **Pool de Fallbacks do Unsplash**:
-  - Quando não há capa disponível no CAA, uma função de hash calcula um índice consistente para selecionar uma foto artística de alta resolução de um pool estático do Unsplash.
+- **Autenticação (`auth.service.ts`)**:
+  - Login/cadastro com e-mail e senha, recuperação de senha (`forgot-password.tsx`) e OAuth Google via `expo-web-browser` + callback dedicado (`src/app/auth/callback.tsx`).
+  - Redirecionamento automático para `/login` quando não autenticado ou após desconectar.
+- **Catálogo & Social (`catalog.service.ts`, `profile.service.ts`)**:
+  - Avaliações de álbuns (1–10 com faixa favorita), curtidas, comentários com respostas aninhadas, edição, exclusão e menções `@usuario`.
+  - Amizades (solicitar, aceitar, recusar, remover), bloqueio, silenciamento e denúncias sincronizados com Configurações (`Contas Bloqueadas` / `Contas Silenciadas`).
+  - Listas personalizadas (`user_lists` / `user_list_items`), favoritos, álbuns ouvidos, artistas seguidos e status **Superfã**.
+- **Comunidades de Álbuns (`community.service.ts`)**:
+  - Tabelas `album_communities`, `album_community_members` e `album_community_comments` com RLS.
+  - Cada álbum possui uma única comunidade criada sob demanda quando um usuário inicia a primeira discussão.
+- **Segurança no Banco (PostgreSQL / Supabase)**:
+  - Views públicas (`v_popular_albums`, `v_top_rated_albums`, `v_profile_stats`) configuradas com `security_invoker = true` para respeitar as políticas RLS do usuário consultante.
+  - Funções de trigger (`handle_updated_at`, `sync_user_list_items_count`, `sync_profile_avatar_to_content`, `handle_new_auth_user`, `handle_new_user`) com `search_path = public` travado e `EXECUTE` revogado de `anon`/`authenticated` via RPC.
 
 ---
 
-## 🎶 4. `musicBrainz.service.ts`
+## 🎛️ 3. Produção e Créditos (`genius.service.ts` + `credits.service.ts`)
 
-O núcleo da lógica de negócios e do catálogo musical do aplicativo (com mais de 3.600 linhas de código).
+- **`genius.service.ts`**:
+  - Integração híbrida com a API do **Genius**: usa a API oficial autenticada (`https://api.genius.com` com `Bearer`) quando `EXPO_PUBLIC_GENIUS_ACCESS_TOKEN` está configurado no `.env`, com fallback automático para `https://genius.com/api`.
+  - `fetchGeniusAlbumCredits`: busca apenas os créditos gerais do álbum (`/search/multi` + `/albums/{id}`) de forma leve, sem pré-carregar faixas individuais.
+  - `fetchGeniusTrackCredits`: carregado **sob demanda** somente quando o usuário toca no ícone de informação (`Info`) de uma faixa na tela do álbum, retornando produtores, compositores, engenheiros, mixagem, masterização, músicos e fotos oficiais.
+  - `fetchGeniusProducerDiscography`: busca paginada (**10 em 10**) do perfil do produtor/creditado (foto oficial, bio e todos os álbuns em que trabalhou — próprios ou para outros artistas).
+- **`credits.service.ts`**:
+  - Unifica **Genius + MusicBrainz** em paralelo para `fetchAlbumCreditsFromApi`, `fetchTrackCreditsOnDemand` e `fetchPersonProducedAlbums` (paginado 10 em 10).
+  - Resolve fotos oficiais reais de produtores/compositores em cascata: **Genius → Deezer → Wikipedia** (filtrando placeholders `default_avatar`).
 
-### Principais Funcionalidades
+---
 
-1. **Catálogo Integrado de Álbuns e Músicas**:
-   - Milhares de álbuns e faixas pré-catalogados abrangendo dezenas de gêneros (*Rock, Pop, Indie, Jazz, Metal, Hip-Hop, MPB, Eletrônica*).
-   - Suporte a busca em tempo real por termos livres (filtrando álbuns, artistas e faixas simultaneamente).
-2. **Sistema de Avaliação & Reviews**:
-   - `submitAlbumReview(albumId, rating, comment)`: Salva notas de 1 a 10 e comentários associados.
-   - `getMyReviews()`: Retorna o histórico de avaliações do usuário atual.
-   - `likeReview(reviewId)` / `unlikeReview(reviewId)`: Interações comunitárias com suporte a curtidas e contagem reativa.
-   - `addReviewComment(reviewId, commentText)`: Fio de respostas e discussões em resenhas.
-3. **Gerenciador de Listas do Usuário**:
-   - `getUserLists()`: Retorna as listas existentes (incluindo a lista padrão pré-criada "Quero Ouvir").
-   - `createUserList(title, description, isPublic)`: Permite criar coleções customizadas.
-   - `addAlbumToList(listId, album)` / `removeAlbumFromList(listId, albumId)`: Gerencia itens dentro de cada lista.
-4. **Artistas Seguidos (Ídolos)**:
-   - `getFollowedArtistIds()`: IDs de artistas seguidos.
-   - `toggleFollowArtist(artist)`: Alterna o status de seguir/deixar de seguir com emissão de evento reativo.
-5. **Timeline / Feed da Comunidade**:
-   - `getCommunityFeed()`: Retorna eventos recentes da rede social (novas avaliações, novos favoritos, listas criadas, novos ídolos).
-   - `publishFeedActivity(activity)`: Emite uma nova atividade no feed com sincronização imediata.
-6. **Perfil do Usuário**:
-   - `getUserProfile()` / `updateUserProfile(partialProfile)`: Gerencia nome de exibição, username `@`, biografia, avatar e banner.
+## 🏆 4. Premiações e Indicações (`awards.service.ts`)
+
+- Combina **Supabase + Wikipedia (EN/PT/ES) + Wikidata (P166/P1411/P800)**.
+- **Sincronização estrita Artista × Álbum**:
+  - Tela do Artista (`getArtistAwardsFromSupabase` / `fetchAllArtistAwardsFromApi`) exibe **todas** as premiações e indicações da carreira inteira (independente da obra), deduplicando idiomas via `mergeLanguageWikiAwards` e chave canônica `getCanonicalAwardKey`.
+  - Tela do Álbum (`getAlbumAwardsFromSupabase` / `fetchAlbumAwardsFromApi`) filtra **estritamente** apenas as premiações/indicações vinculadas àquele álbum específico, sem vazar singles ou prêmios de carreira.
+
+---
+
+## 💿 5. Discografia, Buscas, Rankings e Textos (`musicBrainz.service.ts`, `discographyValidator.service.ts`, `artistImage.service.ts`, `coverArt.service.ts`, `recordLabel.service.ts`, `src/utils/text.ts`)
+
+- **`discographyValidator.service.ts`**: valida e separa estritamente **Álbuns Oficiais** de **Singles e EPs** usando múltiplas fontes (MusicBrainz + iTunes `trackCount`/sufixos + Deezer + heurísticas locais).
+- **Rankings (`musicBrainz.service.ts`)**: consulta Apple Music / iTunes RSS e Search com escopo **Internacional** e **Local (Brasil)**, cache TTL de 5 minutos, capas otimizadas (`200x200bb-80` / `400x400bb-80`) e filtro regional (ocultando K-Pop no escopo Brasil).
+- **Resolução de Álbuns (`fetchAlbumDetailsFromMusicBrainz`)**: suporta MBIDs UUID, `it-album-*` (iTunes), `dz-album-*` (Deezer) e `search-album-*` (resolução automática por artista + título para álbuns produzidos vindos do Genius).
+- **Preservação de Caracteres Especiais (`src/utils/text.ts`)**: `decodeDisplayText` decodifica entidades HTML e `safeSemanticKey` preserva nomes compostos por símbolos especiais (`+`, `×`, `÷`, `=`, `-`, `?`, `!`, `&`, `/`) ou alfabetos não-latinos em todas as buscas e deduplicações.

@@ -202,13 +202,11 @@ export default function TopAlbunsScreen() {
 
               <Text
                 style={[styles.albumTitle, { color: colors.foreground }]}
-                numberOfLines={1}
               >
                 {album.title}
               </Text>
               <Text
                 style={{ fontSize: 11, color: colors.mutedForeground }}
-                numberOfLines={1}
               >
                 {album.artist.name}
               </Text>
