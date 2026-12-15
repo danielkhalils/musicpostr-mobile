@@ -14,6 +14,7 @@ import { useSettings } from '@/context/SettingsContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useToast } from '@/context/ToastContext';
 import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
+import { useTranslatedText } from '@/hooks/use-translated-text';
 import {
   getCachedArtistImage,
   resolveArtistImage,
@@ -33,6 +34,7 @@ import {
 } from '@/services/catalog.service';
 import {
   findAlbumCoverArt,
+  optimizeCoverUrl,
   type CoverArtResult,
 } from '@/services/coverArt.service';
 import {
@@ -61,6 +63,7 @@ import { safeGoBack } from '@/utils/navigation';
 import { formatRating } from '@/utils/rating';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Image as ExpoImage } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   ArrowLeft,
@@ -194,8 +197,15 @@ export default function AlbumDetailScreen() {
     title: string;
     duration: number;
   } | null>(null);
+  const [isTrackCreditsModalOpen, setIsTrackCreditsModalOpen] = useState<boolean>(false);
   const [activeTrackCredits, setActiveTrackCredits] = useState<TrackCreditsData | null>(null);
   const [isLoadingTrackCredits, setIsLoadingTrackCredits] = useState<boolean>(false);
+  const translatedTrackDescription = useTranslatedText(activeTrackCredits?.description, {
+    waitForTranslation: true,
+  });
+  const isTrackInfoLoading =
+    isLoadingTrackCredits ||
+    (Boolean(activeTrackCredits?.description) && !translatedTrackDescription);
 
   // Animação estilo Plavio da barra inferior flutuante (contrai altura + laterais ao rolar para baixo e expande ao parar)
   const [bottomBarAnim] = useState(() => new Animated.Value(1));
@@ -1026,9 +1036,10 @@ export default function AlbumDetailScreen() {
     duration: number;
   }) => {
     setSelectedTrackForCredits(track);
+    setIsTrackCreditsModalOpen(true);
     const trackKey = normalizeCreditTrackKey(track.title);
     const preloaded = albumCredits?.trackCreditsByKey.get(trackKey);
-    if (preloaded && preloaded.people.length > 0) {
+    if (preloaded && preloaded.people.length > 0 && preloaded.description) {
       setActiveTrackCredits(preloaded);
       setIsLoadingTrackCredits(false);
       return;
@@ -1139,8 +1150,55 @@ export default function AlbumDetailScreen() {
     },
   ];
 
+  const ambientCoverUri = coverImage
+    ? optimizeCoverUrl(coverImage, '250') || coverImage
+    : undefined;
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
+      {/* Fundo ambiente leve com a cor dominante da capa em toda a tela */}
+      {Boolean(ambientCoverUri) && (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            overflow: 'hidden',
+          }}
+        >
+          <ExpoImage
+            source={{ uri: ambientCoverUri }}
+            style={{
+              width: '100%',
+              height: '100%',
+              opacity: isDark ? 0.68 : 0.42,
+              transform: [{ scale: 1.35 }],
+            }}
+            contentFit="cover"
+            blurRadius={Platform.OS === 'android' ? 45 : 85}
+            cachePolicy="memory-disk"
+            allowDownscaling
+          />
+          <LinearGradient
+            colors={
+              isDark
+                ? ['rgba(9,9,11,0.28)', 'rgba(9,9,11,0.48)', 'rgba(9,9,11,0.62)']
+                : ['rgba(255,255,255,0.42)', 'rgba(255,255,255,0.65)', 'rgba(255,255,255,0.76)']
+            }
+            locations={[0, 0.45, 1]}
+            style={{
+              position: 'absolute',
+              top: 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+            }}
+          />
+        </View>
+      )}
       {/* Botões Voltar e 3 Pontinhos Fixos no Topo Flutuando */}
       <View
         style={[
@@ -1175,37 +1233,8 @@ export default function AlbumDetailScreen() {
         onScroll={handleAlbumScroll}
         scrollEventThrottle={32}
       >
-        {/* Banner Hero com a Capa em Blur no Fundo */}
+        {/* Banner Hero (usa o fundo ambiente contínuo da tela inteira, sem linha de corte) */}
         <View style={styles.blurHeroWrapper}>
-        {/* Imagem de Capa no Fundo com Blur */}
-        <View style={StyleSheet.absoluteFill}>
-          <CoverImage
-            uri={coverImage}
-            style={{ width: '100%', height: '100%' }}
-            quality="medium"
-          />
-
-          {/* Camada Blur nativa */}
-          {Platform.OS === 'ios' || Platform.OS === 'android' ? (
-            <BlurView
-              intensity={isDark ? 65 : 50}
-              tint={isDark ? 'dark' : 'light'}
-              style={StyleSheet.absoluteFill}
-            />
-          ) : null}
-
-          {/* Gradiente para fundir suavemente com a cor de fundo do tema */}
-          <LinearGradient
-            colors={[
-              isDark ? 'rgba(9, 9, 11, 0.45)' : 'rgba(255, 255, 255, 0.35)',
-              isDark ? 'rgba(9, 9, 11, 0.75)' : 'rgba(255, 255, 255, 0.7)',
-              colors.background,
-            ]}
-            locations={[0, 0.6, 1]}
-            style={StyleSheet.absoluteFill}
-          />
-        </View>
-
           {/* Capa do Álbum centralizada */}
           <View style={[styles.heroSlidePage, { paddingTop: Math.max(insets.top + 48, 60) }]}>
             <TouchableOpacity
@@ -1583,73 +1612,113 @@ export default function AlbumDetailScreen() {
           </View>
         </View>
 
-        {/* Sessão: Músicas do Álbum (fora de card, estrutura limpa de lista) */}
+        {/* Sessão: Músicas do Álbum (lista deslizante em colunas equilibradas) */}
         {album.tracks &&
         album.tracks.data &&
-        album.tracks.data.length > 0 ? (
+        album.tracks.data.length > 0 ? (() => {
+          const allTracks = album.tracks.data;
+          const numCols = allTracks.length <= 8 ? 1 : Math.max(2, Math.ceil(allTracks.length / 10));
+          const baseSize = Math.floor(allTracks.length / numCols);
+          const extra = allTracks.length % numCols;
+          const trackColumns: { tracks: typeof allTracks; startIndex: number }[] = [];
+          let cursor = 0;
+          for (let c = 0; c < numCols; c++) {
+            const colSize = baseSize + (c < extra ? 1 : 0);
+            trackColumns.push({
+              tracks: allTracks.slice(cursor, cursor + colSize),
+              startIndex: cursor,
+            });
+            cursor += colSize;
+          }
+          const isMultiCol = trackColumns.length > 1;
+          const colWidth = isMultiCol
+            ? Math.min(310, Math.max(255, Math.round(scorePagerWidth * 0.88)))
+            : scorePagerWidth;
+
+          return (
           <View style={styles.tracksSection}>
             <View style={styles.sectionHeadingLine}>
               <Clock size={18} color={colors.primary} />
               <Text style={[styles.sectionHeadingTitle, { color: colors.foreground }]}>
-                {tr(`Músicas do Álbum (${album.tracks.data.length})`)}
+                {tr(`Músicas do Álbum (${allTracks.length})`)}
               </Text>
             </View>
 
-            <View
-              style={[
-                styles.tracklistContainer,
-                { backgroundColor: colors.card, borderColor: colors.border },
-              ]}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              decelerationRate="fast"
+              snapToInterval={isMultiCol ? colWidth + 10 : undefined}
+              snapToAlignment="start"
+              contentContainerStyle={{ gap: 10, paddingRight: isMultiCol ? 12 : 0 }}
             >
-              {album.tracks.data.map((track, index) => (
+              {trackColumns.map((col, colIdx) => (
                 <View
-                  key={track.id}
+                  key={`track-col-${colIdx}`}
                   style={[
-                    styles.trackRow,
-                    index < album.tracks!.data.length - 1 && {
-                      borderBottomWidth: 1,
-                      borderBottomColor: colors.border,
+                    styles.tracklistContainer,
+                    {
+                      width: colWidth,
+                      backgroundColor: colors.card,
+                      borderColor: colors.border,
                     },
                   ]}
                 >
-                  <Text
-                    style={[
-                      styles.trackNum,
-                      { color: colors.mutedForeground },
-                    ]}
-                  >
-                    {index + 1}
-                  </Text>
-                  <Text
-                    style={[styles.trackName, { color: colors.foreground }]}
-                  >
-                    {track.title}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.trackDuration,
-                      { color: colors.mutedForeground },
-                    ]}
-                  >
-                    {formatDuration(track.duration)}
-                  </Text>
-                  <TouchableOpacity
-                    onPress={() => handleOpenTrackCredits(track)}
-                    activeOpacity={0.7}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                    accessibilityLabel={`Ver créditos de ${track.title}`}
-                    accessibilityRole="button"
-                    style={{ padding: 2 }}
-                  >
-                    <Info
-                      size={16}
-                      color={colors.mutedForeground}
-                      style={{ opacity: 0.8 }}
-                    />
-                  </TouchableOpacity>
+                  {col.tracks.map((track, rowIdx) => {
+                    const globalIndex = col.startIndex + rowIdx;
+                    return (
+                      <View
+                        key={track.id}
+                        style={[
+                          styles.trackRow,
+                          rowIdx < col.tracks.length - 1 && {
+                            borderBottomWidth: 1,
+                            borderBottomColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.trackNum,
+                            { color: colors.mutedForeground },
+                          ]}
+                        >
+                          {globalIndex + 1}
+                        </Text>
+                        <Text
+                          style={[styles.trackName, { color: colors.foreground }]}
+                          numberOfLines={1}
+                        >
+                          {track.title}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.trackDuration,
+                            { color: colors.mutedForeground },
+                          ]}
+                        >
+                          {formatDuration(track.duration)}
+                        </Text>
+                        <TouchableOpacity
+                          onPress={() => handleOpenTrackCredits(track)}
+                          activeOpacity={0.7}
+                          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                          accessibilityLabel={`Ver créditos de ${track.title}`}
+                          accessibilityRole="button"
+                          style={{ padding: 2 }}
+                        >
+                          <Info
+                            size={16}
+                            color={colors.mutedForeground}
+                            style={{ opacity: 0.8 }}
+                          />
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  })}
                 </View>
               ))}
-            </View>
+            </ScrollView>
             <Text
               style={{
                 fontSize: 11,
@@ -1661,7 +1730,8 @@ export default function AlbumDetailScreen() {
               {tr('Toque no ícone de informação para ver os produtores e créditos da faixa.')}
             </Text>
           </View>
-        ) : isLoadingTracks ? (
+          );
+        })() : isLoadingTracks ? (
           <View
             style={[
               styles.tracksLoadingBox,
@@ -3451,8 +3521,8 @@ export default function AlbumDetailScreen() {
 
       {/* MODAL 5: Créditos da Música (estilo streaming ao clicar na faixa) */}
       <SmoothModal
-        visible={selectedTrackForCredits !== null}
-        onClose={() => setSelectedTrackForCredits(null)}
+        visible={isTrackCreditsModalOpen}
+        onClose={() => setIsTrackCreditsModalOpen(false)}
         variant="sheet"
       >
         <View
@@ -3492,7 +3562,7 @@ export default function AlbumDetailScreen() {
               </View>
             </View>
             <TouchableOpacity
-              onPress={() => setSelectedTrackForCredits(null)}
+              onPress={() => setIsTrackCreditsModalOpen(false)}
               style={styles.sheetCloseBtn}
               accessibilityLabel="Fechar créditos"
             >
@@ -3508,31 +3578,57 @@ export default function AlbumDetailScreen() {
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{ gap: 12, paddingTop: 4, paddingBottom: 6 }}
           >
-            {/* Intérprete */}
-            <View
-              style={[
-                styles.trackCreditGroupCard,
-                { backgroundColor: colors.secondary, borderColor: colors.border },
-              ]}
-            >
-              <Text style={[styles.trackCreditGroupTitle, { color: colors.mutedForeground }]}>
-                {tr('INTERPRETADA POR')}
-              </Text>
-              <Text style={[styles.trackCreditMainValue, { color: colors.foreground }]}>
-                {activeTrackCredits?.performers?.length
-                  ? activeTrackCredits.performers.join(', ')
-                  : artistName}
-              </Text>
-            </View>
-
-            {isLoadingTrackCredits ? (
-              <View style={{ paddingVertical: 24, alignItems: 'center', gap: 8 }}>
+            {isTrackInfoLoading ? (
+              <View style={{ paddingVertical: 32, alignItems: 'center', gap: 10 }}>
                 <ActivityIndicator size="small" color={colors.primary} />
-                <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
-                  {tr('Carregando produtores e créditos da faixa...')}
+                <Text style={{ fontSize: 12.5, color: colors.mutedForeground }}>
+                  {tr('Carregando informações da faixa...')}
                 </Text>
               </View>
-            ) : activeTrackCredits && activeTrackCredits.people.length > 0 ? (
+            ) : (
+              <>
+                {/* Intérprete */}
+                <View
+                  style={[
+                    styles.trackCreditGroupCard,
+                    { backgroundColor: colors.secondary, borderColor: colors.border },
+                  ]}
+                >
+                  <Text style={[styles.trackCreditGroupTitle, { color: colors.mutedForeground }]}>
+                    {tr('INTERPRETADA POR')}
+                  </Text>
+                  <Text style={[styles.trackCreditMainValue, { color: colors.foreground }]}>
+                    {activeTrackCredits?.performers?.length
+                      ? activeTrackCredits.performers.join(', ')
+                      : artistName}
+                  </Text>
+                </View>
+
+                {/* Sobre a música (descrição do Genius traduzida para o idioma do usuário) */}
+                {Boolean(translatedTrackDescription) && (
+                  <View
+                    style={[
+                      styles.trackCreditGroupCard,
+                      { backgroundColor: colors.secondary, borderColor: colors.border },
+                    ]}
+                  >
+                    <Text style={[styles.trackCreditGroupTitle, { color: colors.mutedForeground }]}>
+                      {tr('SOBRE A MÚSICA')}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 13,
+                        lineHeight: 19,
+                        color: colors.foreground,
+                        marginTop: 4,
+                      }}
+                    >
+                      {translatedTrackDescription}
+                    </Text>
+                  </View>
+                )}
+
+                {activeTrackCredits && activeTrackCredits.people.length > 0 ? (
               (
                 [
                   {
@@ -3657,6 +3753,8 @@ export default function AlbumDetailScreen() {
                   )}
                 </Text>
               </View>
+            )}
+              </>
             )}
 
             {/* Fonte / Gravadora (igual aos streamings) */}

@@ -21,6 +21,7 @@ export interface GeniusTrackCredits {
   trackTitle: string;
   performers: string[];
   entries: GeniusCreditEntry[];
+  description?: string;
 }
 
 export interface GeniusAlbumCredits {
@@ -370,11 +371,27 @@ function extractEntriesFromGeniusSong(song: any): GeniusTrackCredits | null {
     for (const fa of song.featured_artists) pushPerformer(fa?.name);
   }
 
+  const rawDesc =
+    typeof song?.description?.plain === 'string'
+      ? song.description.plain
+      : typeof song?.description_preview === 'string'
+        ? song.description_preview
+        : '';
+  const cleanedDesc = decodeDisplayText(rawDesc)
+    .replace(/\s+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const description =
+    cleanedDesc && cleanedDesc !== '?' && cleanedDesc.length >= 20
+      ? cleanedDesc.slice(0, 700)
+      : undefined;
+
   return {
     songId,
     trackTitle,
     performers,
     entries,
+    description,
   };
 }
 

@@ -1345,83 +1345,73 @@ export default function ArtistDetailScreen() {
 
         {/* Corpo de Ações e Informações */}
         <View style={styles.bodyContent}>
-          {/* Métricas Rápidas da Discografia */}
+          {/* Métricas em Destaque Minimalistas (estilo Spotify / Apple Music / YouTube Music) */}
           <View
-            style={[
-              styles.statsStrip,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-              },
-            ]}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingVertical: 10,
+              paddingHorizontal: 4,
+            }}
           >
-            {isProducerView ? (
-              <View style={styles.statItem}>
-                <Text
-                  style={[styles.statValue, { color: colors.foreground }]}
-                >
-                  {producedAlbums.length}
-                </Text>
-                <Text
-                  style={[styles.statLabel, { color: colors.mutedForeground }]}
-                >
-                  {tr('Produções')}
-                </Text>
-              </View>
-            ) : (
-              <View style={styles.statItem}>
-                <Text
-                  style={[styles.statValue, { color: colors.foreground }]}
-                >
-                  {albums.length}
-                </Text>
-                <Text
-                  style={[styles.statLabel, { color: colors.mutedForeground }]}
-                >
-                  {tr('Álbuns')}
-                </Text>
-              </View>
-            )}
-
-            <View
-              style={[
-                styles.statDivider,
-                { backgroundColor: colors.border },
-              ]}
-            />
-
-            <View style={styles.statItem}>
-              <Text
-                style={[styles.statValue, { color: colors.foreground }]}
-              >
-                {isProducerView ? albums.length : epsAndSingles.length}
-              </Text>
-              <Text
-                style={[styles.statLabel, { color: colors.mutedForeground }]}
-              >
-                {isProducerView ? tr('Álbuns Próprios') : tr('EPs & Singles')}
-              </Text>
-            </View>
-
-            <View
-              style={[
-                styles.statDivider,
-                { backgroundColor: colors.border },
-              ]}
-            />
-
-            <View style={styles.statItem}>
-              <Text
-                style={[styles.statValue, { color: colors.foreground }]}
-              >
-                {artistFans.toLocaleString()}
-              </Text>
-              <Text
-                style={[styles.statLabel, { color: colors.mutedForeground }]}
-              >
-                {tr('Ouvintes Mensais')}
-              </Text>
-            </View>
+            {[
+              {
+                key: 'primary',
+                value: isProducerView ? String(producedAlbums.length) : String(albums.length),
+                label: isProducerView ? tr('Produções') : tr('Álbuns'),
+              },
+              {
+                key: 'singles',
+                value: isProducerView ? String(albums.length) : String(epsAndSingles.length),
+                label: isProducerView ? tr('Álbuns') : tr('Singles & EPs'),
+              },
+              {
+                key: 'listeners',
+                value:
+                  artistFans >= 1_000_000
+                    ? `${(artistFans / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
+                    : artistFans >= 1_000
+                      ? `${(artistFans / 1_000).toFixed(1).replace(/\.0$/, '')}K`
+                      : artistFans.toLocaleString(),
+                label: tr('Ouvintes'),
+              },
+            ].map((stat, idx) => (
+              <React.Fragment key={stat.key}>
+                {idx > 0 && (
+                  <View
+                    style={{
+                      width: 1,
+                      height: 26,
+                      backgroundColor: colors.border,
+                      opacity: 0.65,
+                    }}
+                  />
+                )}
+                <View style={{ flex: 1, alignItems: 'center', gap: 2 }}>
+                  <Text
+                    style={{
+                      fontSize: 22,
+                      fontWeight: '900',
+                      color: colors.foreground,
+                      letterSpacing: -0.6,
+                    }}
+                    numberOfLines={1}
+                  >
+                    {stat.value}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 11.5,
+                      fontWeight: '600',
+                      color: colors.mutedForeground,
+                    }}
+                    numberOfLines={1}
+                  >
+                    {stat.label}
+                  </Text>
+                </View>
+              </React.Fragment>
+            ))}
           </View>
 
           {/* Quando aberto via Produção e Créditos, exibe os álbuns produzidos/creditados em destaque primeiro */}

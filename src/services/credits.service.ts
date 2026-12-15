@@ -30,6 +30,7 @@ export interface TrackCreditsData {
   performers: string[];
   people: CreditPerson[];
   source: string;
+  description?: string;
 }
 
 export interface AlbumCreditsResult {
@@ -738,6 +739,7 @@ export async function fetchTrackCreditsOnDemand(params: {
     performers: performers.length > 0 ? performers : [params.artistName || 'Artista'],
     people: mergedCollector.toSortedList(),
     source,
+    description: geniusTrack?.description,
   };
 
   trackCreditsCache.set(key, { data: result, cachedAt: Date.now() });

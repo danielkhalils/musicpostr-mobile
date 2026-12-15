@@ -9,10 +9,14 @@ import {
  * Hook que traduz automaticamente textos dinâmicos (ex: descrição/bio de artista,
  * descrição de gravadora, gêneros e metadados) sempre que o idioma do aplicativo mudar.
  */
-export function useTranslatedText(text?: string | null): string {
+export function useTranslatedText(
+  text?: string | null,
+  options?: { waitForTranslation?: boolean }
+): string {
   const { language } = useSettings();
+  const waitForTranslation = Boolean(options?.waitForTranslation);
   const [translated, setTranslated] = useState<string>(() =>
-    translateMetadataSync(text, language)
+    waitForTranslation ? '' : translateMetadataSync(text, language)
   );
 
   useEffect(() => {
@@ -22,8 +26,12 @@ export function useTranslatedText(text?: string | null): string {
       return;
     }
 
-    const syncVal = translateMetadataSync(raw, language);
-    setTranslated(syncVal);
+    if (waitForTranslation) {
+      setTranslated('');
+    } else {
+      const syncVal = translateMetadataSync(raw, language);
+      setTranslated(syncVal);
+    }
 
     let alive = true;
     void translateDynamicText(raw, language).then((res) => {
@@ -35,7 +43,7 @@ export function useTranslatedText(text?: string | null): string {
     return () => {
       alive = false;
     };
-  }, [text, language]);
+  }, [text, language, waitForTranslation]);
 
   return translated;
 }
