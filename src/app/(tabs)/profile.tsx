@@ -17,14 +17,9 @@ import { router, useFocusEffect } from 'expo-router';
 import { safeGoBack } from '@/utils/navigation';
 import { showDynamicToast } from '@/context/ToastContext';
 import {
-  User,
-  Star,
   Heart,
   Camera,
   Image as ImageIcon,
-  Users,
-  Award,
-  ListMusic,
   Share2,
   Check,
   Settings,
@@ -42,9 +37,16 @@ import {
   VolumeX,
   Volume2,
   MessageSquare,
+  MessagesSquare,
   CornerDownRight,
   Lock,
   MapPin,
+  Flame,
+  Layers,
+  UsersRound,
+  Crown,
+  Headphones,
+  Sparkles,
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
@@ -101,6 +103,7 @@ import {
   type UserCommunityActivityItem,
 } from '@/services/catalog.service';
 import { CoverImage } from '@/components/CoverImage';
+import { ShareProfileModal } from '@/components/ShareProfileModal';
 import { FeedPostCard } from '@/components/FeedPostCard';
 import { TranslatableUserText } from '@/components/TranslatableUserText';
 import { SmoothModal } from '@/components/SmoothModal';
@@ -138,6 +141,7 @@ export function ProfileView({
   const canEditMedia = Boolean(user && !isVisiting);
 
   const [copied, setCopied] = useState(false);
+  const [isShareProfileOpen, setIsShareProfileOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [historyTab, setHistoryTab] = useState<ProfileHistoryTab>('all');
@@ -917,17 +921,8 @@ export function ProfileView({
         },
       };
 
-  const handleShareProfile = async () => {
-    try {
-      await Share.share({
-        title: `Perfil de ${displayProfile.name} no Musicpostr`,
-        message: `Confira o perfil musical de ${displayProfile.name} (@${displayProfile.username}) no Musicpostr!`,
-      });
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore
-    }
+  const handleShareProfile = () => {
+    setIsShareProfileOpen(true);
   };
 
   const handleSelectProfileMedia = async (
@@ -1250,36 +1245,40 @@ export function ProfileView({
       >
         {/* Linha do Avatar e Identidade */}
         <View style={styles.avatarHeaderRow}>
-          <TouchableOpacity
-            activeOpacity={canEditMedia ? 0.85 : 1}
-            disabled={!canEditMedia || uploadingMedia === 'avatar'}
-            onPress={() => canEditMedia && setMediaPickerTarget('avatar')}
-            style={[
-              styles.avatarWrapper,
-              { borderColor: colors.card },
-            ]}
-          >
-            <CoverImage
-              uri={displayProfile.avatarUrl}
-              style={styles.avatarImg}
-              fallbackType="artist"
-            />
-            {uploadingMedia === 'avatar' && (
-              <View style={styles.avatarLoadingOverlay}>
-                <ActivityIndicator size="small" color="#fff" />
-              </View>
-            )}
-            {canEditMedia && uploadingMedia !== 'avatar' && (
+          <View style={{ position: 'relative' }}>
+            <View
+              style={[
+                styles.avatarWrapper,
+                { borderColor: colors.card },
+              ]}
+            >
+              <CoverImage
+                uri={displayProfile.avatarUrl}
+                style={styles.avatarImg}
+                fallbackType="artist"
+              />
+            </View>
+            {!isVisiting && settings.isPro && (
               <View
-                style={[
-                  styles.cameraBadge,
-                  { backgroundColor: colors.primary },
-                ]}
-              >
-                <Camera size={11} color="#fff" />
-              </View>
+                style={{
+                  position: 'absolute',
+                  right: 2,
+                  bottom: 2,
+                  width: 15,
+                  height: 15,
+                  borderRadius: 8,
+                  borderWidth: 2.5,
+                  borderColor: colors.card,
+                  backgroundColor:
+                    settings.activityStatus === 'away'
+                      ? '#f59e0b'
+                      : settings.activityStatus === 'offline'
+                        ? '#71717a'
+                        : '#10b981',
+                }}
+              />
             )}
-          </TouchableOpacity>
+          </View>
 
           <View style={styles.identityRightCol}>
             <Text
@@ -1288,6 +1287,33 @@ export function ProfileView({
             >
               {displayProfile.name}
             </Text>
+            {!isVisiting &&
+              settings.isPro &&
+              settings.showNowPlaying &&
+              Boolean(settings.nowPlayingTrack) && (
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                    alignSelf: 'flex-start',
+                    marginTop: 3,
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                    borderRadius: 999,
+                    backgroundColor: `${colors.primary}1A`,
+                  }}
+                >
+                  <Headphones size={11} color={colors.primary} />
+                  <Text
+                    style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}
+                    numberOfLines={1}
+                  >
+                    {settings.nowPlayingTrack}
+                    {settings.nowPlayingArtist ? ` • ${settings.nowPlayingArtist}` : ''}
+                  </Text>
+                </View>
+              )}
             <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
               <Text style={[styles.handleText, { color: colors.primary }]}>
                 @{displayProfile.username}
@@ -1488,264 +1514,160 @@ export function ProfileView({
           </View>
         )}
 
-        {/* Card Unificado de Estatísticas com Separador Pipe */}
-        <View
-          style={[
-            styles.unifiedStatsCard,
-            {
-              backgroundColor: colors.secondary,
-              borderColor: colors.border,
-            },
-          ]}
+        {/* Estatísticas do Perfil em cards modernos */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+          style={{ marginTop: 12 }}
         >
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.unifiedStatsScroll}
-          >
-            {/* Avaliações */}
-            <TouchableOpacity
-              style={[
-                styles.unifiedStatItem,
-                historyTab === 'reviews' && {
-                  backgroundColor: `${colors.primary}18`,
-                  borderRadius: 10,
-                },
-              ]}
-              onPress={() => setHistoryTab('reviews')}
-              activeOpacity={0.7}
-            >
-              <View style={styles.unifiedStatHeader}>
-                <Star size={12} color={colors.primary} fill={colors.primary} />
-                <Text
-                  style={[styles.unifiedStatValue, { color: colors.foreground }]}
-                >
-                  {displayProfile.stats.reviews}
-                </Text>
-              </View>
-              <Text
-                style={[
-                  styles.unifiedStatLabel,
-                  {
-                    color:
-                      historyTab === 'reviews'
-                        ? colors.primary
-                        : colors.mutedForeground,
-                  },
-                ]}
-              >
-                {t('profile.reviews')}
-              </Text>
-            </TouchableOpacity>
-
-            <View
-              style={[styles.pipeDivider, { backgroundColor: colors.border }]}
-            />
-
-            {/* Média */}
-            <View style={styles.unifiedStatItem}>
-              <View style={styles.unifiedStatHeader}>
-                <Award size={12} color={colors.amber} />
-                <Text
-                  style={[styles.unifiedStatValue, { color: colors.foreground }]}
-                >
-                  {displayProfile.stats.avgRating}
-                </Text>
-              </View>
-              <Text
-                style={[
-                  styles.unifiedStatLabel,
-                  { color: colors.mutedForeground },
-                ]}
-              >
-                {t('profile.average')}
-              </Text>
-            </View>
-
-            <View
-              style={[styles.pipeDivider, { backgroundColor: colors.border }]}
-            />
-
-            {/* Listas */}
-            <TouchableOpacity
-              style={styles.unifiedStatItem}
-              onPress={() =>
+          {[
+            {
+              key: 'reviews',
+              value: displayProfile.stats.reviews,
+              label: t('profile.reviews'),
+              icon: <Sparkles size={14} color="#6366f1" />,
+              tint: 'rgba(99, 102, 241, 0.14)',
+              accent: '#6366f1',
+              active: historyTab === 'reviews',
+              onPress: () => setHistoryTab('reviews'),
+            },
+            {
+              key: 'average',
+              value: displayProfile.stats.avgRating,
+              label: t('profile.average'),
+              icon: <Flame size={14} color="#f59e0b" />,
+              tint: 'rgba(245, 158, 11, 0.14)',
+              accent: '#f59e0b',
+              active: false,
+              onPress: undefined,
+            },
+            {
+              key: 'lists',
+              value: displayProfile.stats.lists,
+              label: t('profile.lists'),
+              icon: <Layers size={14} color="#10b981" />,
+              tint: 'rgba(16, 185, 129, 0.14)',
+              accent: '#10b981',
+              active: false,
+              onPress: () =>
                 router.push({
                   pathname: '/lists' as any,
-                  params: isVisiting
-                    ? { username: displayProfile.username }
-                    : {},
-                })
-              }
-              activeOpacity={0.7}
-            >
-              <View style={styles.unifiedStatHeader}>
-                <ListMusic size={12} color={colors.emerald} />
-                <Text
-                  style={[styles.unifiedStatValue, { color: colors.foreground }]}
-                >
-                  {displayProfile.stats.lists}
-                </Text>
-              </View>
-              <Text
-                style={[
-                  styles.unifiedStatLabel,
-                  { color: colors.mutedForeground },
-                ]}
-              >
-                {t('profile.lists')}
-              </Text>
-            </TouchableOpacity>
-
-            <View
-              style={[styles.pipeDivider, { backgroundColor: colors.border }]}
-            />
-
-            {/* Amigos */}
-            <TouchableOpacity
-              style={styles.unifiedStatItem}
-              onPress={() =>
+                  params: isVisiting ? { username: displayProfile.username } : {},
+                }),
+            },
+            {
+              key: 'friends',
+              value: displayProfile.stats.friends,
+              label: t('profile.friends'),
+              icon: <UsersRound size={14} color="#3b82f6" />,
+              tint: 'rgba(59, 130, 246, 0.14)',
+              accent: '#3b82f6',
+              active: false,
+              onPress: () =>
                 router.push({
                   pathname: '/friends' as any,
-                  params: isVisiting
-                    ? { username: displayProfile.username }
-                    : {},
-                })
-              }
-              activeOpacity={0.7}
-            >
-              <View style={styles.unifiedStatHeader}>
-                <Users size={12} color="#3b82f6" />
-                <Text
-                  style={[styles.unifiedStatValue, { color: colors.foreground }]}
-                >
-                  {displayProfile.stats.friends}
-                </Text>
-              </View>
-              <Text
-                style={[
-                  styles.unifiedStatLabel,
-                  { color: colors.mutedForeground },
-                ]}
-              >
-                {t('profile.friends')}
-              </Text>
-            </TouchableOpacity>
-
-            <View
-              style={[styles.pipeDivider, { backgroundColor: colors.border }]}
-            />
-
-            {/* Comunidades */}
-            <TouchableOpacity
-              style={[
-                styles.unifiedStatItem,
-                historyTab === 'communities' && {
-                  backgroundColor: `${colors.primary}18`,
-                  borderRadius: 10,
-                },
-              ]}
-              onPress={() => setHistoryTab('communities')}
-              activeOpacity={0.7}
-            >
-              <View style={styles.unifiedStatHeader}>
-                <MessageSquare size={12} color="#a855f7" />
-                <Text
-                  style={[styles.unifiedStatValue, { color: colors.foreground }]}
-                >
-                  {joinedCommunitiesCount}
-                </Text>
-              </View>
-              <Text
-                style={[
-                  styles.unifiedStatLabel,
-                  {
-                    color:
-                      historyTab === 'communities'
-                        ? colors.primary
-                        : colors.mutedForeground,
-                  },
-                ]}
-              >
-                {t('profile.communities')}
-              </Text>
-            </TouchableOpacity>
-
-            <View
-              style={[styles.pipeDivider, { backgroundColor: colors.border }]}
-            />
-
-            {/* Favoritos */}
-            <TouchableOpacity
-              style={[
-                styles.unifiedStatItem,
-                historyTab === 'favorites' && {
-                  backgroundColor: `${colors.rose}18`,
-                  borderRadius: 10,
-                },
-              ]}
-              onPress={() => setHistoryTab('favorites')}
-              activeOpacity={0.7}
-            >
-              <View style={styles.unifiedStatHeader}>
-                <Heart size={12} color={colors.rose} fill={colors.rose} />
-                <Text
-                  style={[styles.unifiedStatValue, { color: colors.foreground }]}
-                >
-                  {displayProfile.stats.favorites}
-                </Text>
-              </View>
-              <Text
-                style={[
-                  styles.unifiedStatLabel,
-                  {
-                    color:
-                      historyTab === 'favorites'
-                        ? colors.rose
-                        : colors.mutedForeground,
-                  },
-                ]}
-              >
-                {t('profile.favorites')}
-              </Text>
-            </TouchableOpacity>
-
-            <View
-              style={[styles.pipeDivider, { backgroundColor: colors.border }]}
-            />
-
-            {/* Ídolos */}
-            <TouchableOpacity
-              style={styles.unifiedStatItem}
-              onPress={() =>
+                  params: isVisiting ? { username: displayProfile.username } : {},
+                }),
+            },
+            {
+              key: 'communities',
+              value: joinedCommunitiesCount,
+              label: t('profile.communities'),
+              icon: <MessagesSquare size={14} color="#a855f7" />,
+              tint: 'rgba(168, 85, 247, 0.14)',
+              accent: '#a855f7',
+              active: historyTab === 'communities',
+              onPress: () => setHistoryTab('communities'),
+            },
+            {
+              key: 'favorites',
+              value: displayProfile.stats.favorites,
+              label: t('profile.favorites'),
+              icon: <Heart size={14} color="#f43f5e" fill="#f43f5e" />,
+              tint: 'rgba(244, 63, 94, 0.14)',
+              accent: '#f43f5e',
+              active: historyTab === 'favorites',
+              onPress: () => setHistoryTab('favorites'),
+            },
+            {
+              key: 'idols',
+              value: displayProfile.stats.idols,
+              label: t('profile.idols'),
+              icon: <Crown size={14} color="#ec4899" />,
+              tint: 'rgba(236, 72, 153, 0.14)',
+              accent: '#ec4899',
+              active: false,
+              onPress: () =>
                 router.push({
                   pathname: '/idols' as any,
-                  params: isVisiting
-                    ? { username: displayProfile.username }
-                    : {},
-                })
-              }
-              activeOpacity={0.7}
-            >
-              <View style={styles.unifiedStatHeader}>
-                <User size={12} color="#a855f7" />
-                <Text
-                  style={[styles.unifiedStatValue, { color: colors.foreground }]}
+                  params: isVisiting ? { username: displayProfile.username } : {},
+                }),
+            },
+          ].map((stat) => {
+            const cardStyle = {
+              minWidth: 78,
+              paddingVertical: 10,
+              paddingHorizontal: 12,
+              borderRadius: 16,
+              borderWidth: 1,
+              backgroundColor: stat.active ? stat.tint : colors.secondary,
+              borderColor: stat.active ? stat.accent : colors.border,
+              alignItems: 'center' as const,
+              gap: 4,
+            };
+            const content = (
+              <>
+                <View
+                  style={{
+                    width: 28,
+                    height: 28,
+                    borderRadius: 9,
+                    backgroundColor: stat.tint,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
                 >
-                  {displayProfile.stats.idols}
+                  {stat.icon}
+                </View>
+                <Text
+                  style={{
+                    fontSize: 16,
+                    fontWeight: '800',
+                    color: colors.foreground,
+                    letterSpacing: -0.3,
+                  }}
+                >
+                  {stat.value}
                 </Text>
-              </View>
-              <Text
-                style={[
-                  styles.unifiedStatLabel,
-                  { color: colors.mutedForeground },
-                ]}
+                <Text
+                  style={{
+                    fontSize: 11,
+                    fontWeight: '600',
+                    color: stat.active ? stat.accent : colors.mutedForeground,
+                  }}
+                  numberOfLines={1}
+                >
+                  {stat.label}
+                </Text>
+              </>
+            );
+            return stat.onPress ? (
+              <TouchableOpacity
+                key={stat.key}
+                style={cardStyle}
+                onPress={stat.onPress}
+                activeOpacity={0.75}
               >
-                {t('profile.idols')}
-              </Text>
-            </TouchableOpacity>
-          </ScrollView>
-        </View>
+                {content}
+              </TouchableOpacity>
+            ) : (
+              <View key={stat.key} style={cardStyle}>
+                {content}
+              </View>
+            );
+          })}
+        </ScrollView>
       </View>
 
       {/* Aviso de bloqueio, Perfil Privado ou Histórico Completo do Perfil */}
@@ -2438,6 +2360,13 @@ export function ProfileView({
       post={sharePostItem}
       onClose={() => setSharePostItem(null)}
     />
+      <ShareProfileModal
+        visible={isShareProfileOpen}
+        onClose={() => setIsShareProfileOpen(false)}
+        name={displayProfile.name}
+        username={displayProfile.username}
+        avatarUrl={displayProfile.avatarUrl}
+      />
     </View>
   );
 }

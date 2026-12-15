@@ -68,8 +68,8 @@ function RootNavigator() {
           screenOptions={{
             headerShown: false,
             contentStyle: { backgroundColor: colors.background },
-            animation: settings.reduceMotion ? 'none' : 'slide_from_right',
-            animationDuration: settings.reduceMotion ? 0 : 220,
+            animation: settings.reduceMotion ? 'fade' : 'slide_from_right',
+            animationDuration: settings.reduceMotion ? 80 : 220,
             gestureEnabled: true,
           }}
         >
@@ -89,6 +89,7 @@ function RootNavigator() {
           <Stack.Screen name="idols" options={{ headerShown: false }} />
           <Stack.Screen name="lists" options={{ headerShown: false }} />
           <Stack.Screen name="settings" options={{ headerShown: false }} />
+          <Stack.Screen name="musicpro" options={{ headerShown: false }} />
           <Stack.Screen name="user/[username]" options={{ headerShown: false }} />
         </Stack.Protected>
 

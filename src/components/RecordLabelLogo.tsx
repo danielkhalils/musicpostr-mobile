@@ -66,6 +66,7 @@ export function RecordLabelLogo({ name, size = 30 }: RecordLabelLogoProps) {
           style={styles.logoImage}
           contentFit="contain"
           cachePolicy="memory-disk"
+          allowDownscaling
           onError={() => setHasError(true)}
         />
       </View>

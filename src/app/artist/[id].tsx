@@ -39,6 +39,8 @@ import { useTranslatedText } from '@/hooks/use-translated-text';
 import { useAuth } from '@/context/AuthContext';
 import { Image } from 'expo-image';
 import { CoverImage } from '@/components/CoverImage';
+import { FloatingBottomNav } from '@/components/FloatingBottomNav';
+import { useTabBarScroll } from '@/hooks/use-tab-bar-scroll';
 import { AwardLogo } from '@/components/AwardLogo';
 import { RecordLabelLogo } from '@/components/RecordLabelLogo';
 import { SuperfanCelebration } from '@/components/SuperfanCelebration';
@@ -106,7 +108,8 @@ export default function ArtistDetailScreen() {
   const isProducerView = isProducer === '1';
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
-  const { t, tr } = useSettings();
+  const handleTabBarScroll = useTabBarScroll();
+  const { settings, t, tr } = useSettings();
   const { user } = useAuth();
 
   const [artistName, setArtistName] = useState(
@@ -807,6 +810,15 @@ export default function ArtistDetailScreen() {
       return;
     }
     const currentlySuperfan = superfanIds.includes(id);
+    if (!currentlySuperfan && !settings.isPro && superfanIds.length >= 3) {
+      showDynamicToast({
+        title: tr('Limite de 3 Superfãs atingido'),
+        subtitle: tr('Assine o Musicpro para superfã ilimitado.'),
+        type: 'premium',
+      });
+      router.push('/musicpro' as any);
+      return;
+    }
     setSuperfanIds((prev) =>
       currentlySuperfan ? prev.filter((item) => item !== id) : [...prev, id]
     );
@@ -848,7 +860,7 @@ export default function ArtistDetailScreen() {
         ? tr('Superfã removido')
         : tr('Agora você é Superfã!'),
       subtitle: artistName || 'Artista',
-      type: currentlySuperfan ? 'info' : 'success',
+      type: currentlySuperfan ? 'info' : 'premium',
       imageUri: artistBanner || undefined,
     });
   };
@@ -1138,8 +1150,13 @@ export default function ArtistDetailScreen() {
 
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: 110 + insets.bottom },
+        ]}
         showsVerticalScrollIndicator={false}
+        onScroll={handleTabBarScroll}
+        scrollEventThrottle={32}
       >
         {/* Banner Hero estilo YouTube Music com capa cheia e blur na parte inferior */}
         <View
@@ -2030,6 +2047,8 @@ export default function ArtistDetailScreen() {
           )}
         </View>
       </ScrollView>
+
+      <FloatingBottomNav />
 
       {/* Animação de celebração ao se tornar Superfã */}
       <SuperfanCelebration

@@ -17,15 +17,19 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
+import { optimizeCoverUrl } from '@/services/coverArt.service';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Crown,
+  Heart,
   Info,
+  Star,
   XCircle,
 } from 'lucide-react-native';
 
-export type DynamicToastType = 'success' | 'info' | 'warning' | 'error';
+export type DynamicToastType = 'success' | 'info' | 'warning' | 'error' | 'premium' | 'favorite' | 'rating';
 
 export interface DynamicToastPayload {
   title: string;
@@ -33,6 +37,7 @@ export interface DynamicToastPayload {
   type?: DynamicToastType;
   durationMs?: number;
   imageUri?: string;
+  accentColor?: string;
 }
 
 interface ToastContextValue {
@@ -149,17 +154,31 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, [showToast]);
 
   const type: DynamicToastType = toast?.type || 'success';
+  const isPremium = type === 'premium';
+  const isFavorite = type === 'favorite';
+  const isRating = type === 'rating';
   const accentColor =
-    type === 'error'
-      ? '#ef4444'
-      : type === 'warning'
-        ? '#f59e0b'
-        : type === 'info'
-          ? '#8b5cf6'
-          : '#10b981';
+    toast?.accentColor ||
+    (type === 'premium'
+      ? '#fbbf24'
+      : type === 'favorite'
+        ? '#f43f5e'
+        : type === 'error'
+          ? '#ef4444'
+          : type === 'warning'
+            ? '#f59e0b'
+            : type === 'info'
+              ? '#8b5cf6'
+              : '#10b981');
 
   const renderIcon = () => {
     switch (type) {
+      case 'premium':
+        return <Crown size={18} color="#fbbf24" fill="#fbbf24" />;
+      case 'favorite':
+        return <Heart size={18} color="#f43f5e" fill="#f43f5e" />;
+      case 'rating':
+        return <Star size={18} color={accentColor} fill={accentColor} />;
       case 'error':
         return <XCircle size={18} color={accentColor} />;
       case 'warning':
@@ -190,7 +209,35 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               {
                 transform: [{ translateY }, { scale }],
                 opacity,
-                borderColor: `${accentColor}44`,
+                borderColor: isPremium
+                  ? 'rgba(251, 191, 36, 0.8)'
+                  : isFavorite
+                    ? 'rgba(244, 63, 94, 0.8)'
+                    : isRating
+                      ? `${accentColor}CC`
+                      : `${accentColor}44`,
+                ...(isPremium
+                  ? {
+                      backgroundColor: '#1f1706',
+                      shadowColor: '#f59e0b',
+                      shadowOpacity: 0.45,
+                      shadowRadius: 16,
+                    }
+                  : isFavorite
+                    ? {
+                        backgroundColor: '#220a12',
+                        shadowColor: '#f43f5e',
+                        shadowOpacity: 0.45,
+                        shadowRadius: 16,
+                      }
+                    : isRating
+                      ? {
+                          backgroundColor: '#141418',
+                          shadowColor: accentColor,
+                          shadowOpacity: 0.45,
+                          shadowRadius: 16,
+                        }
+                      : null),
               },
             ]}
           >
@@ -202,10 +249,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               {toast.imageUri ? (
                 <View style={styles.thumbWrap}>
                   <Image
-                    source={{ uri: toast.imageUri }}
+                    source={{ uri: optimizeCoverUrl(toast.imageUri, '250') || toast.imageUri }}
                     style={styles.thumbImage}
                     contentFit="cover"
                     cachePolicy="memory-disk"
+                    allowDownscaling
                   />
                   <View
                     style={[
@@ -213,7 +261,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                       { backgroundColor: accentColor },
                     ]}
                   >
-                    <Check size={9} color="#ffffff" strokeWidth={3} />
+                    {isPremium ? (
+                      <Crown size={9} color="#18181b" fill="#18181b" />
+                    ) : isFavorite ? (
+                      <Heart size={9} color="#ffffff" fill="#ffffff" />
+                    ) : isRating ? (
+                      <Star size={9} color="#18181b" fill="#18181b" />
+                    ) : (
+                      <Check size={9} color="#ffffff" strokeWidth={3} />
+                    )}
                   </View>
                 </View>
               ) : (
@@ -227,11 +283,27 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 </View>
               )}
               <View style={styles.textCol}>
-                <Text style={styles.titleText} numberOfLines={1}>
+                <Text
+                  style={[
+                    styles.titleText,
+                    isPremium && { color: '#fde68a' },
+                    isFavorite && { color: '#fecdd3' },
+                    isRating && { color: accentColor },
+                  ]}
+                  numberOfLines={1}
+                >
                   {toast.title}
                 </Text>
                 {Boolean(toast.subtitle) && (
-                  <Text style={styles.subtitleText} numberOfLines={2}>
+                  <Text
+                    style={[
+                      styles.subtitleText,
+                      isPremium && { color: '#fbbf24' },
+                      isFavorite && { color: '#fb7185' },
+                      isRating && { color: '#e4e4e7' },
+                    ]}
+                    numberOfLines={2}
+                  >
                     {toast.subtitle}
                   </Text>
                 )}

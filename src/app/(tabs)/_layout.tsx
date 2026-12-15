@@ -25,7 +25,7 @@ function FloatingTabsBar({ state, descriptors, navigateToTab, insets }: TabBarPr
   const animateBar = (expanded: boolean) => {
     Animated.timing(expandAnim, {
       toValue: expanded ? 1 : 0,
-      duration: settings.reduceMotion ? 0 : 260,
+      duration: settings.reduceMotion ? 0 : expanded ? 320 : 240,
       easing: Easing.bezier(0.22, 1, 0.36, 1),
       useNativeDriver: false,
     }).start();

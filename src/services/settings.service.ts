@@ -11,6 +11,24 @@ export type ImageQualityOption = 'auto' | 'high' | 'data_saver';
 export type FontScaleOption = 'compact' | 'default' | 'large';
 export type AppLanguageOption = 'pt-BR' | 'en-US' | 'es-ES';
 export type DailyLimitOption = 'off' | '30m' | '1h' | '2h';
+export type AppAccentColorOption = 'purple' | 'emerald' | 'rose' | 'blue' | 'amber' | 'cyan';
+export type ActivityStatusOption = 'online' | 'away' | 'offline';
+export type AppIconVariantOption = 'classic' | 'gold' | 'neon' | 'minimal';
+
+export const FREE_SUPERFAN_LIMIT = 3;
+export const FREE_LISTS_LIMIT = 3;
+
+export const APP_ACCENT_COLORS: Record<
+  AppAccentColorOption,
+  { label: string; dark: string; light: string }
+> = {
+  purple: { label: 'Roxo Musicpostr', dark: '#8b5cf6', light: '#7c3aed' },
+  emerald: { label: 'Esmeralda', dark: '#10b981', light: '#059669' },
+  rose: { label: 'Rosa Rubi', dark: '#f43f5e', light: '#e11d48' },
+  blue: { label: 'Azul Royal', dark: '#3b82f6', light: '#2563eb' },
+  amber: { label: 'Dourado Pro', dark: '#f59e0b', light: '#d97706' },
+  cyan: { label: 'Ciano Neon', dark: '#06b6d4', light: '#0891b2' },
+};
 
 export interface ExtendedSettings {
   // Perfil extra
@@ -61,6 +79,15 @@ export interface ExtendedSettings {
   // Conexões musicais extras
   isLinkedSpotify: boolean;
   isLinkedLastfm: boolean;
+  // Musicpro
+  isPro: boolean;
+  appAccentColor: AppAccentColorOption;
+  activityStatus: ActivityStatusOption;
+  showNowPlaying: boolean;
+  nowPlayingTrack: string;
+  nowPlayingArtist: string;
+  appIconVariant: AppIconVariantOption;
+  superfanAwardsNotif: boolean;
 }
 
 export const DEFAULT_EXTENDED_SETTINGS: ExtendedSettings = {
@@ -104,6 +131,14 @@ export const DEFAULT_EXTENDED_SETTINGS: ExtendedSettings = {
   hapticFeedback: true,
   isLinkedSpotify: false,
   isLinkedLastfm: false,
+  isPro: false,
+  appAccentColor: 'purple',
+  activityStatus: 'online',
+  showNowPlaying: false,
+  nowPlayingTrack: '',
+  nowPlayingArtist: '',
+  appIconVariant: 'classic',
+  superfanAwardsNotif: true,
 };
 
 const EXTENDED_SETTINGS_KEY = 'musicpostr_extended_settings_v1';

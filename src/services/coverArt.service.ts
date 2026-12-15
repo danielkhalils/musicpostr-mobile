@@ -303,7 +303,7 @@ export function optimizeCoverUrl(
   }
   if (url.includes('dzcdn.net') || url.includes('e-cdns-images.dzcdn.net')) {
     const dim = targetSize === '1200' ? '1000x1000' : targetSize === '500' ? '500x500' : '250x250';
-    const jpgQuality = targetSize === '1200' ? '90' : '85';
+    const jpgQuality = targetSize === '1200' ? '90' : targetSize === '500' ? '85' : '80';
     return url.replace(/\/\d+x\d+-\d+-\d+-\d+-\d+\.jpg/i, `/${dim}-000000-${jpgQuality}-0-0.jpg`);
   }
   if (url.includes('mzstatic.com')) {
@@ -312,7 +312,7 @@ export function optimizeCoverUrl(
         ? '1000x1000bb'
         : targetSize === '500'
           ? '400x400bb-80'
-          : '200x200bb-80';
+          : '250x250bb-80';
     return url.replace(/\/\d+x\d+bb(?:-\d+)?(\.[a-z0-9]+)$/i, `/${dim}$1`);
   }
   if (url.includes('images.unsplash.com')) {

@@ -1,5 +1,9 @@
 import React, { createContext, useContext, useState, useMemo, useCallback } from 'react';
 import { Storage } from '@/services/storage';
+import {
+  APP_ACCENT_COLORS,
+  type AppAccentColorOption,
+} from '@/services/settings.service';
 
 export interface AppThemeColors {
   isDark: boolean;
@@ -88,23 +92,28 @@ export const LIGHT_HIGH_CONTRAST_PALETTE: AppThemeColors = {
 interface ThemeContextValue {
   isDark: boolean;
   highContrast: boolean;
+  accentColor: AppAccentColorOption;
   colors: AppThemeColors;
   toggleTheme: () => void;
   setDarkMode: (val: boolean) => void;
   setHighContrast: (val: boolean) => void;
+  setAccentColor: (val: AppAccentColorOption) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
   isDark: true,
   highContrast: false,
+  accentColor: 'purple',
   colors: DARK_PALETTE,
   toggleTheme: () => {},
   setDarkMode: () => {},
   setHighContrast: () => {},
+  setAccentColor: () => {},
 });
 
 const THEME_STORAGE_KEY = 'musicpostr_theme';
 const HIGH_CONTRAST_STORAGE_KEY = 'musicpostr_high_contrast';
+const ACCENT_COLOR_STORAGE_KEY = 'musicpostr_accent_color';
 
 export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const [isDark, setIsDark] = useState<boolean>(() => {
@@ -117,6 +126,11 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     return saved === 'true';
   });
 
+  const [accentColor, setAccentColorState] = useState<AppAccentColorOption>(() => {
+    const saved = Storage.getItem(ACCENT_COLOR_STORAGE_KEY) as AppAccentColorOption | null;
+    return saved && saved in APP_ACCENT_COLORS ? saved : 'purple';
+  });
+
   const setDarkMode = useCallback((val: boolean) => {
     setIsDark(val);
     Storage.setItem(THEME_STORAGE_KEY, val ? 'dark' : 'light');
@@ -125,6 +139,11 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const setHighContrast = useCallback((val: boolean) => {
     setHighContrastState(val);
     Storage.setItem(HIGH_CONTRAST_STORAGE_KEY, val ? 'true' : 'false');
+  }, []);
+
+  const setAccentColor = useCallback((val: AppAccentColorOption) => {
+    setAccentColorState(val);
+    Storage.setItem(ACCENT_COLOR_STORAGE_KEY, val);
   }, []);
 
   const toggleTheme = useCallback(() => {
@@ -136,22 +155,32 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value = useMemo(() => {
-    const colors = isDark
+    const baseColors = isDark
       ? highContrast
         ? DARK_HIGH_CONTRAST_PALETTE
         : DARK_PALETTE
       : highContrast
         ? LIGHT_HIGH_CONTRAST_PALETTE
         : LIGHT_PALETTE;
+    const accentMeta = APP_ACCENT_COLORS[accentColor] || APP_ACCENT_COLORS.purple;
+    const colors: AppThemeColors =
+      accentColor === 'purple'
+        ? baseColors
+        : {
+            ...baseColors,
+            primary: isDark ? accentMeta.dark : accentMeta.light,
+          };
     return {
       isDark,
       highContrast,
+      accentColor,
       colors,
       toggleTheme,
       setDarkMode,
       setHighContrast,
+      setAccentColor,
     };
-  }, [isDark, highContrast, toggleTheme, setDarkMode, setHighContrast]);
+  }, [isDark, highContrast, accentColor, toggleTheme, setDarkMode, setHighContrast, setAccentColor]);
 
   return (
     <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>

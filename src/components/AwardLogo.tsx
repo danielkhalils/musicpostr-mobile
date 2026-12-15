@@ -101,6 +101,7 @@ export function AwardLogo({
           style={styles.logoImage}
           contentFit="contain"
           cachePolicy="memory-disk"
+          allowDownscaling
           onError={handleImageError}
         />
       </View>

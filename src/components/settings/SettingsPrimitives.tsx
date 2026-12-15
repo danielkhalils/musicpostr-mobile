@@ -56,12 +56,14 @@ export function SettingsSubHeader({
   title,
   subtitle,
   icon,
+  iconBg,
   onBack,
   backLabel = 'Todas as Configurações',
 }: {
   title: string;
-  subtitle: string;
+  subtitle?: string;
   icon?: React.ReactNode;
+  iconBg?: string;
   onBack: () => void;
   backLabel?: string;
 }) {
@@ -76,14 +78,22 @@ export function SettingsSubHeader({
         </Text>
       </TouchableOpacity>
       <View style={styles.subHeaderTitleRow}>
-        {icon}
+        {icon ? (
+          iconBg ? (
+            <View style={[styles.iconBadge, { backgroundColor: iconBg }]}>{icon}</View>
+          ) : (
+            icon
+          )
+        ) : null}
         <Text style={[styles.subHeaderTitle, { color: colors.foreground }]}>
           {tr(title)}
         </Text>
       </View>
-      <Text style={[styles.subHeaderSubtitle, { color: colors.mutedForeground }]}>
-        {tr(subtitle)}
-      </Text>
+      {subtitle ? (
+        <Text style={[styles.subHeaderSubtitle, { color: colors.mutedForeground }]}>
+          {tr(subtitle)}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -159,7 +169,7 @@ export function SettingsMenuRow({
           </Text>
         </View>
       ) : null}
-      <ChevronRight size={16} color={colors.mutedForeground} />
+      <ChevronRight size={15} color={colors.mutedForeground} style={{ opacity: 0.65 }} />
     </TouchableOpacity>
   );
 }
@@ -195,8 +205,8 @@ export function SettingsToggleRow({
       <View style={{ flex: 1, gap: 2 }}>
         <Text
           style={{
-            fontSize: 13,
-            fontWeight: '700',
+            fontSize: 14,
+            fontWeight: '600',
             color: disabled ? colors.mutedForeground : colors.foreground,
           }}
         >
@@ -531,12 +541,13 @@ const styles = StyleSheet.create({
   subHeaderTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
     marginTop: 4,
   },
   subHeaderTitle: {
-    fontSize: 20,
-    fontWeight: '900',
+    fontSize: 21,
+    fontWeight: '800',
+    flex: 1,
   },
   subHeaderSubtitle: {
     fontSize: 12,
@@ -546,18 +557,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingVertical: 11,
+    paddingVertical: 12,
   },
   iconBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
+    width: 34,
+    height: 34,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
   menuTitle: {
-    fontSize: 13.5,
-    fontWeight: '700',
+    fontSize: 14,
+    fontWeight: '600',
   },
   menuSubtitle: {
     fontSize: 11,

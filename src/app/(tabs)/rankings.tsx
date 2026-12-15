@@ -651,9 +651,9 @@ export default function RankingsScreen() {
                     </Text>
                   </View>
                   <CoverImage
-                    uri={album.cover_big || album.cover_medium}
+                    uri={album.cover_medium || album.cover_big}
                     style={styles.podiumCover}
-                    quality="medium"
+                    quality="low"
                     albumTitle={album.title}
                     albumArtist={album.artist.name}
                   />

@@ -44,6 +44,7 @@ import {
   dismissNotification,
   dismissNotifications,
   fetchUserNotifications,
+  getCachedUserNotifications,
   markAllNotificationsAsRead,
   markNotificationAsRead,
   type AppNotificationCategory,
@@ -53,6 +54,7 @@ import { AppEvents } from '@/services/storage';
 import { safeGoBack } from '@/utils/navigation';
 
 const MUSICPOSTR_ICON = require('../../assets/icon_transparent_96x96.png');
+const PAGE_SIZE = 10;
 
 type FilterTab = 'all' | 'social' | 'music' | 'security';
 
@@ -75,10 +77,15 @@ export default function NotificationsScreen() {
   const { settings, t, tr, triggerHaptic } = useSettings();
   const insets = useSafeAreaInsets();
 
-  const [notifications, setNotifications] = useState<AppNotificationItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [notifications, setNotifications] = useState<AppNotificationItem[]>(
+    () => getCachedUserNotifications(user?.id) ?? []
+  );
+  const [loading, setLoading] = useState(
+    () => !(getCachedUserNotifications(user?.id)?.length)
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<FilterTab>('all');
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
 
@@ -117,6 +124,7 @@ export default function NotificationsScreen() {
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
+    setVisibleCount(PAGE_SIZE);
     await loadNotifications(true);
     setRefreshing(false);
   }, [loadNotifications]);
@@ -135,6 +143,18 @@ export default function NotificationsScreen() {
     }
     return notifications.filter((n) => n.category === (filter as AppNotificationCategory));
   }, [notifications, filter]);
+
+  const paginatedList = useMemo(
+    () => filteredList.slice(0, visibleCount),
+    [filteredList, visibleCount]
+  );
+
+  const hasMore = visibleCount < filteredList.length;
+
+  const handleLoadMore = useCallback(() => {
+    if (!hasMore) return;
+    setVisibleCount((prev) => Math.min(prev + PAGE_SIZE, filteredList.length));
+  }, [hasMore, filteredList.length]);
 
   const exitSelectionMode = useCallback(() => {
     setSelectionMode(false);
@@ -436,8 +456,15 @@ export default function NotificationsScreen() {
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
       <FlatList
-        data={filteredList}
+        data={paginatedList}
         keyExtractor={(item) => item.id}
+        initialNumToRender={PAGE_SIZE}
+        maxToRenderPerBatch={PAGE_SIZE}
+        windowSize={7}
+        updateCellsBatchingPeriod={50}
+        removeClippedSubviews={Platform.OS !== 'web'}
+        onEndReached={handleLoadMore}
+        onEndReachedThreshold={0.25}
         contentContainerStyle={[
           styles.content,
           {
@@ -456,7 +483,6 @@ export default function NotificationsScreen() {
           <View style={styles.headerWrap}>
             <PageHeader
               title={t('notifications.title')}
-              subtitle={t('notifications.subtitle')}
               onBack={() => safeGoBack('/(tabs)')}
               backLabel={t('tabs.home')}
               rightAction={
@@ -520,6 +546,7 @@ export default function NotificationsScreen() {
                     onPress={() => {
                       triggerHaptic(8);
                       setFilter(f.key);
+                      setVisibleCount(PAGE_SIZE);
                     }}
                     activeOpacity={0.78}
                     style={[
@@ -693,6 +720,13 @@ export default function NotificationsScreen() {
               </Text>
             </View>
           )
+        }
+        ListFooterComponent={
+          hasMore ? (
+            <View style={styles.loadMoreFooter}>
+              <ActivityIndicator size="small" color={colors.primary} />
+            </View>
+          ) : undefined
         }
         renderItem={({ item }) => {
           const badge = getBadgeMeta(item);
@@ -899,8 +933,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    padding: 12,
-    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    borderRadius: 16,
     borderWidth: 1,
   },
   leadingWrap: {
@@ -1060,5 +1095,10 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     textAlign: 'center',
     lineHeight: 18,
+  },
+  loadMoreFooter: {
+    paddingVertical: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

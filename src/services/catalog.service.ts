@@ -1490,8 +1490,23 @@ function deduplicateFeedPosts(items: FeedPostItem[]): FeedPostItem[] {
   return result;
 }
 
+const inflightFeedPosts = new Map<string, Promise<FeedPostItem[]>>();
+
 export async function getFeedPostsFromSupabase(currentUserId?: string): Promise<FeedPostItem[]> {
   if (!currentUserId) return [];
+  const existing = inflightFeedPosts.get(currentUserId);
+  if (existing) return existing;
+
+  const task = _fetchFeedPostsFromSupabase(currentUserId);
+  inflightFeedPosts.set(currentUserId, task);
+  try {
+    return await task;
+  } finally {
+    inflightFeedPosts.delete(currentUserId);
+  }
+}
+
+async function _fetchFeedPostsFromSupabase(currentUserId: string): Promise<FeedPostItem[]> {
   try {
     const [friendshipsRes, mutedUsernames, mutedWords] = await Promise.all([
       supabase

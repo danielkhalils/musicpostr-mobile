@@ -2,6 +2,7 @@ import { AwardLogo } from '@/components/AwardLogo';
 import { CoverImage } from '@/components/CoverImage';
 import { CreditPersonAvatar } from '@/components/CreditPersonAvatar';
 import { FavoriteTrackBadge } from '@/components/FavoriteTrackBadge';
+import { FavoriteCelebration } from '@/components/FavoriteCelebration';
 import { FeedPostCard } from '@/components/FeedPostCard';
 import { KeyboardAwareSheetModal } from '@/components/KeyboardAwareSheetModal';
 import { MobileHeader } from '@/components/MobileHeader';
@@ -13,6 +14,10 @@ import { useSettings } from '@/context/SettingsContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useToast } from '@/context/ToastContext';
 import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
+import {
+  getCachedArtistImage,
+  resolveArtistImage,
+} from '@/services/artistImage.service';
 import {
   addAlbumToUserListInSupabase,
   createUserListInSupabase,
@@ -72,6 +77,7 @@ import {
   ListPlus,
   Maximize2,
   Mic,
+  ChevronRight,
   MoreVertical,
   Music,
   Plus,
@@ -160,6 +166,7 @@ export default function AlbumDetailScreen() {
   const [isReviewModalOpen, setIsReviewModalOpen] = useState<boolean>(false);
   const [isListModalOpen, setIsListModalOpen] = useState<boolean>(false);
   const [isOptionsMenuOpen, setIsOptionsMenuOpen] = useState<boolean>(false);
+  const [showFavoriteCelebration, setShowFavoriteCelebration] = useState<boolean>(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false);
   const [followedArtistIds, setFollowedArtistIds] = useState<string[]>([]);
   const [friendUsernames, setFriendUsernames] = useState<Set<string>>(new Set());
@@ -190,15 +197,29 @@ export default function AlbumDetailScreen() {
   const [activeTrackCredits, setActiveTrackCredits] = useState<TrackCreditsData | null>(null);
   const [isLoadingTrackCredits, setIsLoadingTrackCredits] = useState<boolean>(false);
 
-  // Animação estilo Plavio da barra inferior flutuante (contrai altura + laterais ao rolar para baixo)
+  // Animação estilo Plavio da barra inferior flutuante (contrai altura + laterais ao rolar para baixo e expande ao parar)
   const [bottomBarAnim] = useState(() => new Animated.Value(1));
   const lastAlbumScrollYRef = useRef(0);
   const isAlbumBarCompactRef = useRef(false);
+  const albumScrollIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearAlbumScrollIdleTimer = () => {
+    if (albumScrollIdleTimerRef.current) {
+      clearTimeout(albumScrollIdleTimerRef.current);
+      albumScrollIdleTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearAlbumScrollIdleTimer();
+    };
+  }, []);
 
   const animateAlbumBottomBar = (expanded: boolean) => {
     Animated.timing(bottomBarAnim, {
       toValue: expanded ? 1 : 0,
-      duration: settings.reduceMotion ? 0 : 260,
+      duration: settings.reduceMotion ? 0 : expanded ? 320 : 240,
       easing: Easing.bezier(0.22, 1, 0.36, 1),
       useNativeDriver: false,
     }).start();
@@ -209,6 +230,7 @@ export default function AlbumDetailScreen() {
     const dy = currentY - lastAlbumScrollYRef.current;
 
     if (currentY <= 16) {
+      clearAlbumScrollIdleTimer();
       if (isAlbumBarCompactRef.current) {
         isAlbumBarCompactRef.current = false;
         animateAlbumBottomBar(true);
@@ -224,11 +246,23 @@ export default function AlbumDetailScreen() {
       }
       lastAlbumScrollYRef.current = currentY;
     } else if (dy < -10) {
+      clearAlbumScrollIdleTimer();
       if (isAlbumBarCompactRef.current) {
         isAlbumBarCompactRef.current = false;
         animateAlbumBottomBar(true);
       }
       lastAlbumScrollYRef.current = currentY;
+    }
+
+    if (isAlbumBarCompactRef.current) {
+      clearAlbumScrollIdleTimer();
+      albumScrollIdleTimerRef.current = setTimeout(() => {
+        albumScrollIdleTimerRef.current = null;
+        if (isAlbumBarCompactRef.current) {
+          isAlbumBarCompactRef.current = false;
+          animateAlbumBottomBar(true);
+        }
+      }, 450);
     }
   };
 
@@ -472,7 +506,8 @@ export default function AlbumDetailScreen() {
       showToast({
         title: isEdited ? tr('Avaliação atualizada') : tr('Avaliação publicada'),
         subtitle: `${album.title} • ${formatRating(chosenRating)}`,
-        type: 'success',
+        type: 'rating',
+        accentColor: getScoreColor(chosenRating),
         imageUri: albumCoverUri,
       });
     } finally {
@@ -575,22 +610,31 @@ export default function AlbumDetailScreen() {
     setFollowedArtistIds((prev) =>
       currentlyFollowing ? prev.filter((item) => item !== artistId) : [...prev, artistId]
     );
-    await toggleFollowArtistInSupabase(
-      user.id,
-      {
-        id: artistId,
-        name: album.artist.name,
-        genre: album.genreName || '',
-        imageUrl: '',
-        nbFans: 0,
-      },
-      currentlyFollowing
-    );
+
+    const cachedPhoto = getCachedArtistImage(album.artist.name);
+    const [resolvedPhoto] = await Promise.all([
+      cachedPhoto !== undefined
+        ? Promise.resolve(cachedPhoto)
+        : resolveArtistImage(album.artist.name).catch(() => null),
+      toggleFollowArtistInSupabase(
+        user.id,
+        {
+          id: artistId,
+          name: album.artist.name,
+          genre: album.genreName || '',
+          imageUrl: cachedPhoto || '',
+          nbFans: 0,
+        },
+        currentlyFollowing
+      ),
+    ]);
+
     notifyCatalogUpdated();
     showToast({
       title: currentlyFollowing ? tr('Deixou de seguir') : tr('Seguindo artista'),
       subtitle: album.artist.name,
       type: currentlyFollowing ? 'info' : 'success',
+      imageUri: resolvedPhoto || undefined,
     });
   };
 
@@ -656,6 +700,16 @@ export default function AlbumDetailScreen() {
 
   const handleCreateAndAddList = async () => {
     if (!newCustomListTitle.trim() || !album || !user || isCreatingList || savingListId) return;
+    if (!settings.isPro && userLists.length >= 3) {
+      setIsListModalOpen(false);
+      showToast({
+        title: tr('Limite de 3 listas atingido'),
+        subtitle: tr('Assine o Musicpro para criar listas ilimitadas.'),
+        type: 'premium',
+      });
+      router.push('/musicpro' as any);
+      return;
+    }
     setIsCreatingList(true);
     try {
       const created = await createUserListInSupabase(
@@ -732,6 +786,9 @@ export default function AlbumDetailScreen() {
       return;
     }
     const prevFav = Boolean(album.isFavorite);
+    if (!prevFav) {
+      setShowFavoriteCelebration(true);
+    }
     const hasOtherListenerSignal = Boolean(album.listenedByMe || currentUserReview);
     const nextListenersCount = hasOtherListenerSignal
       ? album.listenersCount
@@ -755,7 +812,7 @@ export default function AlbumDetailScreen() {
     showToast({
       title: isFav ? tr('Adicionado aos favoritos') : tr('Removido dos favoritos'),
       subtitle: album.title,
-      type: isFav ? 'success' : 'info',
+      type: isFav ? 'favorite' : 'info',
       imageUri:
         coverArt?.frontUrl ||
         album.cover_big ||
@@ -1250,7 +1307,7 @@ export default function AlbumDetailScreen() {
                     label: t('album.communityScore'),
                     sub: hideCommunityAvg
                       ? t('album.communityAvgHidden')
-                      : t('album.basedOnCommunity', { count: album.totalReviews }),
+                      : t('album.basedOnReviews', { count: album.totalReviews }),
                   },
                   {
                     key: 'friends',
@@ -1259,7 +1316,7 @@ export default function AlbumDetailScreen() {
                     label: t('album.friendsScore'),
                     sub:
                       friendsAverage !== null
-                        ? `(${friendsRated.length})`
+                        ? t('album.basedOnReviews', { count: friendsRated.length })
                         : t('album.noFriendsRated'),
                   },
                 ].map((slide) => {
@@ -3136,6 +3193,10 @@ export default function AlbumDetailScreen() {
       </KeyboardAwareSheetModal>
 
       {/* MODAL 3: Opções do Álbum (3 pontinhos) */}
+      <FavoriteCelebration
+        visible={showFavoriteCelebration}
+        onComplete={() => setShowFavoriteCelebration(false)}
+      />
       <SmoothModal
         visible={isOptionsMenuOpen}
         onClose={() => setIsOptionsMenuOpen(false)}
@@ -3174,10 +3235,29 @@ export default function AlbumDetailScreen() {
               </TouchableOpacity>
             </View>
 
-            <View style={{ gap: 8, marginTop: 4 }}>
+            <View
+              style={{
+                marginTop: 6,
+                borderRadius: 16,
+                borderWidth: 1,
+                borderColor: colors.border,
+                backgroundColor: colors.background,
+                overflow: 'hidden',
+              }}
+            >
               {/* Comunidade do Álbum */}
               <TouchableOpacity
-                style={[styles.menuOptionRow, { backgroundColor: colors.secondary }]}
+                style={[
+                  styles.menuOptionRow,
+                  {
+                    backgroundColor: 'transparent',
+                    borderRadius: 0,
+                    borderBottomWidth: 1,
+                    borderBottomColor: colors.border,
+                    paddingVertical: 13,
+                    paddingHorizontal: 14,
+                  },
+                ]}
                 onPress={() => {
                   setIsOptionsMenuOpen(false);
                   router.push({
@@ -3192,41 +3272,53 @@ export default function AlbumDetailScreen() {
                 }}
                 activeOpacity={0.7}
               >
-                <View style={[styles.menuOptionIconWrap, { backgroundColor: `${colors.primary}22` }]}>
-                  <Users size={18} color={colors.primary} />
+                <View style={[styles.menuOptionIconWrap, { width: 34, height: 34, borderRadius: 10, backgroundColor: 'rgba(168, 85, 247, 0.14)' }]}>
+                  <Users size={17} color="#a855f7" />
                 </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.menuOptionTitle, { color: colors.foreground }]}>
-                    {tr('Comunidade do álbum')}
-                  </Text>
-                  <Text style={[styles.menuOptionSubtitle, { color: colors.mutedForeground }]}>
-                    {tr('Participe das discussões e comentários sobre este álbum')}
-                  </Text>
-                </View>
+                <Text style={[styles.menuOptionTitle, { flex: 1, fontSize: 14, fontWeight: '600', color: colors.foreground }]}>
+                  {tr('Comunidade do álbum')}
+                </Text>
+                <ChevronRight size={15} color={colors.mutedForeground} style={{ opacity: 0.65 }} />
               </TouchableOpacity>
 
               {/* Compartilhar Álbum */}
               <TouchableOpacity
-                style={[styles.menuOptionRow, { backgroundColor: colors.secondary }]}
+                style={[
+                  styles.menuOptionRow,
+                  {
+                    backgroundColor: 'transparent',
+                    borderRadius: 0,
+                    borderBottomWidth: 1,
+                    borderBottomColor: colors.border,
+                    paddingVertical: 13,
+                    paddingHorizontal: 14,
+                  },
+                ]}
                 onPress={handleShareAlbum}
                 activeOpacity={0.7}
               >
-                <View style={[styles.menuOptionIconWrap, { backgroundColor: `${colors.primary}22` }]}>
-                  <Share2 size={18} color={colors.primary} />
+                <View style={[styles.menuOptionIconWrap, { width: 34, height: 34, borderRadius: 10, backgroundColor: 'rgba(14, 165, 233, 0.14)' }]}>
+                  <Share2 size={17} color="#0ea5e9" />
                 </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.menuOptionTitle, { color: colors.foreground }]}>
-                    {tr('Compartilhar Álbum')}
-                  </Text>
-                  <Text style={[styles.menuOptionSubtitle, { color: colors.mutedForeground }]}>
-                    {tr('Envie para amigos ou outras redes sociais')}
-                  </Text>
-                </View>
+                <Text style={[styles.menuOptionTitle, { flex: 1, fontSize: 14, fontWeight: '600', color: colors.foreground }]}>
+                  {tr('Compartilhar álbum')}
+                </Text>
+                <ChevronRight size={15} color={colors.mutedForeground} style={{ opacity: 0.65 }} />
               </TouchableOpacity>
 
               {/* Seguir / Deixar de Seguir Artista */}
               <TouchableOpacity
-                style={[styles.menuOptionRow, { backgroundColor: colors.secondary }]}
+                style={[
+                  styles.menuOptionRow,
+                  {
+                    backgroundColor: 'transparent',
+                    borderRadius: 0,
+                    borderBottomWidth: Boolean(artistId) ? 1 : 0,
+                    borderBottomColor: colors.border,
+                    paddingVertical: 13,
+                    paddingHorizontal: 14,
+                  },
+                ]}
                 onPress={handleToggleFollowArtist}
                 activeOpacity={0.7}
               >
@@ -3234,108 +3326,54 @@ export default function AlbumDetailScreen() {
                   style={[
                     styles.menuOptionIconWrap,
                     {
+                      width: 34,
+                      height: 34,
+                      borderRadius: 10,
                       backgroundColor: isFollowingArtist
-                        ? `${colors.emerald}22`
-                        : `${colors.primary}22`,
+                        ? 'rgba(16, 185, 129, 0.14)'
+                        : 'rgba(99, 102, 241, 0.14)',
                     },
                   ]}
                 >
                   {isFollowingArtist ? (
-                    <UserCheck size={18} color={colors.emerald} />
+                    <UserCheck size={17} color="#10b981" />
                   ) : (
-                    <UserPlus size={18} color={colors.primary} />
+                    <UserPlus size={17} color="#6366f1" />
                   )}
                 </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.menuOptionTitle, { color: colors.foreground }]}>
-                    {isFollowingArtist ? tr(`Seguindo ${artistName}`) : tr(`Seguir ${artistName}`)}
-                  </Text>
-                  <Text style={[styles.menuOptionSubtitle, { color: colors.mutedForeground }]}>
-                    {isFollowingArtist ? tr('Você já segue este artista como ídolo') : tr('Acompanhe lançamentos e novidades')}
-                  </Text>
-                </View>
+                <Text style={[styles.menuOptionTitle, { flex: 1, fontSize: 14, fontWeight: '600', color: colors.foreground }]} numberOfLines={1}>
+                  {isFollowingArtist ? tr(`Seguindo ${artistName}`) : tr(`Seguir ${artistName}`)}
+                </Text>
+                <ChevronRight size={15} color={colors.mutedForeground} style={{ opacity: 0.65 }} />
               </TouchableOpacity>
 
               {/* Ir para o Artista */}
               {Boolean(artistId) && (
                 <TouchableOpacity
-                  style={[styles.menuOptionRow, { backgroundColor: colors.secondary }]}
+                  style={[
+                    styles.menuOptionRow,
+                    {
+                      backgroundColor: 'transparent',
+                      borderRadius: 0,
+                      paddingVertical: 13,
+                      paddingHorizontal: 14,
+                    },
+                  ]}
                   onPress={() => {
                     setIsOptionsMenuOpen(false);
                     router.push(`/artist/${artistId}` as any);
                   }}
                   activeOpacity={0.7}
                 >
-                  <View style={[styles.menuOptionIconWrap, { backgroundColor: `${colors.primary}22` }]}>
-                    <ExternalLink size={18} color={colors.primary} />
+                  <View style={[styles.menuOptionIconWrap, { width: 34, height: 34, borderRadius: 10, backgroundColor: 'rgba(245, 158, 11, 0.14)' }]}>
+                    <ExternalLink size={17} color="#f59e0b" />
                   </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.menuOptionTitle, { color: colors.foreground }]}>
-                      {tr('Ir para o Artista')}
-                    </Text>
-                    <Text style={[styles.menuOptionSubtitle, { color: colors.mutedForeground }]}>
-                      {tr('Ver discografia completa de')} {artistName}
-                    </Text>
-                  </View>
+                  <Text style={[styles.menuOptionTitle, { flex: 1, fontSize: 14, fontWeight: '600', color: colors.foreground }]} numberOfLines={1}>
+                    {tr('Ir para o artista')}
+                  </Text>
+                  <ChevronRight size={15} color={colors.mutedForeground} style={{ opacity: 0.65 }} />
                 </TouchableOpacity>
               )}
-
-              {/* Adicionar a uma Lista */}
-              <TouchableOpacity
-                style={[styles.menuOptionRow, { backgroundColor: colors.secondary }]}
-                onPress={() => {
-                  setIsOptionsMenuOpen(false);
-                  handleOpenListModal();
-                }}
-                activeOpacity={0.7}
-              >
-                <View style={[styles.menuOptionIconWrap, { backgroundColor: `${colors.primary}22` }]}>
-                  <ListPlus size={18} color={colors.primary} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.menuOptionTitle, { color: colors.foreground }]}>
-                    {tr('Adicionar a uma Lista')}
-                  </Text>
-                  <Text style={[styles.menuOptionSubtitle, { color: colors.mutedForeground }]}>
-                    {tr('Organize em suas playlists e listas públicas')}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-
-              {/* Favoritar */}
-              <TouchableOpacity
-                style={[styles.menuOptionRow, { backgroundColor: colors.secondary }]}
-                onPress={() => {
-                  handleToggleFavorite();
-                  setIsOptionsMenuOpen(false);
-                }}
-                activeOpacity={0.7}
-              >
-                <View
-                  style={[
-                    styles.menuOptionIconWrap,
-                    {
-                      backgroundColor: album.isFavorite
-                        ? `${colors.rose}22`
-                        : `${colors.primary}22`,
-                    },
-                  ]}
-                >
-                  <Heart
-                    size={18}
-                    color={album.isFavorite ? colors.rose : colors.primary}
-                    fill={album.isFavorite ? colors.rose : 'transparent'}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.menuOptionTitle, { color: colors.foreground }]}>
-                    {album.isFavorite ? tr('Remover dos Favoritos') : tr('Favoritar Álbum')}
-                  </Text>
-                  <Text style={[styles.menuOptionSubtitle, { color: colors.mutedForeground }]}>
-                    {album.isFavorite ? tr('Está salvo no seu perfil') : tr('Destaque este álbum na sua coleção')}
-                  </Text>
-                </View>
-              </TouchableOpacity>
             </View>
           </View>
       </SmoothModal>

@@ -3,10 +3,9 @@ import {
   Animated,
   Easing,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
-import { Crown, Sparkles, Star } from 'lucide-react-native';
+import { Sparkles, Star } from 'lucide-react-native';
 import { useSettings } from '@/context/SettingsContext';
 
 const STAR_PARTICLES = Array.from({ length: 22 }, (_, idx) => {
@@ -27,20 +26,15 @@ export interface SuperfanCelebrationProps {
 
 export function SuperfanCelebration({
   visible,
-  artistName,
   onComplete,
 }: SuperfanCelebrationProps) {
-  const { tr, triggerHaptic } = useSettings();
+  const { triggerHaptic } = useSettings();
   const [containerOpacity] = useState(() => new Animated.Value(0));
-  const [badgeScale] = useState(() => new Animated.Value(0.25));
-  const [starRotate] = useState(() => new Animated.Value(0));
   const [haloScale] = useState(() => new Animated.Value(0.35));
   const [haloOpacity] = useState(() => new Animated.Value(0));
   const [halo2Scale] = useState(() => new Animated.Value(0.35));
   const [halo2Opacity] = useState(() => new Animated.Value(0));
   const [burstProgress] = useState(() => new Animated.Value(0));
-  const [textSlide] = useState(() => new Animated.Value(18));
-  const [textOpacity] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
     if (!visible) return;
@@ -48,33 +42,17 @@ export function SuperfanCelebration({
     triggerHaptic(35);
 
     containerOpacity.setValue(0);
-    badgeScale.setValue(0.25);
-    starRotate.setValue(0);
     haloScale.setValue(0.35);
     haloOpacity.setValue(0.95);
     halo2Scale.setValue(0.35);
     halo2Opacity.setValue(0.75);
     burstProgress.setValue(0);
-    textSlide.setValue(18);
-    textOpacity.setValue(0);
 
     const anim = Animated.sequence([
       Animated.parallel([
         Animated.timing(containerOpacity, {
           toValue: 1,
-          duration: 200,
-          useNativeDriver: true,
-        }),
-        Animated.spring(badgeScale, {
-          toValue: 1,
-          friction: 4.2,
-          tension: 150,
-          useNativeDriver: true,
-        }),
-        Animated.timing(starRotate, {
-          toValue: 1,
-          duration: 680,
-          easing: Easing.out(Easing.back(1.5)),
+          duration: 160,
           useNativeDriver: true,
         }),
         Animated.timing(haloScale, {
@@ -112,37 +90,13 @@ export function SuperfanCelebration({
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
-        Animated.sequence([
-          Animated.delay(130),
-          Animated.parallel([
-            Animated.spring(textSlide, {
-              toValue: 0,
-              friction: 6,
-              tension: 120,
-              useNativeDriver: true,
-            }),
-            Animated.timing(textOpacity, {
-              toValue: 1,
-              duration: 260,
-              useNativeDriver: true,
-            }),
-          ]),
-        ]),
       ]),
-      Animated.delay(720),
-      Animated.parallel([
-        Animated.timing(containerOpacity, {
-          toValue: 0,
-          duration: 320,
-          easing: Easing.in(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.timing(badgeScale, {
-          toValue: 0.86,
-          duration: 320,
-          useNativeDriver: true,
-        }),
-      ]),
+      Animated.timing(containerOpacity, {
+        toValue: 0,
+        duration: 220,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }),
     ]);
 
     anim.start(({ finished }) => {
@@ -157,25 +111,16 @@ export function SuperfanCelebration({
   }, [
     visible,
     containerOpacity,
-    badgeScale,
-    starRotate,
     haloScale,
     haloOpacity,
     halo2Scale,
     halo2Opacity,
     burstProgress,
-    textSlide,
-    textOpacity,
     onComplete,
     triggerHaptic,
   ]);
 
   if (!visible) return null;
-
-  const spin = starRotate.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['-180deg', '0deg'],
-  });
 
   const particleOpacity = burstProgress.interpolate({
     inputRange: [0, 0.12, 0.72, 1],
@@ -256,48 +201,6 @@ export function SuperfanCelebration({
             </Animated.View>
           );
         })}
-
-        {/* Emblema Central Superfã */}
-        <Animated.View
-          style={[
-            styles.badgeCard,
-            {
-              transform: [{ scale: badgeScale }],
-            },
-          ]}
-        >
-          <View style={styles.crownPill}>
-            <Crown size={14} color="#18181b" fill="#18181b" />
-            <Text style={styles.crownPillText}>{tr('SUPERFÃ')}</Text>
-          </View>
-
-          <Animated.View
-            style={[
-              styles.starCircle,
-              {
-                transform: [{ rotate: spin }],
-              },
-            ]}
-          >
-            <Star size={44} color="#fbbf24" fill="#fbbf24" />
-          </Animated.View>
-
-          <Animated.View
-            style={{
-              alignItems: 'center',
-              gap: 3,
-              opacity: textOpacity,
-              transform: [{ translateY: textSlide }],
-            }}
-          >
-            <Text style={styles.titleText}>{tr('Você agora é Superfã!')}</Text>
-            {Boolean(artistName) && (
-              <Text style={styles.artistText} numberOfLines={1}>
-                {artistName}
-              </Text>
-            )}
-          </Animated.View>
-        </Animated.View>
       </View>
     </Animated.View>
   );
@@ -310,7 +213,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: 'rgba(9, 9, 11, 0.56)',
+    backgroundColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 999,
@@ -340,59 +243,5 @@ const styles = StyleSheet.create({
   },
   particleWrap: {
     position: 'absolute',
-  },
-  badgeCard: {
-    backgroundColor: 'rgba(24, 24, 27, 0.96)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(251, 191, 36, 0.72)',
-    borderRadius: 28,
-    paddingVertical: 22,
-    paddingHorizontal: 28,
-    alignItems: 'center',
-    gap: 12,
-    minWidth: 230,
-    maxWidth: 300,
-    shadowColor: '#f59e0b',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.45,
-    shadowRadius: 24,
-    elevation: 18,
-  },
-  crownPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#fbbf24',
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  crownPillText: {
-    fontSize: 10.5,
-    fontWeight: '900',
-    color: '#18181b',
-    letterSpacing: 1,
-  },
-  starCircle: {
-    width: 78,
-    height: 78,
-    borderRadius: 39,
-    backgroundColor: 'rgba(251, 191, 36, 0.16)',
-    borderWidth: 2,
-    borderColor: 'rgba(251, 191, 36, 0.5)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  titleText: {
-    fontSize: 16,
-    fontWeight: '900',
-    color: '#ffffff',
-    textAlign: 'center',
-  },
-  artistText: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: '#fde68a',
-    textAlign: 'center',
   },
 });

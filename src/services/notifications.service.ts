@@ -62,6 +62,12 @@ export function invalidateNotificationsCache(userId?: string): void {
   }
 }
 
+export function getCachedUserNotifications(userId?: string): AppNotificationItem[] | null {
+  if (!userId) return null;
+  const cached = notificationsCache.get(userId);
+  return cached ? cached.items : null;
+}
+
 function getReadIdsKey(userId: string) {
   return `musicpostr_notif_read_ids_${userId}`;
 }
@@ -233,33 +239,37 @@ export async function fetchUserNotifications(
     });
   }
 
-  // Se notificações push/app estiverem ativas, agrega eventos sociais e musicais conforme preferências
+  // Se notificações push/app estiverem ativas, agrega eventos sociais e musicais em paralelo
   if (ext.pushNotifEnabled) {
+    const topLevelTasks: Promise<void>[] = [];
+
     // 3. Interações sociais (curtidas, comentários, comunidades, menções, novos amigos)
     if (communityEnabled) {
-      const myPostsRes = await supabase
-        .from('feed_posts')
-        .select('id, album_id, album_title, artist_name, album_cover')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(20);
+      topLevelTasks.push(
+        (async () => {
+          const myPostsRes = await supabase
+            .from('feed_posts')
+            .select('id, album_id, album_title, artist_name, album_cover')
+            .eq('user_id', userId)
+            .order('created_at', { ascending: false })
+            .limit(20);
 
-      const myPosts = Array.isArray(myPostsRes.data) ? myPostsRes.data : [];
-      const myPostMap = new Map<
-        string,
-        { albumId?: string; albumTitle?: string; artistName?: string; albumCover?: string }
-      >();
-      for (const p of myPosts as any[]) {
-        myPostMap.set(String(p.id), {
-          albumId: p.album_id ? String(p.album_id) : undefined,
-          albumTitle: p.album_title ? String(p.album_title) : 'sua avaliação',
-          artistName: p.artist_name ? String(p.artist_name) : undefined,
-          albumCover: p.album_cover ? String(p.album_cover) : undefined,
-        });
-      }
-      const myPostIds = Array.from(myPostMap.keys());
+          const myPosts = Array.isArray(myPostsRes.data) ? myPostsRes.data : [];
+          const myPostMap = new Map<
+            string,
+            { albumId?: string; albumTitle?: string; artistName?: string; albumCover?: string }
+          >();
+          for (const p of myPosts as any[]) {
+            myPostMap.set(String(p.id), {
+              albumId: p.album_id ? String(p.album_id) : undefined,
+              albumTitle: p.album_title ? String(p.album_title) : 'sua avaliação',
+              artistName: p.artist_name ? String(p.artist_name) : undefined,
+              albumCover: p.album_cover ? String(p.album_cover) : undefined,
+            });
+          }
+          const myPostIds = Array.from(myPostMap.keys());
 
-      const tasks: Promise<void>[] = [];
+          const tasks: Promise<void>[] = [];
 
       // 3a. Curtidas nas reviews/posts (avatar do usuário + capa do álbum)
       if (ext.notifLikes && myPostIds.length > 0) {
@@ -594,12 +604,16 @@ export async function fetchUserNotifications(
         );
       }
 
-      await Promise.all(tasks);
+          await Promise.all(tasks);
+        })()
+      );
     }
 
     // 4. Lançamentos (álbuns e singles) e Indicações a Premiações do mês/ano corrente
     // para artistas que o usuário segue ou é superfã
-    try {
+    topLevelTasks.push(
+      (async () => {
+        try {
       const [followedRes, superfanRes] = await Promise.all([
         supabase
           .from('user_followed_artists')
@@ -696,35 +710,51 @@ export async function fetchUserNotifications(
           });
         }
 
-        // 4b. Indicações a premiações do mês corrente do ano corrente
+        // 4b. Indicações a premiações (no Musicpro com superfanAwardsNotif ativo, recebe todas as indicações dos superfãs)
+        const superfanArtistIdSet = new Set<string>(
+          ((superfanRes.data || []) as any[])
+            .map((r) => (r?.artist_id ? String(r.artist_id) : ''))
+            .filter(Boolean)
+        );
+        const includeAllSuperfanAwards = Boolean(ext.isPro && ext.superfanAwardsNotif);
         const followedAlbumIds = artistAlbums.map((a) => String(a.id)).filter(Boolean);
         if (followedAlbumIds.length > 0) {
-          const { data: awardsData } = await supabase
+          let awardsQuery = supabase
             .from('album_awards')
             .select('id, album_id, ceremony_name, award_name, category, year, is_winner, created_at')
             .in('album_id', followedAlbumIds)
-            .eq('year', currentYear)
             .order('created_at', { ascending: false })
-            .limit(15);
+            .limit(includeAllSuperfanAwards ? 40 : 15);
+
+          if (!includeAllSuperfanAwards) {
+            awardsQuery = awardsQuery.eq('year', currentYear);
+          }
+
+          const { data: awardsData } = await awardsQuery;
 
           for (const aw of (awardsData || []) as any[]) {
-            const createdIso = String(aw.created_at || '');
-            // Filtra premiações registradas no mês corrente do ano corrente
-            if (createdIso && !createdIso.startsWith(currentMonthPrefix)) {
-              continue;
-            }
             const alb = albumById.get(String(aw.album_id));
+            const isSuperfanAlbum = Boolean(
+              alb?.artist_id && superfanArtistIdSet.has(String(alb.artist_id))
+            );
+            const createdIso = String(aw.created_at || '');
+            // Usuários gratuitos recebem apenas do mês corrente; Musicpro recebe todas as indicações de superfãs
+            if (!(includeAllSuperfanAwards && isSuperfanAlbum)) {
+              if (String(aw.year || '') !== currentYear) continue;
+              if (createdIso && !createdIso.startsWith(currentMonthPrefix)) {
+                continue;
+              }
+            }
             const ceremony = aw.ceremony_name || aw.award_name || 'Premiação';
             const artName = alb?.artist_name || 'Artista';
+            const statusText = aw.is_winner
+              ? pickLang('venceu o', 'won at', 'ganó en')
+              : pickLang('indicado(a) ao', 'nominated at', 'nominado(a) en');
             items.push({
               id: `award_${aw.id}`,
               type: 'award',
               category: 'music',
-              title: pickLang(
-                `${artName} indicado(a) ao ${ceremony}`,
-                `${artName} nominated at ${ceremony}`,
-                `${artName} nominado(a) en ${ceremony}`
-              ),
+              title: `${artName} ${statusText} ${ceremony}${aw.year ? ` (${aw.year})` : ''}`,
               body: pickLang(
                 `Categoria: ${aw.category}${alb?.title ? ` ("${alb.title}")` : ''}.`,
                 `Category: ${aw.category}${alb?.title ? ` ("${alb.title}")` : ''}.`,
@@ -743,13 +773,17 @@ export async function fetchUserNotifications(
           }
         }
       }
-    } catch {
-      // ignore
-    }
+        } catch {
+          // ignore
+        }
+      })()
+    );
 
     // 5. Rankings e destaques da semana (foto do artista + capa do álbum destaque)
     if (ext.notifWeeklyDigest) {
-      try {
+      topLevelTasks.push(
+        (async () => {
+          try {
         const { data: topAlbums } = await supabase
           .from('albums')
           .select('id, title, artist_id, artist_name, cover_medium, cover_big, community_rating')
@@ -794,10 +828,14 @@ export async function fetchUserNotifications(
             contextLabel: 'Ranking',
           });
         }
-      } catch {
-        // ignore
-      }
+          } catch {
+            // ignore
+          }
+        })()
+      );
     }
+
+    await Promise.all(topLevelTasks);
   }
 
   // Ordena por data decrescente e aplica estado lido/não lido

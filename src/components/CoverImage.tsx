@@ -13,7 +13,7 @@ import {
 } from '@/services/coverArt.service';
 import { Image } from 'expo-image';
 import { Disc } from 'lucide-react-native';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, memo, useEffect, useState } from 'react';
 import { ImageStyle, StyleProp, View, ViewStyle } from 'react-native';
 
 const MUSICPOSTR_STAR_ICON = require('../../assets/icon_transparent_256x256.png');
@@ -39,7 +39,7 @@ interface CoverImageProps {
   albumArtist?: string | null;
 }
 
-export function CoverImage({
+export const CoverImage = memo(function CoverImage({
   uri,
   style,
   containerStyle,
@@ -79,12 +79,9 @@ export function CoverImage({
     };
   }, [artistName]);
 
+  // Respeita o limite de tamanho do slot (miniaturas com quality="low" nunca baixam 1200px)
   const effectiveQuality =
-    settings.imageQuality === 'data_saver'
-      ? 'low'
-      : settings.imageQuality === 'high'
-        ? 'high'
-        : quality;
+    settings.imageQuality === 'data_saver' ? 'low' : quality;
   const targetSize =
     effectiveQuality === 'high' ? '1200' : effectiveQuality === 'medium' ? '500' : '250';
 
@@ -197,7 +194,7 @@ export function CoverImage({
       cachePolicy="memory-disk"
       allowDownscaling
       recyclingKey={activeUri}
-      transition={80}
+      transition={settings.reduceMotion ? 0 : 80}
       placeholder={{ blurhash: 'L15#?{of00ay00ay00ay00ay00ay' }}
       onError={() => {
         if (stage === 'primary' && !artistName && fallbackType !== 'artist') {
@@ -224,4 +221,4 @@ export function CoverImage({
       }}
     />
   );
-}
+});

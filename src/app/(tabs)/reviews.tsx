@@ -825,8 +825,7 @@ export default function CommunityReviewsScreen() {
                 ? tr('Reviews com as maiores notas')
                 : filter === 'popular'
                   ? tr('Reviews mais curtidas')
-                  : tr('Reviews da Comunidade')}{' '}
-          ({filteredReviews.length})
+                  : tr('Reviews da Comunidade')}
         </Text>
       </View>
     </View>

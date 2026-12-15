@@ -115,7 +115,7 @@ export default function ListsScreen() {
   const { username } = useLocalSearchParams<{ username?: string }>();
   const isVisiting = Boolean(username);
   const { colors } = useAppTheme();
-  const { t, tr } = useSettings();
+  const { settings, t, tr } = useSettings();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
 
@@ -163,6 +163,16 @@ export default function ListsScreen() {
 
   const handleCreateList = async () => {
     if (!newTitle.trim() || !user || isSavingList) return;
+    if (!settings.isPro && lists.length >= 3) {
+      setIsModalOpen(false);
+      showDynamicToast({
+        title: tr('Limite de 3 listas atingido'),
+        subtitle: tr('Assine o Musicpro para criar listas ilimitadas.'),
+        type: 'premium',
+      });
+      router.push('/musicpro' as any);
+      return;
+    }
     setIsSavingList(true);
     try {
       const { data, error } = await supabase

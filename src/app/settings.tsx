@@ -72,36 +72,38 @@ import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   AlertTriangle,
-  Bell,
+  ArrowLeftRight,
+  BellRing,
   Camera,
   CheckCircle2,
   ChevronRight,
   Clock,
   Copy,
-  Database,
+  Crown,
   Download,
   EyeOff,
   FileText,
   Globe,
+  HardDrive,
   HelpCircle,
   Image as ImageIcon,
   Info,
   KeyRound,
-  Lock,
+  LockKeyhole,
   LogOut,
   Mail,
   MessageSquareOff,
   Moon,
-  Palette,
   Plus,
   Save,
   Search,
-  Shield,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Sun,
   Trash2,
   User,
+  UserCircle2,
   UserPlus,
   UserX,
   X,
@@ -1084,21 +1086,21 @@ export default function SettingsScreen() {
   const getIconForItem = (id: Exclude<SettingsSection, 'hub'>) => {
     switch (id) {
       case 'profile':
-        return { icon: <User size={17} color={colors.primary} />, bg: `${colors.primary}18` };
+        return { icon: <UserCircle2 size={18} color="#6366f1" />, bg: 'rgba(99, 102, 241, 0.14)' };
       case 'account':
-        return { icon: <KeyRound size={17} color={colors.emerald} />, bg: `${colors.emerald}18` };
+        return { icon: <KeyRound size={17} color="#10b981" />, bg: 'rgba(16, 185, 129, 0.14)' };
       case 'security':
-        return { icon: <Shield size={17} color={colors.amber} />, bg: `${colors.amber}18` };
+        return { icon: <ShieldCheck size={18} color="#f59e0b" />, bg: 'rgba(245, 158, 11, 0.14)' };
       case 'privacy':
-        return { icon: <Lock size={17} color={colors.primary} />, bg: `${colors.primary}18` };
+        return { icon: <LockKeyhole size={17} color="#06b6d4" />, bg: 'rgba(6, 182, 212, 0.14)' };
       case 'moderation':
-        return { icon: <EyeOff size={17} color={colors.rose} />, bg: `${colors.rose}18` };
+        return { icon: <EyeOff size={17} color="#f43f5e" />, bg: 'rgba(244, 63, 94, 0.14)' };
       case 'notifications':
-        return { icon: <Bell size={17} color={colors.amber} />, bg: `${colors.amber}18` };
+        return { icon: <BellRing size={17} color="#f97316" />, bg: 'rgba(249, 115, 22, 0.14)' };
       case 'appearance':
-        return { icon: <Palette size={17} color={colors.primary} />, bg: `${colors.primary}18` };
+        return { icon: <Sparkles size={17} color="#a855f7" />, bg: 'rgba(168, 85, 247, 0.14)' };
       case 'data_about':
-        return { icon: <Info size={17} color={colors.mutedForeground} />, bg: colors.secondary };
+        return { icon: <HardDrive size={17} color="#0ea5e9" />, bg: 'rgba(14, 165, 233, 0.14)' };
     }
   };
 
@@ -1178,7 +1180,6 @@ export default function SettingsScreen() {
       <>
         <PageHeader
           title={t('settings.title')}
-          subtitle={t('settings.subtitle')}
           onBack={() => safeGoBack('/(tabs)/profile')}
           backLabel={t('settings.backToProfile')}
         />
@@ -1266,11 +1267,69 @@ export default function SettingsScreen() {
               <Text style={{ fontSize: 12, color: colors.mutedForeground }} numberOfLines={1}>
                 @{username || 'sem-username'} • {email || tr('Não autenticado')}
               </Text>
-              <Text style={{ fontSize: 11, color: colors.primary, fontWeight: '700', marginTop: 2 }}>
-                {t('settings.editProfileInfo')}
-              </Text>
             </View>
             <ChevronRight size={18} color={colors.mutedForeground} />
+          </TouchableOpacity>
+        )}
+
+        {!searchQuery && (
+          <TouchableOpacity
+            onPress={() => {
+              triggerHaptic(10);
+              router.push('/musicpro' as any);
+            }}
+            activeOpacity={0.82}
+            style={[
+              styles.profileSummaryCard,
+              {
+                backgroundColor: isDark ? '#1f1706' : '#fffbeb',
+                borderColor: 'rgba(251, 191, 36, 0.55)',
+              },
+            ]}
+          >
+            <View
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 12,
+                backgroundColor: 'rgba(251, 191, 36, 0.18)',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Crown size={19} color="#fbbf24" fill="#fbbf24" />
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={{ fontSize: 14.5, fontWeight: '800', color: isDark ? '#fde68a' : '#78350f' }}>
+                  Musicpro
+                </Text>
+                <View
+                  style={{
+                    paddingHorizontal: 7,
+                    paddingVertical: 2,
+                    borderRadius: 999,
+                    backgroundColor: ext.isPro ? 'rgba(16, 185, 129, 0.2)' : 'rgba(251, 191, 36, 0.22)',
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 9.5,
+                      fontWeight: '800',
+                      color: ext.isPro ? '#10b981' : '#f59e0b',
+                    }}
+                  >
+                    {ext.isPro ? tr('ATIVO') : 'PRO'}
+                  </Text>
+                </View>
+              </View>
+              <Text style={{ fontSize: 11.5, color: isDark ? '#d4d4d8' : '#92400e' }} numberOfLines={1}>
+                {ext.isPro
+                  ? tr('Cores, ícone, status e limites ilimitados')
+                  : tr('Desbloqueie superfãs, listas, cores e mais')}
+              </Text>
+            </View>
+            <ChevronRight size={16} color="#f59e0b" />
           </TouchableOpacity>
         )}
 
@@ -1305,7 +1364,7 @@ export default function SettingsScreen() {
                         icon={visual.icon}
                         iconBg={visual.bg}
                         title={item.title}
-                        subtitle={item.subtitle}
+                        subtitle={searchQuery ? item.subtitle : undefined}
                         badge={getBadgeForItem(item.id)}
                         showDivider={idx < items.length - 1}
                         onPress={() => openSection(item.id)}
@@ -1330,18 +1389,17 @@ export default function SettingsScreen() {
               ]}
             >
               <SettingsMenuRow
-                icon={<User size={17} color={colors.primary} />}
+                icon={<ArrowLeftRight size={17} color="#3b82f6" />}
+                iconBg="rgba(59, 130, 246, 0.14)"
                 title={t('settings.session.switchAccount')}
-                subtitle={t('settings.session.switchAccountSub')}
                 onPress={() => {
                   void handleSignOutAndGo('/login');
                 }}
               />
               <SettingsMenuRow
-                icon={<UserPlus size={17} color={colors.emerald} />}
-                iconBg={`${colors.emerald}18`}
+                icon={<UserPlus size={17} color="#10b981" />}
+                iconBg="rgba(16, 185, 129, 0.14)"
                 title={t('settings.session.registerAccount')}
-                subtitle={t('settings.session.registerAccountSub')}
                 onPress={() => {
                   void handleSignOutAndGo('/register');
                 }}
@@ -1349,7 +1407,6 @@ export default function SettingsScreen() {
               <SettingsMenuRow
                 icon={<LogOut size={17} color={colors.destructive} />}
                 title={t('settings.session.signOut')}
-                subtitle={t('settings.session.signOutSub')}
                 destructive
                 showDivider={false}
                 onPress={() => {
@@ -1374,8 +1431,8 @@ export default function SettingsScreen() {
     <>
       <SettingsSubHeader
         title={t('settings.hub.profile.title')}
-        subtitle={t('settings.profile.sub')}
-        icon={<User size={20} color={colors.primary} />}
+        icon={getIconForItem('profile').icon}
+        iconBg={getIconForItem('profile').bg}
         onBack={() => openSection('hub')}
         backLabel={t('settings.allSettings')}
       />
@@ -1656,8 +1713,8 @@ export default function SettingsScreen() {
     <>
       <SettingsSubHeader
         title={t('settings.hub.account.title')}
-        subtitle="Dados cadastrais, provedores de login e integrações com serviços musicais."
-        icon={<KeyRound size={20} color={colors.emerald} />}
+        icon={getIconForItem('account').icon}
+        iconBg={getIconForItem('account').bg}
         onBack={() => openSection('hub')}
         backLabel={t('settings.allSettings')}
       />
@@ -1690,6 +1747,7 @@ export default function SettingsScreen() {
             title: 'Google',
             desc: 'Login rápido com sua conta Google.',
             linked: isLinkedGoogle,
+            disabled: false,
             onToggle: () => {
               void handleToggleGoogleProvider();
             },
@@ -1697,14 +1755,16 @@ export default function SettingsScreen() {
           {
             title: 'Spotify',
             desc: 'Importe favoritos e sincronize álbuns ouvidos.',
-            linked: ext.isLinkedSpotify,
-            onToggle: () => updateExt('isLinkedSpotify', !ext.isLinkedSpotify),
+            linked: false,
+            disabled: true,
+            onToggle: () => {},
           },
           {
             title: 'Last.fm',
             desc: 'Sincronize scrobbles e estatísticas de audição.',
-            linked: ext.isLinkedLastfm,
-            onToggle: () => updateExt('isLinkedLastfm', !ext.isLinkedLastfm),
+            linked: false,
+            disabled: true,
+            onToggle: () => {},
           },
         ].map((provider, idx) => (
           <View
@@ -1712,6 +1772,7 @@ export default function SettingsScreen() {
             style={[
               styles.linkedRow,
               idx > 0 && { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12 },
+              provider.disabled && { opacity: 0.5 },
             ]}
           >
             <View style={{ flex: 1 }}>
@@ -1724,6 +1785,7 @@ export default function SettingsScreen() {
             </View>
             <TouchableOpacity
               onPress={provider.onToggle}
+              disabled={provider.disabled}
               style={[
                 styles.outlineBtn,
                 {
@@ -1736,10 +1798,18 @@ export default function SettingsScreen() {
                 style={{
                   fontSize: 11.5,
                   fontWeight: '700',
-                  color: provider.linked ? colors.emerald : colors.foreground,
+                  color: provider.disabled
+                    ? colors.mutedForeground
+                    : provider.linked
+                      ? colors.emerald
+                      : colors.foreground,
                 }}
               >
-                {provider.linked ? t('common.connected') : t('common.connect')}
+                {provider.disabled
+                  ? tr('Em breve')
+                  : provider.linked
+                    ? t('common.connected')
+                    : t('common.connect')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -1784,8 +1854,8 @@ export default function SettingsScreen() {
       <>
         <SettingsSubHeader
           title={t('settings.hub.security.title')}
-          subtitle={t('settings.security.sub')}
-          icon={<Shield size={20} color={colors.amber} />}
+          icon={getIconForItem('security').icon}
+          iconBg={getIconForItem('security').bg}
           onBack={() => openSection('hub')}
           backLabel={t('settings.allSettings')}
         />
@@ -1986,8 +2056,8 @@ export default function SettingsScreen() {
     <>
       <SettingsSubHeader
         title={t('settings.hub.privacy.title')}
-        subtitle={t('settings.privacy.sub')}
-        icon={<Lock size={20} color={colors.primary} />}
+        icon={getIconForItem('privacy').icon}
+        iconBg={getIconForItem('privacy').bg}
         onBack={() => openSection('hub')}
         backLabel={t('settings.allSettings')}
       />
@@ -2096,8 +2166,8 @@ export default function SettingsScreen() {
     <>
       <SettingsSubHeader
         title={t('settings.hub.moderation.title')}
-        subtitle={t('settings.moderation.sub')}
-        icon={<EyeOff size={20} color={colors.rose} />}
+        icon={getIconForItem('moderation').icon}
+        iconBg={getIconForItem('moderation').bg}
         onBack={() => openSection('hub')}
         backLabel={t('settings.allSettings')}
       />
@@ -2326,8 +2396,8 @@ export default function SettingsScreen() {
     <>
       <SettingsSubHeader
         title={t('settings.hub.notifications.title')}
-        subtitle={t('settings.notifications.sub')}
-        icon={<Bell size={20} color={colors.amber} />}
+        icon={getIconForItem('notifications').icon}
+        iconBg={getIconForItem('notifications').bg}
         onBack={() => {
           if (openedDirectlySection === 'notifications') {
             safeGoBack('/notifications');
@@ -2429,8 +2499,8 @@ export default function SettingsScreen() {
     <>
       <SettingsSubHeader
         title={t('settings.hub.appearance.title')}
-        subtitle={t('settings.appearance.sub')}
-        icon={<Palette size={20} color={colors.primary} />}
+        icon={getIconForItem('appearance').icon}
+        iconBg={getIconForItem('appearance').bg}
         onBack={() => openSection('hub')}
         backLabel={t('settings.allSettings')}
       />
@@ -2560,8 +2630,8 @@ export default function SettingsScreen() {
     <>
       <SettingsSubHeader
         title={t('settings.hub.data.title')}
-        subtitle={t('settings.data.sub')}
-        icon={<Database size={20} color={colors.primary} />}
+        icon={getIconForItem('data_about').icon}
+        iconBg={getIconForItem('data_about').bg}
         onBack={() => openSection('hub')}
         backLabel={t('settings.allSettings')}
       />
@@ -2571,27 +2641,26 @@ export default function SettingsScreen() {
         <SettingsMenuRow
           icon={
             isClearingCache ? (
-              <ActivityIndicator size="small" color={colors.primary} />
+              <ActivityIndicator size="small" color="#f97316" />
             ) : (
-              <Trash2 size={16} color={colors.primary} />
+              <Trash2 size={17} color="#f97316" />
             )
           }
+          iconBg="rgba(249, 115, 22, 0.14)"
           title={t('settings.data.clearCache')}
-          subtitle={t('settings.data.clearCacheSub')}
           badge={cacheCount > 0 ? `${cacheCount}` : undefined}
           onPress={handleClearCache}
         />
         <SettingsMenuRow
           icon={
             isExportingData ? (
-              <ActivityIndicator size="small" color={colors.emerald} />
+              <ActivityIndicator size="small" color="#10b981" />
             ) : (
-              <Download size={16} color={colors.emerald} />
+              <Download size={17} color="#10b981" />
             )
           }
-          iconBg={`${colors.emerald}18`}
+          iconBg="rgba(16, 185, 129, 0.14)"
           title={t('settings.data.export')}
-          subtitle={t('settings.data.exportSub')}
           showDivider={false}
           onPress={handleExportData}
         />
@@ -2599,9 +2668,9 @@ export default function SettingsScreen() {
 
       <SettingsSectionCard title={t('settings.data.help')}>
         <SettingsMenuRow
-          icon={<HelpCircle size={16} color={colors.primary} />}
+          icon={<HelpCircle size={17} color="#6366f1" />}
+          iconBg="rgba(99, 102, 241, 0.14)"
           title="Central de Ajuda & Suporte"
-          subtitle="Dúvidas frequentes ou reportar um problema técnico"
           onPress={() =>
             setInfoModal({
               title: 'Central de Ajuda & Suporte',
@@ -2616,10 +2685,9 @@ export default function SettingsScreen() {
           }
         />
         <SettingsMenuRow
-          icon={<FileText size={16} color={colors.mutedForeground} />}
-          iconBg={colors.secondary}
+          icon={<FileText size={17} color="#0ea5e9" />}
+          iconBg="rgba(14, 165, 233, 0.14)"
           title="Termos de Uso"
-          subtitle="Regras de utilização da plataforma Musicpostr"
           onPress={() =>
             setInfoModal({
               title: 'Termos de Uso',
@@ -2628,10 +2696,9 @@ export default function SettingsScreen() {
           }
         />
         <SettingsMenuRow
-          icon={<Shield size={16} color={colors.mutedForeground} />}
-          iconBg={colors.secondary}
+          icon={<ShieldCheck size={17} color="#06b6d4" />}
+          iconBg="rgba(6, 182, 212, 0.14)"
           title="Política de Privacidade"
-          subtitle="Como coletamos, protegemos e utilizamos seus dados"
           onPress={() =>
             setInfoModal({
               title: 'Política de Privacidade',
@@ -2640,10 +2707,9 @@ export default function SettingsScreen() {
           }
         />
         <SettingsMenuRow
-          icon={<Info size={16} color={colors.mutedForeground} />}
-          iconBg={colors.secondary}
+          icon={<Info size={17} color="#a855f7" />}
+          iconBg="rgba(168, 85, 247, 0.14)"
           title="Diretrizes da Comunidade"
-          subtitle="Boas práticas de convivência e respeito nas reviews"
           showDivider={false}
           onPress={() =>
             setInfoModal({

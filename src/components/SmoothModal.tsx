@@ -11,6 +11,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { useSettings } from '@/context/SettingsContext';
 
 export interface SmoothModalProps {
   visible: boolean;
@@ -48,6 +49,7 @@ export function SmoothModal({
   onOverlayLayout,
   children,
 }: SmoothModalProps) {
+  const { settings } = useSettings();
   const [isMounted, setIsMounted] = useState(visible);
   const [progress] = useState(() => new Animated.Value(visible ? 1 : 0));
   const animRef = useRef<Animated.CompositeAnimation | null>(null);
@@ -57,6 +59,10 @@ export function SmoothModal({
 
     if (visible) {
       setIsMounted(true);
+      if (settings.reduceMotion) {
+        progress.setValue(1);
+        return;
+      }
       const anim = Animated.timing(progress, {
         toValue: 1,
         duration: OPEN_DURATION,
@@ -66,6 +72,11 @@ export function SmoothModal({
       animRef.current = anim;
       anim.start();
     } else if (isMounted) {
+      if (settings.reduceMotion) {
+        progress.setValue(0);
+        setIsMounted(false);
+        return;
+      }
       const anim = Animated.timing(progress, {
         toValue: 0,
         duration: CLOSE_DURATION,
@@ -83,7 +94,7 @@ export function SmoothModal({
     return () => {
       animRef.current?.stop();
     };
-  }, [visible, isMounted, progress]);
+  }, [visible, isMounted, progress, settings.reduceMotion]);
 
   if (!isMounted) {
     return null;
