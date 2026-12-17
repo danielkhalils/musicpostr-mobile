@@ -11,7 +11,9 @@ interface AuthContextData {
   user: User | null;
   profile: UserProfile | null;
   isLoading: boolean;
-  signOut: () => Promise<void>;
+  authTransitionMessage: string | null;
+  setAuthTransitionMessage: (msg: string | null) => void;
+  signOut: (reason?: 'logout' | 'switch') => Promise<void>;
   refreshProfile: () => Promise<void>;
   updateProfileData: (updates: Partial<UserProfileData>) => Promise<{ success: boolean; error?: any }>;
 }
@@ -21,6 +23,8 @@ const AuthContext = createContext<AuthContextData>({
   user: null,
   profile: null,
   isLoading: true,
+  authTransitionMessage: null,
+  setAuthTransitionMessage: () => {},
   signOut: async () => {},
   refreshProfile: async () => {},
   updateProfileData: async () => ({ success: false }),
@@ -30,6 +34,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [authTransitionMessage, setAuthTransitionMessage] = useState<string | null>(null);
 
   // Função para buscar os dados extras da tabela profiles no Supabase
   // (criando automaticamente o perfil caso seja o primeiro login via Google OAuth)
@@ -91,8 +96,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     // 2. Ouve alterações na autenticação (login, logout, token refresh)
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (_event, session) => {
+      async (event, session) => {
         if (!isMounted) return;
+        if (event === 'SIGNED_IN') {
+          setAuthTransitionMessage('Entrando na sua conta...');
+        }
         setSession(session);
         if (session?.user) {
           await fetchUserProfile(session.user.id);
@@ -101,6 +109,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         if (isMounted) {
           setIsLoading(false);
+          if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') {
+            setAuthTransitionMessage(null);
+          }
         }
       }
     );
@@ -111,7 +122,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const handleSignOut = async () => {
+  const handleSignOut = async (reason: 'logout' | 'switch' = 'logout') => {
+    setAuthTransitionMessage(
+      reason === 'switch' ? 'Trocando de conta...' : 'Saindo da conta...'
+    );
     try {
       const { error } = await supabase.auth.signOut({ scope: 'local' });
       if (error) {
@@ -126,6 +140,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setSession(null);
       setProfile(null);
+      setAuthTransitionMessage(null);
     }
   };
 
@@ -151,6 +166,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user: session?.user ?? null,
         profile,
         isLoading,
+        authTransitionMessage,
+        setAuthTransitionMessage,
         signOut: handleSignOut,
         refreshProfile,
         updateProfileData,

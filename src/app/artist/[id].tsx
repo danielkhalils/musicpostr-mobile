@@ -431,6 +431,7 @@ export default function ArtistDetailScreen() {
       let dzCandidates: CatalogAlbum[] = [];
       let dzRawList: DeezerAlbumCover[] = [];
       let validationResult: MultiSourceValidationResult | null = null;
+      let resolvedArtistName = fallbackParamName || '';
 
       const applyReconciledDiscography = () => {
         if (!isMounted) return;
@@ -446,6 +447,7 @@ export default function ArtistDetailScreen() {
 
         const itCandidates = validationResult?.itunesAlbums || [];
         const itHasOverlap =
+          Boolean(validationResult?.usedOfficialItunesLookup) ||
           knownKeys.size === 0 ||
           itCandidates.some((item) => knownKeys.has(normalizeReleaseBaseKey(item.title)));
 
@@ -458,6 +460,7 @@ export default function ArtistDetailScreen() {
 
         const reconciled = reconcileArtistDiscography({
           candidates: allCandidates,
+          targetArtistName: resolvedArtistName || undefined,
           validation: validationResult,
           deezerAlbums: dzHasOverlap ? dzRawList : [],
           deezerCoverIndex: dzHasOverlap ? deezerIndex : null,
@@ -594,6 +597,7 @@ export default function ArtistDetailScreen() {
       const hasDbBio = Boolean(dbData?.bio && dbData.bio.trim().length > 20);
 
       if (dbData) {
+        resolvedArtistName = dbData.artist.name || resolvedArtistName;
         setArtistName(dbData.artist.name);
         setArtistBanner(dbData.artist.imageUrl);
         setArtistGenre(dbData.artist.genre);
@@ -623,6 +627,9 @@ export default function ArtistDetailScreen() {
 
       const resolvedName =
         dbData?.artist.name || mbDetails?.name || fallbackParamName || '';
+      if (resolvedName) {
+        resolvedArtistName = resolvedName;
+      }
 
       if (!dbData && !mbDetails && fallbackParamName) {
         setArtistName(fallbackParamName);

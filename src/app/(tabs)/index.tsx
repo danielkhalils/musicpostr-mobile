@@ -1,4 +1,5 @@
 import { FeedPostCard } from '@/components/FeedPostCard';
+import { ListeningStoriesBar } from '@/components/ListeningStoriesBar';
 import { FeedCommentsModal, FeedShareModal } from '@/components/FeedPostModals';
 import { MobileHeader } from '@/components/MobileHeader';
 import { ScreenLoader } from '@/components/ScreenLoader';
@@ -180,6 +181,13 @@ export default function HomeScreen() {
     async (id: string) => {
       const target = feedItems.find((item) => item.id === id);
       if (!target) return;
+      if (
+        user &&
+        target.userId &&
+        target.userId === user.id
+      ) {
+        return;
+      }
       triggerHaptic(12);
       const prevLiked = target.isLiked;
 
@@ -485,8 +493,10 @@ export default function HomeScreen() {
           />
         }
         ListHeaderComponent={
-          showTimelineIntro ? (
-            <View
+          <View>
+            <ListeningStoriesBar />
+            {showTimelineIntro ? (
+              <View
               style={[
                 styles.headerBox,
                 isSocialMode && styles.headerBoxSocial,
@@ -527,7 +537,8 @@ export default function HomeScreen() {
                 </TouchableOpacity>
               </View>
             </View>
-          ) : undefined
+            ) : null}
+          </View>
         }
         ListEmptyComponent={
           <View

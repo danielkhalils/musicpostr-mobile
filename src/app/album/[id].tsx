@@ -172,6 +172,7 @@ export default function AlbumDetailScreen() {
   const [showFavoriteCelebration, setShowFavoriteCelebration] = useState<boolean>(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false);
   const [followedArtistIds, setFollowedArtistIds] = useState<string[]>([]);
+  const [friendIds, setFriendIds] = useState<Set<string>>(new Set());
   const [friendUsernames, setFriendUsernames] = useState<Set<string>>(new Set());
   const [userLists, setUserLists] = useState<UserListRecord[]>([]);
   const [listSuccessMessage, setListSuccessMessage] = useState<string | null>(null);
@@ -314,6 +315,7 @@ export default function AlbumDetailScreen() {
     if (!user) {
       setFollowedArtistIds([]);
       setUserLists([]);
+      setFriendIds(new Set());
       setFriendUsernames(new Set());
       return;
     }
@@ -325,8 +327,15 @@ export default function AlbumDetailScreen() {
       if (!active) return;
       setFollowedArtistIds(fIds);
       setUserLists(listsData);
+      setFriendIds(
+        new Set(friendsData.map((f) => String(f.id)).filter(Boolean))
+      );
       setFriendUsernames(
-        new Set(friendsData.map((f) => f.username.toLowerCase().trim()))
+        new Set(
+          friendsData
+            .map((f) => String(f.username || '').replace(/^@/, '').toLowerCase().trim())
+            .filter(Boolean)
+        )
       );
     });
     return () => {
@@ -867,11 +876,14 @@ export default function AlbumDetailScreen() {
   }, [album, submittedReviews, authProfile, user]);
 
   useEffect(() => {
-    if (currentUserReview && rating === 0) {
-      setRating(Number(currentUserReview.rating));
+    if (currentUserReview) {
+      setRating(Number(currentUserReview.rating) || 0);
       setReviewText(currentUserReview.comment || '');
+      if (currentUserReview.favoriteTrack) {
+        setFavoriteTrack(currentUserReview.favoriteTrack);
+      }
     }
-  }, [currentUserReview, rating]);
+  }, [currentUserReview?.id, album?.id]);
 
   const handleStepRating = (delta: number) => {
     const base = rating > 0 ? rating : 5;
@@ -917,14 +929,19 @@ export default function AlbumDetailScreen() {
     }
   };
 
-  // Avaliações exclusivamente de amigos
+  // Avaliações exclusivamente de amigos (correspondência por userId ou username normalizado)
   const friendReviews = useMemo(() => {
     const friendsOnly: (AlbumUserReview & { isFriend: boolean })[] = submittedReviews
-      .filter(
-        (rev) =>
-          Boolean(rev.username) &&
-          friendUsernames.has(String(rev.username).toLowerCase().trim())
-      )
+      .filter((rev) => {
+        const byId = Boolean(rev.userId) && friendIds.has(String(rev.userId));
+        const normalizedUsername = String(rev.username || '')
+          .replace(/^@/, '')
+          .toLowerCase()
+          .trim();
+        const byUsername =
+          Boolean(normalizedUsername) && friendUsernames.has(normalizedUsername);
+        return byId || byUsername;
+      })
       .map((rev) => ({
         ...rev,
         isFriend: true,
@@ -935,7 +952,7 @@ export default function AlbumDetailScreen() {
       const scoreB = (b.likes || 0) + (b.commentsCount || 0) * 2;
       return scoreB - scoreA;
     });
-  }, [submittedReviews, friendUsernames]);
+  }, [submittedReviews, friendIds, friendUsernames]);
 
   const trackTitlesList = useMemo(
     () => (album?.tracks?.data || []).map((t) => t.title).filter(Boolean),
@@ -1174,7 +1191,7 @@ export default function AlbumDetailScreen() {
             style={{
               width: '100%',
               height: '100%',
-              opacity: isDark ? 0.68 : 0.42,
+              opacity: isDark ? 0.68 : 0.78,
               transform: [{ scale: 1.35 }],
             }}
             contentFit="cover"
@@ -1186,7 +1203,7 @@ export default function AlbumDetailScreen() {
             colors={
               isDark
                 ? ['rgba(9,9,11,0.28)', 'rgba(9,9,11,0.48)', 'rgba(9,9,11,0.62)']
-                : ['rgba(255,255,255,0.42)', 'rgba(255,255,255,0.65)', 'rgba(255,255,255,0.76)']
+                : ['rgba(255,255,255,0.12)', 'rgba(255,255,255,0.28)', 'rgba(255,255,255,0.44)']
             }
             locations={[0, 0.45, 1]}
             style={{

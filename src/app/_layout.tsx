@@ -4,6 +4,7 @@ import { SettingsProvider, useSettings } from '@/context/SettingsContext';
 import { AppThemeProvider, useAppTheme } from '@/context/ThemeContext';
 import { ToastProvider } from '@/context/ToastContext';
 import { AppSplashScreen } from '@/components/AppSplashOverlay';
+import { AuthTransitionOverlay } from '@/components/AuthTransitionOverlay';
 import { router, Stack, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -136,6 +137,7 @@ function RootNavigator() {
       </Stack>
       )}
       <AppSplashScreen visible={isLoading} />
+      <AuthTransitionOverlay />
     </View>
   );
 }

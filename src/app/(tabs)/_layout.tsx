@@ -8,7 +8,8 @@ import {
   View,
 } from "react-native";
 import { Tabs } from "expo-router";
-import { Home, Search, Trophy, User, Users } from "lucide-react-native";
+import { Home, Search, Trophy, Users } from "lucide-react-native";
+import { NavProfileAvatar } from "@/components/NavProfileAvatar";
 import { useAppTheme } from "@/context/ThemeContext";
 import { useSettings } from "@/context/SettingsContext";
 import { AppEvents } from "@/services/storage";
@@ -179,13 +180,7 @@ function FloatingTabsBar({ state, descriptors, navigateToTab, insets }: TabBarPr
                 />
               );
             case "profile":
-              return (
-                <User
-                  size={20}
-                  color={color}
-                  fill={isFocused ? color : "transparent"}
-                />
-              );
+              return <NavProfileAvatar isFocused={isFocused} color={color} />;
             default:
               return (
                 <Home

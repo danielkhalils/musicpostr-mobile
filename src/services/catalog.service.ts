@@ -985,6 +985,22 @@ export async function getAlbumFromSupabase(
 
     const album = mapDbAlbumToCatalog(albumRow);
 
+    // Inclui eventuais edições/IDs equivalentes do mesmo álbum (mesmo título + artista)
+    // para que avaliações do usuário e de amigos sempre apareçam independente do ID clicado
+    const equivalentAlbumIds = new Set<string>([albumId]);
+    if (albumRow.title && albumRow.artist_name) {
+      const { data: siblingAlbums } = await supabase
+        .from('albums')
+        .select('id')
+        .ilike('title', String(albumRow.title).trim())
+        .ilike('artist_name', String(albumRow.artist_name).trim())
+        .limit(10);
+      for (const s of (siblingAlbums || []) as any[]) {
+        if (s?.id) equivalentAlbumIds.add(String(s.id));
+      }
+    }
+    const allAlbumIds = Array.from(equivalentAlbumIds);
+
     const [tracksRes, reviewsRes, allListenedRes, allFavoritesRes] = await Promise.all([
       supabase
         .from('tracks')
@@ -994,16 +1010,16 @@ export async function getAlbumFromSupabase(
       supabase
         .from('album_reviews')
         .select('*')
-        .eq('album_id', albumId)
+        .in('album_id', allAlbumIds)
         .order('created_at', { ascending: false }),
       supabase
         .from('user_listened_albums')
         .select('user_id')
-        .eq('album_id', albumId),
+        .in('album_id', allAlbumIds),
       supabase
         .from('user_favorite_albums')
         .select('user_id')
-        .eq('album_id', albumId),
+        .in('album_id', allAlbumIds),
     ]);
 
     if (!tracksRes.error && tracksRes.data) {
@@ -1032,7 +1048,28 @@ export async function getAlbumFromSupabase(
         }
       }
 
-      album.reviews = reviewsRes.data.map((r: any): AlbumUserReview => ({
+      // Deduplica por usuário (mantendo a avaliação do albumId exato ou a mais recente)
+      const dedupedReviewRows: any[] = [];
+      const seenUserKeys = new Set<string>();
+      const sortedRows = [...reviewsRes.data].sort((a: any, b: any) => {
+        const aExact = String(a.album_id) === String(albumId) ? 1 : 0;
+        const bExact = String(b.album_id) === String(albumId) ? 1 : 0;
+        if (aExact !== bExact) return bExact - aExact;
+        return (
+          (new Date(b.created_at || 0).getTime() || 0) -
+          (new Date(a.created_at || 0).getTime() || 0)
+        );
+      });
+      for (const r of sortedRows) {
+        const userKey = r.user_id
+          ? `uid:${String(r.user_id)}`
+          : `uname:${String(r.username || r.id).toLowerCase().trim()}`;
+        if (seenUserKeys.has(userKey)) continue;
+        seenUserKeys.add(userKey);
+        dedupedReviewRows.push(r);
+      }
+
+      album.reviews = dedupedReviewRows.map((r: any): AlbumUserReview => ({
         id: String(r.id),
         userId: r.user_id ? String(r.user_id) : undefined,
         user: r.user_display_name || r.username || 'Usuário',
@@ -2112,6 +2149,16 @@ export async function toggleFeedPostLikeInSupabase(
       if (error) return currentlyLiked;
       return false;
     } else {
+      // Impede auto-curtida na própria publicação/atividade
+      const { data: postRow } = await supabase
+        .from('feed_posts')
+        .select('user_id')
+        .eq('id', postId)
+        .maybeSingle();
+      if (postRow?.user_id && String(postRow.user_id) === String(userId)) {
+        return false;
+      }
+
       const { error } = await supabase
         .from('feed_post_likes')
         .insert({ post_id: postId, user_id: userId });
@@ -2335,6 +2382,16 @@ export async function toggleReviewLikeInSupabase(
       if (error) return currentlyLiked;
       return false;
     } else {
+      // Impede auto-curtida na própria avaliação
+      const { data: reviewRow } = await supabase
+        .from('album_reviews')
+        .select('user_id')
+        .eq('id', reviewId)
+        .maybeSingle();
+      if (reviewRow?.user_id && String(reviewRow.user_id) === String(userId)) {
+        return false;
+      }
+
       const { error } = await supabase
         .from('album_review_likes')
         .insert({ review_id: reviewId, user_id: userId });

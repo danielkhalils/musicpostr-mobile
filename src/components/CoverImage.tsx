@@ -24,7 +24,7 @@ interface CoverImageProps {
   containerStyle?: StyleProp<ViewStyle>;
   fallbackType?: 'album' | 'artist';
   contentFit?: 'cover' | 'contain';
-  quality?: 'low' | 'medium' | 'high';
+  quality?: 'thumb' | 'low' | 'medium' | 'high';
   /**
    * Quando informado, a imagem é resolvida pela foto oficial do artista
    * (API do Deezer, com correspondência exata de nome). Sem foto, exibe o
@@ -81,9 +81,19 @@ export const CoverImage = memo(function CoverImage({
 
   // Respeita o limite de tamanho do slot (miniaturas com quality="low" nunca baixam 1200px)
   const effectiveQuality =
-    settings.imageQuality === 'data_saver' ? 'low' : quality;
-  const targetSize =
-    effectiveQuality === 'high' ? '1200' : effectiveQuality === 'medium' ? '500' : '250';
+    quality === 'thumb'
+      ? 'thumb'
+      : settings.imageQuality === 'data_saver'
+        ? 'low'
+        : quality;
+  const targetSize: 'thumb' | '250' | '500' | '1200' =
+    effectiveQuality === 'thumb'
+      ? 'thumb'
+      : effectiveQuality === 'high'
+        ? '1200'
+        : effectiveQuality === 'medium'
+          ? '500'
+          : '250';
 
   const primaryUri = artistName
     ? artistPhoto || null

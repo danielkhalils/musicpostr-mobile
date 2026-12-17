@@ -26,6 +26,7 @@ export interface AnimatedLikeButtonProps {
   countStyle?: StyleProp<TextStyle>;
   showZeroCount?: boolean;
   accessibilityLabel?: string;
+  disabled?: boolean;
 }
 
 export function AnimatedLikeButton({
@@ -39,6 +40,7 @@ export function AnimatedLikeButton({
   countStyle,
   showZeroCount = false,
   accessibilityLabel = 'Curtir publicação',
+  disabled = false,
 }: AnimatedLikeButtonProps) {
   const prevLikedRef = useRef(isLiked);
   const [scaleAnim] = useState(() => new Animated.Value(1));
@@ -115,10 +117,12 @@ export function AnimatedLikeButton({
 
   return (
     <TouchableOpacity
-      style={[styles.btn, style]}
-      onPress={onPress}
-      activeOpacity={0.75}
+      style={[styles.btn, disabled && { opacity: 0.42 }, style]}
+      onPress={disabled ? undefined : onPress}
+      disabled={disabled}
+      activeOpacity={disabled ? 1 : 0.75}
       accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ disabled }}
     >
       <View style={styles.iconContainer}>
         {/* Expanding ring pulse */}

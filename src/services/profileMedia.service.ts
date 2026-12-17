@@ -103,12 +103,21 @@ export async function pickAndUploadProfileMedia(
       return { canceled: true };
     }
 
+    const { data: sessionData } = await supabase.auth.getSession();
+    const authUserId = sessionData?.session?.user?.id || userId;
+    if (!sessionData?.session?.access_token || !authUserId) {
+      return {
+        error: 'Sua sessão expirou. Faça login novamente para alterar a foto.',
+      };
+    }
+
     const asset = result.assets[0];
     const mimeType = asset.mimeType || 'image/jpeg';
     const ext = getFileExtension(mimeType, asset.uri);
 
     // Caminho fixo por usuário/tipo evita acumular arquivos órfãos no Storage
-    const filePath = `${userId}/${kind}.${ext}`;
+    // e garante correspondência exata com auth.uid() nas políticas RLS
+    const filePath = `${authUserId}/${kind}.${ext}`;
 
     let bytes: Uint8Array | null = null;
     if (asset.base64) {
@@ -129,7 +138,7 @@ export async function pickAndUploadProfileMedia(
 
     const { error: uploadError } = await supabase.storage
       .from(BUCKET_NAME)
-      .upload(filePath, bytes.buffer, {
+      .upload(filePath, bytes, {
         contentType: mimeType,
         cacheControl: '31536000', // 1 ano de cache no CDN/dispositivo (economiza Storage Egress)
         upsert: true,

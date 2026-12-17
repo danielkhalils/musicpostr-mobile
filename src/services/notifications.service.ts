@@ -46,6 +46,40 @@ export interface AppNotificationItem {
   thumbnailAlbumArtist?: string;
   /** Rótulo de contexto discreto (ex: nome da comunidade, @username, artista) */
   contextLabel?: string;
+  /** Chave semântica para impedir notificações duplicadas */
+  dedupeKey?: string;
+}
+
+function normalizeNotifKeyPart(value?: string | null): string {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+export function deduplicateNotifications<T extends Omit<AppNotificationItem, 'read'>>(
+  list: T[]
+): T[] {
+  const seenIds = new Set<string>();
+  const seenSemantic = new Set<string>();
+  const unique: T[] = [];
+
+  for (const item of list) {
+    const idKey = String(item.id || '').trim();
+    const semanticKey =
+      item.dedupeKey ||
+      `${item.type}|${normalizeNotifKeyPart(item.title)}|${normalizeNotifKeyPart(item.body)}|${normalizeNotifKeyPart(item.route)}`;
+
+    if ((idKey && seenIds.has(idKey)) || seenSemantic.has(semanticKey)) {
+      continue;
+    }
+
+    if (idKey) seenIds.add(idKey);
+    seenSemantic.add(semanticKey);
+    unique.push(item);
+  }
+
+  return unique;
 }
 
 const isWebSSR = Platform.OS === 'web' && typeof window === 'undefined';
@@ -232,7 +266,7 @@ export async function fetchUserNotifications(
       body: sec.body,
       createdAt: sec.createdAt,
       isDefault: true,
-      route: '/settings',
+      route: '/settings?section=security',
       avatarUrl: myAvatarUrl,
       avatarShape: 'circle',
       contextLabel: pickLang('Segurança da Conta', 'Account Security', 'Seguridad de la Cuenta'),
@@ -325,13 +359,16 @@ export async function fetchUserNotifications(
                   `A ${actorName} le gustó tu publicación sobre ${postInfo?.albumTitle || 'un álbum'}.`
                 ),
                 createdAt: row.created_at || new Date().toISOString(),
-                route: postInfo?.albumId ? `/album/${postInfo.albumId}` : '/(tabs)',
+                route: postInfo?.albumId
+                  ? `/album/${postInfo.albumId}?postId=${row.post_id}`
+                  : `/(tabs)?postId=${row.post_id}`,
                 avatarUrl: actor?.avatar,
                 avatarShape: 'circle',
                 thumbnailUrl: postInfo?.albumCover,
                 thumbnailAlbumTitle: postInfo?.albumTitle,
                 thumbnailAlbumArtist: postInfo?.artistName,
                 contextLabel: actor?.username ? `@${actor.username}` : undefined,
+                dedupeKey: `like:${row.post_id}:${row.user_id}`,
               });
             }
           })()
@@ -372,13 +409,16 @@ export async function fetchUserNotifications(
                       `Nuevo comentario en ${postInfo?.albumTitle || 'tu publicación'}.`
                     ),
                 createdAt: row.created_at || new Date().toISOString(),
-                route: postInfo?.albumId ? `/album/${postInfo.albumId}` : '/(tabs)',
+                route: postInfo?.albumId
+                  ? `/album/${postInfo.albumId}?postId=${row.post_id}&openComments=1`
+                  : `/(tabs)?postId=${row.post_id}&openComments=1`,
                 avatarUrl: row.avatar || undefined,
                 avatarShape: 'circle',
                 thumbnailUrl: postInfo?.albumCover,
                 thumbnailAlbumTitle: postInfo?.albumTitle,
                 thumbnailAlbumArtist: postInfo?.artistName,
                 contextLabel: postInfo?.albumTitle,
+                dedupeKey: `post_comment:${row.id}`,
               });
             }
           })()
@@ -504,13 +544,16 @@ export async function fetchUserNotifications(
                 ),
                 body: String(row.text || '').trim().slice(0, 100),
                 createdAt: row.created_at || new Date().toISOString(),
-                route: pInfo?.albumId ? `/album/${pInfo.albumId}` : '/(tabs)',
+                route: pInfo?.albumId
+                  ? `/album/${pInfo.albumId}?postId=${row.post_id}&openComments=1`
+                  : `/(tabs)?postId=${row.post_id}&openComments=1`,
                 avatarUrl: row.avatar || undefined,
                 avatarShape: 'circle',
                 thumbnailUrl: pInfo?.albumCover,
                 thumbnailAlbumTitle: pInfo?.albumTitle,
                 thumbnailAlbumArtist: pInfo?.artistName,
                 contextLabel: pickLang('Menção', 'Mention', 'Mención'),
+                dedupeKey: `post_comment:${row.id}`,
               });
             }
           })()
@@ -594,10 +637,11 @@ export async function fetchUserNotifications(
                       `Tú y ${info.name} (@${info.username}) ahora son amigos.`
                     ),
                 createdAt: row.created_at || new Date().toISOString(),
-                route: isIncomingPending ? '/friends' : `/user/${info.username}`,
+                route: info.username ? `/user/${info.username}` : '/friends',
                 avatarUrl: info.avatar,
                 avatarShape: 'circle',
                 contextLabel: info.username ? `@${info.username}` : undefined,
+                dedupeKey: `follower:${otherId}:${row.status}`,
               });
             }
           })()
@@ -769,6 +813,7 @@ export async function fetchUserNotifications(
               thumbnailAlbumTitle: alb?.title,
               thumbnailAlbumArtist: artName,
               contextLabel: pickLang('Premiação', 'Award', 'Premiación'),
+              dedupeKey: `award:${aw.album_id}:${normalizeNotifKeyPart(ceremony)}:${normalizeNotifKeyPart(aw.category)}:${aw.year || ''}`,
             });
           }
         }
@@ -838,14 +883,16 @@ export async function fetchUserNotifications(
     await Promise.all(topLevelTasks);
   }
 
-  // Ordena por data decrescente e aplica estado lido/não lido
+  // Ordena por data decrescente, remove duplicadas e aplica estado lido/não lido
   items.sort((a, b) => {
     const tA = new Date(a.createdAt).getTime() || 0;
     const tB = new Date(b.createdAt).getTime() || 0;
     return tB - tA;
   });
 
-  const result = items
+  const uniqueItems = deduplicateNotifications(items);
+
+  const result = uniqueItems
     .filter((item) => !dismissedIds.has(item.id))
     .map((item) => ({
       ...item,

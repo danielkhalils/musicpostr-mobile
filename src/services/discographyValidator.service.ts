@@ -13,12 +13,14 @@ export interface ItunesReleaseSignal {
   cleanTitle: string;
   matchKey: string;
   exactKey: string;
+  artistName: string;
   trackCount: number;
   releaseDate: string;
   coverMedium: string;
   coverBig: string;
   genreName: string;
   classification: VerifiedReleaseType;
+  fromOfficialLookup?: boolean;
 }
 
 export interface MultiSourceValidationResult {
@@ -26,16 +28,22 @@ export interface MultiSourceValidationResult {
   itunesByBase: Map<string, ItunesReleaseSignal>;
   itunesAlbums: CatalogAlbum[];
   mbByBase: Map<string, VerifiedReleaseType>;
+  mbDisqualifiedBase: Set<string>;
+  usedOfficialItunesLookup: boolean;
 }
 
 const VALIDATION_TTL_MS = 1000 * 60 * 60 * 12; // 12 horas
 const itunesCache = new Map<
   string,
-  { items: ItunesReleaseSignal[]; cachedAt: number }
+  { items: ItunesReleaseSignal[]; fromLookup: boolean; cachedAt: number }
 >();
 const mbTypesCache = new Map<
   string,
-  { map: Map<string, VerifiedReleaseType>; cachedAt: number }
+  {
+    map: Map<string, VerifiedReleaseType>;
+    disqualified: Set<string>;
+    cachedAt: number;
+  }
 >();
 
 const MB_HEADERS = {
@@ -52,16 +60,40 @@ function normalizeArtistKey(name: string): string {
   return safeSemanticKey(replaced);
 }
 
-function artistMatchesTarget(candidateArtist: string, targetArtist: string): boolean {
+const VARIOUS_ARTISTS_PATTERNS = [
+  /^various\s+artists?$/i,
+  /^v[aá]rios\s+artistas?$/i,
+  /^original\s+(?:motion\s+picture|broadway|cast|television)/i,
+  /^soundtrack$/i,
+];
+
+/**
+ * Verifica se o crédito de artista pertence ao artista principal alvo,
+ * descartando "Various Artists", tributos e participações extras (`feat.`/`ft.`).
+ */
+export function artistMatchesTarget(
+  candidateArtist: string,
+  targetArtist: string
+): boolean {
+  const rawCand = decodeDisplayText(candidateArtist).trim();
   const target = normalizeArtistKey(targetArtist);
-  const cand = normalizeArtistKey(candidateArtist);
+  const cand = normalizeArtistKey(rawCand);
   if (!target || !cand) return false;
+  if (VARIOUS_ARTISTS_PATTERNS.some((re) => re.test(rawCand))) return false;
   if (cand === target) return true;
-  // Permite colaborações onde o artista alvo é o artista principal (ex.: "Anitta & Peso Pluma")
-  const primaryCandidate = normalizeArtistKey(
-    String(candidateArtist).split(/\s*(?:&|,|feat\.?|ft\.?|with|x)\s*/i)[0] || ''
-  );
-  return primaryCandidate === target;
+
+  // Descarta participações onde o artista alvo aparece apenas como convidado (feat./ft./with)
+  const featSplit = rawCand.split(/\s+(?:feat\.?|ft\.?|featuring|with)\s+/i);
+  const mainCredit = featSplit[0] || '';
+  if (normalizeArtistKey(mainCredit) === target) return true;
+
+  // Permite álbuns colaborativos oficiais onde ambos são artistas principais ("A & B" ou "A, B")
+  const primaryParts = mainCredit
+    .split(/\s*(?:&|,|\band\b|\bx\b)\s*/i)
+    .map((p) => normalizeArtistKey(p))
+    .filter(Boolean);
+
+  return primaryParts.length <= 2 && primaryParts.includes(target);
 }
 
 export function cleanReleaseDisplayTitle(rawTitle: string): string {
@@ -70,10 +102,21 @@ export function cleanReleaseDisplayTitle(rawTitle: string): string {
   return cleaned || decoded;
 }
 
+const EDITION_SUFFIX_REGEX =
+  /\s*\([^)]*(?:deluxe|super deluxe|remaster|edition|version|explicit|clean|bonus|expanded|anniversary|complete|standard|special|apple music|spotify|digital|target|intl|international|tour|platinum|collector|legacy|extended)[^)]*\)/gi;
+
+export function hasEditionSuffix(rawTitle: string): boolean {
+  const decoded = decodeDisplayText(rawTitle);
+  // Preserva "(Taylor's Version)" e equivalentes autorais
+  if (/\(\s*[^)]+'s\s+version\s*\)/i.test(decoded)) return false;
+  return EDITION_SUFFIX_REGEX.test(decoded);
+}
+
 export function normalizeReleaseBaseKey(rawTitle: string): string {
-  const cleaned = cleanReleaseDisplayTitle(rawTitle)
+  const decoded = cleanReleaseDisplayTitle(rawTitle);
+  const cleaned = decoded
     .replace(
-      /\s*\([^)]*(?:deluxe|super deluxe|remaster|edition|version|explicit|clean|bonus|expanded|anniversary|complete|standard|special|apple music|digital|target|intl|international)[^)]*\)/gi,
+      /\s*\((?!\s*[^)]+'s\s+version\s*\))[^)]*(?:deluxe|super deluxe|remaster|edition|version|explicit|clean|bonus|expanded|anniversary|complete|standard|special|apple music|spotify|digital|target|intl|international|tour|platinum|collector|legacy|extended)[^)]*\)/gi,
       ''
     )
     .replace(/\s*\[[^\]]*\]/g, '')
@@ -85,7 +128,13 @@ export function normalizeReleaseExactKey(rawTitle: string): string {
   return safeSemanticKey(rawTitle);
 }
 
-const COMPILATION_OR_NOISE_PATTERNS: RegExp[] = [
+/**
+ * Padrões de lançamentos extras / não-estúdio que NUNCA devem aparecer em "Álbuns Oficiais":
+ * coletâneas, covers, tributos, karaokê, álbuns ao vivo, sessões, remixes, instrumentais,
+ * trilhas sonoras, demos, raridades e comentários.
+ */
+const EXTRA_OR_NON_STUDIO_PATTERNS: RegExp[] = [
+  // Coletâneas / Compilações / Box Sets / Raridades
   /\bgreatest\s+hits\b/i,
   /\bbest\s+of\b/i,
   /\bthe\s+essential\b/i,
@@ -95,20 +144,70 @@ const COMPILATION_OR_NOISE_PATTERNS: RegExp[] = [
   /\bultimate\s+collection\b/i,
   /\bcomplete\s+collection\b/i,
   /\bgold\s+collection\b/i,
-  /\bkaraoke\b/i,
-  /\btribute\s+to\b/i,
-  /\bin\s+the\s+style\s+of\b/i,
-  /\bmade\s+famous\s+by\b/i,
-  /\btrack\s+by\s+track\b/i,
-  /\bcommentary\b/i,
-  /\bmegamix\b/i,
-  /\bnon[- ]stop\s+mix\b/i,
+  /\bbox\s+set\b/i,
+  /\bthe\s+singles\s+collection\b/i,
   /\bgrandes\s+sucessos\b/i,
   /\bas\s+melhores\b/i,
   /\bnovo\s+millennium\b/i,
   /\bserie\s+bis\b/i,
   /\bsérie\s+bis\b/i,
   /\bsem\s+limites\b/i,
+  /\bb[- ]sides?\b/i,
+  /\brarities\b/i,
+  /\bdemos?\s*(?:&\s*rarities|collection|album)?\s*$/i,
+  /\(\s*demos?\s*\)/i,
+  /\btrack\s+by\s+track\b/i,
+  /\bcommentary\b/i,
+
+  // Covers / Tributos / Karaokê / Versões de terceiros
+  /\bkaraoke\b/i,
+  /\btribute\s+to\b/i,
+  /\ba\s+tribute\b/i,
+  /\bin\s+the\s+style\s+of\b/i,
+  /\bmade\s+famous\s+by\b/i,
+  /\bperformed\s+by\b/i,
+  /\blullaby\s+(?:renditions|versions|tribute)\b/i,
+  /\bpiano\s+tribute\b/i,
+  /\bstring\s+quartet\b/i,
+  /\b8[- ]bit\b/i,
+  /\bmusic\s+box\b/i,
+  /\bcover(?:s)?\s+(?:album|collection|versions?)\b/i,
+  /\(\s*cover\s*\)/i,
+  /\[\s*cover\s*\]/i,
+
+  // Álbuns ao Vivo / Concertos / Sessões de Streaming
+  /\blive\s+(?:at|from|in|on|concert|album|session|sessions)\b/i,
+  /\(\s*live(?:\s+[^)]*)?\s*\)/i,
+  /\[\s*live(?:\s+[^\]]*)?\s*\]/i,
+  /\bao\s+vivo\b/i,
+  /\bmtv\s+unplugged\b/i,
+  /\bunplugged\b/i,
+  /\bac[uú]stico\s+mtv\b/i,
+  /\bspotify\s+singles\b/i,
+  /\bapple\s+music\s+(?:home\s+)?session/i,
+  /\bamazon\s+music\s+original/i,
+  /\bdeezer\s+sessions?\b/i,
+  /\bbbc\s+(?:radio|live|sessions?)\b/i,
+  /\blive\s+lounge\b/i,
+  /\btiny\s+desk\b/i,
+  /\bsessions?\s+(?:at|from)\b/i,
+
+  // Remixes / Instrumentais / Sped Up / Slowed
+  /\bremix\s+album\b/i,
+  /\bthe\s+remixes\b/i,
+  /\(\s*remixes\s*\)/i,
+  /\bmegamix\b/i,
+  /\bnon[- ]stop\s+mix\b/i,
+  /\(\s*instrumentals?\s*\)/i,
+  /\[\s*instrumentals?\s*\]/i,
+  /\binstrumental\s+(?:album|edition|version)\b/i,
+  /\(\s*(?:sped\s*up|slowed(?:\s*\+\s*reverb)?|nightcore)\s*(?:edition|version|album)?\s*\)/i,
+  /\bsped\s*up\s+(?:edition|version|album)\b/i,
+
+  // Trilhas sonoras
+  /\boriginal\s+motion\s+picture\s+(?:soundtrack|score)\b/i,
+  /\boriginal\s+(?:television|film|movie|video\s+game)\s+(?:soundtrack|score)\b/i,
+  /\(\s*ost\s*\)/i,
 ];
 
 const EXPLICIT_SINGLE_PATTERNS: RegExp[] = [
@@ -129,20 +228,19 @@ const EXPLICIT_EP_PATTERNS: RegExp[] = [
 ];
 
 /**
- * Classificação local (fora da API) baseada em padrões editoriais de título e contagem de faixas.
- * Padrão da indústria (RIAA / Apple Music / Spotify / Official Charts):
- * - 1 a 3 faixas -> Single
- * - 4 a 6 faixas -> EP
- * - 7+ faixas -> Álbum Oficial (exceto se marcado explicitamente como EP ou compilação)
+ * Classificação local baseada em padrões editoriais de título e contagem de faixas.
+ * Importante: não rebaixa automaticamente lançamentos de 4–6 faixas para EP quando
+ * podem ser álbuns oficiais nos streamings (>= 30 min, ex.: Inbred / Golden Age da Ethel Cain).
  */
 export function classifyReleaseLocally(
   title: string,
-  trackCount?: number
+  trackCount?: number,
+  options?: { allowMidTrackCountAsEp?: boolean }
 ): VerifiedReleaseType | null {
   const t = String(title || '').trim();
   if (!t) return null;
 
-  if (COMPILATION_OR_NOISE_PATTERNS.some((re) => re.test(t))) {
+  if (EXTRA_OR_NON_STUDIO_PATTERNS.some((re) => re.test(t))) {
     return 'compilation';
   }
   if (EXPLICIT_SINGLE_PATTERNS.some((re) => re.test(t))) {
@@ -154,8 +252,8 @@ export function classifyReleaseLocally(
 
   if (typeof trackCount === 'number' && trackCount > 0) {
     if (trackCount <= 3) return 'single';
-    if (trackCount <= 6) return 'ep';
     if (trackCount >= 7) return 'album';
+    if (options?.allowMidTrackCountAsEp && trackCount <= 6) return 'ep';
   }
 
   if (SINGLE_VARIANT_PATTERNS.some((re) => re.test(t))) {
@@ -167,7 +265,7 @@ export function classifyReleaseLocally(
 
 async function fetchJsonWithTimeout(
   url: string,
-  timeoutMs = 6000,
+  timeoutMs = 6500,
   headers?: Record<string, string>
 ): Promise<any | null> {
   const controller = new AbortController();
@@ -190,28 +288,70 @@ function upgradeArtwork(rawUrl: string | undefined, size: number): string {
 }
 
 /**
- * Fonte externa #1: iTunes / Apple Music Search API.
- * Fornece `trackCount` oficial da gravadora e os sufixos obrigatórios `- Single` / `- EP`.
+ * Fonte externa #1: Apple Music / iTunes Official Artist Lookup.
+ *
+ * Primeiro resolve o `artistId` oficial e busca `/lookup?id={artistId}&entity=album&limit=200`,
+ * que retorna exatamente a discografia da página oficial do artista no Apple Music
+ * (mesma regra DDEX de Spotify e YouTube Music: 7+ faixas OU >= 30 min sem sufixo `- EP` = Álbum).
  */
 export async function fetchItunesArtistValidation(
   artistName: string
-): Promise<ItunesReleaseSignal[]> {
+): Promise<{ items: ItunesReleaseSignal[]; fromLookup: boolean }> {
   const key = normalizeArtistKey(artistName);
-  if (!key) return [];
+  if (!key) return { items: [], fromLookup: false };
 
   const cached = itunesCache.get(key);
   if (cached && Date.now() - cached.cachedAt < VALIDATION_TTL_MS) {
-    return cached.items;
+    return { items: cached.items, fromLookup: cached.fromLookup };
   }
 
-  const json = await fetchJsonWithTimeout(
+  let results: any[] = [];
+  let fromLookup = false;
+
+  // Passo 1: Resolve o ID oficial do artista no Apple Music / iTunes
+  const artistSearch = await fetchJsonWithTimeout(
     `https://itunes.apple.com/search?term=${encodeURIComponent(
       artistName.trim()
-    )}&media=music&entity=album&limit=100`,
-    6000
+    )}&media=music&entity=musicArtist&limit=10`,
+    5500
   );
 
-  const results: any[] = Array.isArray(json?.results) ? json.results : [];
+  const artistCandidates: any[] = Array.isArray(artistSearch?.results)
+    ? artistSearch.results
+    : [];
+  const exactArtist = artistCandidates.find(
+    (a) =>
+      a?.artistId &&
+      normalizeArtistKey(String(a.artistName || '')) === key
+  );
+
+  if (exactArtist?.artistId) {
+    const lookupJson = await fetchJsonWithTimeout(
+      `https://itunes.apple.com/lookup?id=${encodeURIComponent(
+        String(exactArtist.artistId)
+      )}&entity=album&limit=200`,
+      6500
+    );
+    const lookupResults: any[] = Array.isArray(lookupJson?.results)
+      ? lookupJson.results.filter((r: any) => r?.wrapperType === 'collection')
+      : [];
+    if (lookupResults.length > 0) {
+      results = lookupResults;
+      fromLookup = true;
+    }
+  }
+
+  // Fallback para busca direta se o lookup não retornou coleções
+  if (results.length === 0) {
+    const searchJson = await fetchJsonWithTimeout(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(
+        artistName.trim()
+      )}&media=music&entity=album&limit=100`,
+      6000
+    );
+    results = Array.isArray(searchJson?.results) ? searchJson.results : [];
+  }
+
   const items: ItunesReleaseSignal[] = [];
 
   for (const row of results) {
@@ -221,13 +361,26 @@ export async function fetchItunesArtistValidation(
 
     const rawTitle = String(row.collectionName).trim();
     const trackCount = Number(row.trackCount || 0);
-    const localClass = classifyReleaseLocally(rawTitle, trackCount);
 
-    let classification: VerifiedReleaseType = localClass || 'album';
-    if (!localClass) {
-      if (trackCount > 0 && trackCount <= 3) classification = 'single';
-      else if (trackCount >= 4 && trackCount <= 6) classification = 'ep';
-      else classification = 'album';
+    // Padrão Apple Music / Spotify / YouTube Music:
+    // - Singles sempre trazem `- Single` ou <= 3 faixas
+    // - EPs sempre trazem `- EP` (ou <= 6 faixas com < 30 min, que a Apple marca com `- EP`)
+    // - Projetos de 4+ faixas SEM sufixo `- EP` / `- Single` na página oficial (ex.: Inbred, Golden Age)
+    //   são Álbuns oficiais nos streamings (Spotify / YouTube Music / Apple Music)
+    let classification: VerifiedReleaseType;
+    if (EXTRA_OR_NON_STUDIO_PATTERNS.some((re) => re.test(rawTitle))) {
+      classification = 'compilation';
+    } else if (
+      EXPLICIT_SINGLE_PATTERNS.some((re) => re.test(rawTitle)) ||
+      SINGLE_VARIANT_PATTERNS.some((re) => re.test(rawTitle))
+    ) {
+      classification = 'single';
+    } else if (EXPLICIT_EP_PATTERNS.some((re) => re.test(rawTitle))) {
+      classification = 'ep';
+    } else if (trackCount > 0 && trackCount <= 3) {
+      classification = 'single';
+    } else {
+      classification = 'album';
     }
 
     const coverSmall = String(row.artworkUrl100 || row.artworkUrl60 || '');
@@ -237,21 +390,28 @@ export async function fetchItunesArtistValidation(
       cleanTitle: cleanReleaseDisplayTitle(rawTitle),
       matchKey: normalizeReleaseBaseKey(rawTitle),
       exactKey: normalizeReleaseExactKey(rawTitle),
+      artistName: rowArtist,
       trackCount,
       releaseDate: String(row.releaseDate || '').slice(0, 10),
       coverMedium: upgradeArtwork(coverSmall, 250) || coverSmall,
       coverBig: upgradeArtwork(coverSmall, 400) || coverSmall,
       genreName: String(row.primaryGenreName || 'Música'),
       classification,
+      fromOfficialLookup: fromLookup,
     });
   }
 
-  itunesCache.set(key, { items, cachedAt: Date.now() });
-  return items;
+  itunesCache.set(key, { items, fromLookup, cachedAt: Date.now() });
+  return { items, fromLookup };
 }
 
-const DISQUALIFYING_MB_SECONDARY_TYPES = new Set([
+/**
+ * Tipos secundários do MusicBrainz que desqualificam um lançamento da seção "Álbuns Oficiais"
+ * (ao vivo, coletâneas, remixes, trilhas sonoras, demos, entrevistas, audiobooks).
+ */
+const STRICT_DISQUALIFYING_MB_SECONDARY_TYPES = new Set([
   'compilation',
+  'live',
   'remix',
   'dj-mix',
   'demo',
@@ -259,23 +419,26 @@ const DISQUALIFYING_MB_SECONDARY_TYPES = new Set([
   'audiobook',
   'audio drama',
   'spokenword',
-  'mixtape/street',
+  'soundtrack',
 ]);
 
 /**
- * Fonte externa #2: MusicBrainz Release-Groups (base editorial curada).
- * Garante validação independente mesmo quando o artista veio do Deezer (`dz-artist-*`) ou Supabase.
+ * Fonte externa #2: MusicBrainz Release-Groups (curadoria editorial).
+ * Identifica tipos secundários (Live, Compilation, Remix, Soundtrack, Demo) para remover extras.
  */
 export async function fetchMusicBrainzReleaseTypes(
   artistName: string,
   knownArtistId?: string
-): Promise<Map<string, VerifiedReleaseType>> {
+): Promise<{
+  map: Map<string, VerifiedReleaseType>;
+  disqualified: Set<string>;
+}> {
   const key = normalizeArtistKey(artistName);
-  if (!key) return new Map();
+  if (!key) return { map: new Map(), disqualified: new Set() };
 
   const cached = mbTypesCache.get(key);
   if (cached && Date.now() - cached.cachedAt < VALIDATION_TTL_MS) {
-    return cached.map;
+    return { map: cached.map, disqualified: cached.disqualified };
   }
 
   let mbId = knownArtistId && UUID_REGEX.test(knownArtistId) ? knownArtistId : '';
@@ -299,9 +462,10 @@ export async function fetchMusicBrainzReleaseTypes(
   }
 
   const map = new Map<string, VerifiedReleaseType>();
+  const disqualified = new Set<string>();
   if (!mbId) {
-    mbTypesCache.set(key, { map, cachedAt: Date.now() });
-    return map;
+    mbTypesCache.set(key, { map, disqualified, cachedAt: Date.now() });
+    return { map, disqualified };
   }
 
   const rgJson = await fetchJsonWithTimeout(
@@ -316,7 +480,6 @@ export async function fetchMusicBrainzReleaseTypes(
     ? rgJson['release-groups']
     : [];
 
-  // Prioridade editorial no MusicBrainz: se um título existe como Studio Album oficial, ele tem precedência sobre single homônimo no mapa por baseKey
   const priority: Record<VerifiedReleaseType, number> = {
     album: 4,
     ep: 3,
@@ -334,18 +497,23 @@ export async function fetchMusicBrainzReleaseTypes(
       ? rg['secondary-types'].map((s: string) => String(s).toLowerCase())
       : [];
 
+    const hasStrictDisqualifier = sec.some((s) =>
+      STRICT_DISQUALIFYING_MB_SECONDARY_TYPES.has(s)
+    );
+
     let verdict: VerifiedReleaseType | null = null;
-    if (sec.some((s) => DISQUALIFYING_MB_SECONDARY_TYPES.has(s))) {
+    if (hasStrictDisqualifier) {
       verdict = 'compilation';
+      disqualified.add(baseKey);
     } else if (pt === 'album' && sec.length === 0) {
+      verdict = 'album';
+    } else if (pt === 'album' && sec.includes('mixtape/street')) {
+      // Mixtapes oficiais podem ser listadas como Álbum nos streamings (validação cruzada decide)
       verdict = 'album';
     } else if (pt === 'ep') {
       verdict = 'ep';
     } else if (pt === 'single') {
       verdict = 'single';
-    } else if (pt === 'album' && sec.includes('live')) {
-      // Álbum ao vivo no MusicBrainz: não é álbum de estúdio oficial
-      verdict = 'compilation';
     }
 
     if (!verdict) continue;
@@ -355,35 +523,48 @@ export async function fetchMusicBrainzReleaseTypes(
     }
   }
 
-  mbTypesCache.set(key, { map, cachedAt: Date.now() });
-  return map;
+  // Se um mesmo título existe como Studio Album puro, não o desqualifica por outro lançamento ao vivo homônimo
+  for (const [bKey, v] of map.entries()) {
+    if (v === 'album') {
+      disqualified.delete(bKey);
+    }
+  }
+
+  mbTypesCache.set(key, { map, disqualified, cachedAt: Date.now() });
+  return { map, disqualified };
 }
 
 /**
- * Carrega todas as fontes de validação cruzada em paralelo (iTunes + MusicBrainz).
+ * Carrega todas as fontes de validação cruzada em paralelo (Apple Music/iTunes Lookup + MusicBrainz).
  */
 export async function fetchMultiSourceArtistValidation(
   artistName: string,
   artistId?: string
 ): Promise<MultiSourceValidationResult> {
-  const [itunesItems, mbByBase] = await Promise.all([
-    fetchItunesArtistValidation(artistName).catch(() => []),
-    fetchMusicBrainzReleaseTypes(artistName, artistId).catch(
-      () => new Map<string, VerifiedReleaseType>()
-    ),
+  const [itunesRes, mbRes] = await Promise.all([
+    fetchItunesArtistValidation(artistName).catch(() => ({
+      items: [] as ItunesReleaseSignal[],
+      fromLookup: false,
+    })),
+    fetchMusicBrainzReleaseTypes(artistName, artistId).catch(() => ({
+      map: new Map<string, VerifiedReleaseType>(),
+      disqualified: new Set<string>(),
+    })),
   ]);
+
+  const { items: itunesItems, fromLookup: usedOfficialItunesLookup } = itunesRes;
+  const { map: mbByBase, disqualified: mbDisqualifiedBase } = mbRes;
 
   const itunesByExact = new Map<string, ItunesReleaseSignal>();
   const itunesByBase = new Map<string, ItunesReleaseSignal>();
 
-  const rankItunes = (item: ItunesReleaseSignal) =>
-    item.classification === 'album'
-      ? 400 + item.trackCount
-      : item.classification === 'ep'
-        ? 200 + item.trackCount
-        : item.classification === 'single'
-          ? 100 + item.trackCount
-          : 0;
+  const rankItunes = (item: ItunesReleaseSignal) => {
+    const editionPenalty = hasEditionSuffix(item.title) ? -15 : 0;
+    if (item.classification === 'album') return 400 + item.trackCount + editionPenalty;
+    if (item.classification === 'ep') return 200 + item.trackCount + editionPenalty;
+    if (item.classification === 'single') return 100 + item.trackCount + editionPenalty;
+    return 0;
+  };
 
   for (const item of itunesItems) {
     if (item.exactKey && !itunesByExact.has(item.exactKey)) {
@@ -406,7 +587,7 @@ export async function fetchMultiSourceArtistValidation(
       cover_big: it.coverBig,
       cover_medium: it.coverMedium,
       cover_small: it.coverMedium,
-      artist: { id: artistId || '', name: artistName },
+      artist: { id: artistId || '', name: it.artistName || artistName },
       release_date: it.releaseDate,
       record_type:
         it.classification === 'ep'
@@ -430,21 +611,24 @@ export async function fetchMultiSourceArtistValidation(
     itunesByBase,
     itunesAlbums,
     mbByBase,
+    mbDisqualifiedBase,
+    usedOfficialItunesLookup,
   };
 }
 
 /**
- * Reconcilia toda a discografia de um artista validando por consenso entre:
- * 1) MusicBrainz (curadoria editorial)
- * 2) iTunes / Apple Music (`trackCount` oficial + sufixo `- Single` / `- EP`)
- * 3) Deezer (`record_type` + `nb_tracks`, filtrando `compile`)
- * 4) Regras locais fora da API (padrões de título, edições deluxe, remixes, compilações)
+ * Reconcilia toda a discografia de um artista seguindo exatamente a lógica dos streamings
+ * (Spotify / YouTube Music / Apple Music / Deezer) validada com MusicBrainz:
  *
- * Garante separação estrita e mutuamente exclusiva entre `albums` (Álbuns Oficiais)
- * e `epsAndSingles` (Singles e EPs).
+ * - "Álbuns Oficiais" (`albums`): exclusivamente os principais álbuns de estúdio/projetos
+ *   listados como Álbum nos streamings (7+ faixas OU >= 30 min / catálogo oficial sem `- EP` ou `- Single`).
+ *   Remove estritamente covers, tributos, karaokê, álbuns ao vivo, sessões, coletâneas,
+ *   remixes, instrumentais, trilhas sonoras e participações extras.
+ * - "Singles e EPs" (`epsAndSingles`): singles e EPs oficiais do artista.
  */
 export function reconcileArtistDiscography(params: {
   candidates: CatalogAlbum[];
+  targetArtistName?: string;
   validation?: MultiSourceValidationResult | null;
   deezerAlbums?: DeezerAlbumCover[];
   deezerCoverIndex?: {
@@ -455,18 +639,48 @@ export function reconcileArtistDiscography(params: {
   albums: CatalogAlbum[];
   epsAndSingles: CatalogAlbum[];
 } {
-  const { candidates, validation, deezerAlbums = [], deezerCoverIndex } = params;
+  const {
+    candidates,
+    targetArtistName,
+    validation,
+    deezerAlbums = [],
+    deezerCoverIndex,
+  } = params;
 
   const deezerByExact = new Map<string, DeezerAlbumCover>();
   const deezerByBase = new Map<string, DeezerAlbumCover>();
+  const rankDeezer = (dz: DeezerAlbumCover) => {
+    const editionPenalty = hasEditionSuffix(dz.title) ? -10 : 0;
+    const typeScore =
+      dz.record_type === 'album' ? 300 : dz.record_type === 'ep' ? 200 : 100;
+    return typeScore + (dz.trackCount || 0) + editionPenalty;
+  };
   for (const dz of deezerAlbums) {
     const ek = normalizeReleaseExactKey(dz.title);
     const bk = normalizeReleaseBaseKey(dz.title);
     if (ek && !deezerByExact.has(ek)) deezerByExact.set(ek, dz);
-    if (bk && !deezerByBase.has(bk)) deezerByBase.set(bk, dz);
+    if (bk) {
+      const prev = deezerByBase.get(bk);
+      if (!prev || rankDeezer(dz) > rankDeezer(prev)) {
+        deezerByBase.set(bk, dz);
+      }
+    }
   }
 
+  const hasStreamingCatalog = Boolean(
+    (validation && validation.itunesByBase.size > 0) || deezerByBase.size > 0
+  );
+
   const resolveVerdict = (item: CatalogAlbum): VerifiedReleaseType => {
+    // 0. Remove participações extras / Various Artists / artistas divergentes
+    if (
+      targetArtistName &&
+      item.artist?.name &&
+      !artistMatchesTarget(item.artist.name, targetArtistName)
+    ) {
+      return 'compilation';
+    }
+
     const exactKey = normalizeReleaseExactKey(item.title);
     const baseKey = normalizeReleaseBaseKey(item.title);
 
@@ -474,6 +688,7 @@ export function reconcileArtistDiscography(params: {
     const itBase = validation?.itunesByBase.get(baseKey);
     const it = itExact || itBase;
     const mb = validation?.mbByBase.get(baseKey);
+    const mbDisqualified = validation?.mbDisqualifiedBase?.has(baseKey) ?? false;
     const dz = deezerByExact.get(exactKey) || deezerByBase.get(baseKey);
 
     const knownTrackCount =
@@ -481,11 +696,14 @@ export function reconcileArtistDiscography(params: {
       dz?.trackCount ||
       (item.tracks?.data?.length ? item.tracks.data.length : undefined);
 
-    const local = classifyReleaseLocally(item.title, knownTrackCount);
-
-    // 1. Filtra compilações / coletâneas / karaokê / tributos
-    if (local === 'compilation') return 'compilation';
-    if (mb === 'compilation' && it?.classification !== 'album') {
+    // 1. Filtro estrito de não-estúdio (covers, tributos, ao vivo, sessões, coletâneas, remixes, OST)
+    if (EXTRA_OR_NON_STUDIO_PATTERNS.some((re) => re.test(item.title))) {
+      return 'compilation';
+    }
+    if (it && it.classification === 'compilation') {
+      return 'compilation';
+    }
+    if (mbDisqualified) {
       return 'compilation';
     }
 
@@ -500,60 +718,89 @@ export function reconcileArtistDiscography(params: {
       return 'single';
     }
 
-    // 3. Consenso forte entre MusicBrainz e iTunes
-    if (mb && it && mb === it.classification) {
-      return mb;
+    // 3. Consenso entre os streamings (Apple Music + Deezer — mesma regra DDEX de Spotify e YouTube Music)
+    if (it && dz && it.classification === dz.record_type) {
+      return it.classification;
     }
 
-    // 4. Contagem oficial de faixas (iTunes/Deezer) é decisiva quando disponível
-    if (it && it.trackCount > 0) {
+    // 4. Apple Music / iTunes oficial (impõe `- Single` e `- EP` em todos os singles/EPs;
+    //    projetos >= 30 min ou 7+ faixas aparecem como Álbum exatamente como no Spotify e YouTube Music)
+    if (it) {
+      if (it.classification === 'album') {
+        if (dz?.record_type === 'single' && it.trackCount > 0 && it.trackCount <= 3) {
+          return 'single';
+        }
+        return 'album';
+      }
+      if (it.classification === 'ep') {
+        if (dz?.record_type === 'album' && mb === 'album' && it.trackCount >= 7) {
+          return 'album';
+        }
+        return 'ep';
+      }
       if (it.classification === 'single') {
-        // Só mantém como álbum se o próprio item for de estúdio no MusicBrainz e tiver ID de álbum confirmado
-        if (mb === 'album' && item.record_type === 'album' && !item.id.startsWith('it-album-')) {
+        if (dz?.record_type === 'album' && mb === 'album' && it.trackCount >= 7) {
           return 'album';
         }
         return 'single';
       }
-      if (it.classification === 'ep') {
-        if (mb === 'album' && it.trackCount >= 7) return 'album';
+    }
+
+    // 5. Deezer oficial (metadados DDEX da gravadora/distribuidora, mesmo padrão de Spotify e YouTube Music)
+    if (dz) {
+      if (dz.record_type === 'single' || (dz.trackCount && dz.trackCount <= 3)) {
+        return 'single';
+      }
+      if (dz.record_type === 'ep') {
         return 'ep';
       }
-      if (it.classification === 'album') {
-        // Confirmação forte de álbum oficial (7+ faixas)
-        if (mb === 'single' || mb === 'ep') {
-          return it.trackCount >= 8 ? 'album' : mb;
+      if (dz.record_type === 'album') {
+        if (mb === 'single') return 'single';
+        if (dz.trackCount && dz.trackCount >= 4) {
+          return 'album';
         }
+        if (mb === 'ep') return 'ep';
         return 'album';
       }
     }
 
-    // 5. Curadoria editorial do MusicBrainz
+    // 6. Se já temos catálogo oficial de streamings carregado, mas este candidato do DB/MB
+    //    não existe nos streamings e não possui avaliações reais na comunidade, evita injetar extras/bootlegs
     if (mb) {
+      if (mb === 'compilation') return 'compilation';
+      if (
+        mb === 'album' &&
+        hasStreamingCatalog &&
+        item.totalReviews === 0 &&
+        !UUID_REGEX.test(item.id)
+      ) {
+        return 'ep';
+      }
       return mb;
     }
 
-    // 6. Regra local com trackCount do Deezer ou heurística
+    // 7. Heurística local quando nenhuma fonte externa retornou este título
+    const local = classifyReleaseLocally(item.title, knownTrackCount, {
+      allowMidTrackCountAsEp: true,
+    });
     if (local) {
       return local;
     }
 
-    // 7. Fallback controlado para o record_type original (Deezer/Supabase)
-    if (dz?.record_type === 'single' || item.record_type === 'single') {
-      return 'single';
-    }
-    if (dz?.record_type === 'ep' || item.record_type === 'ep') {
-      return 'ep';
-    }
+    // 8. Fallback controlado para o record_type original
+    if (item.record_type === 'single') return 'single';
+    if (item.record_type === 'ep') return 'ep';
     return 'album';
   };
 
-  // Preferência de dedupe: mantém IDs do Supabase/MusicBrainz (UUID) ou com avaliações, e enriquece capas via Deezer/iTunes
+  // Preferência de dedupe: mantém IDs com avaliações / UUID / edição padrão limpa (sem Deluxe/Remaster)
   const scoreCandidate = (a: CatalogAlbum): number => {
     let score = 0;
-    if (a.totalReviews > 0) score += 50;
+    if (a.totalReviews > 0) score += 60;
+    if (!hasEditionSuffix(a.title)) score += 18;
     if (UUID_REGEX.test(a.id)) score += 30;
-    else if (a.id.startsWith('dz-album-')) score += 20;
-    else if (a.id.startsWith('it-album-')) score += 15;
+    else if (a.id.startsWith('dz-album-')) score += 22;
+    else if (a.id.startsWith('it-album-')) score += 20;
     if (a.cover_medium || a.cover_big) score += 10;
     if (a.release_date && a.release_date.length >= 4) score += 5;
     return score;
@@ -637,9 +884,9 @@ export function reconcileArtistDiscography(params: {
     const exactKey = normalizeReleaseExactKey(cleanReleaseDisplayTitle(item.title));
     if (!exactKey) continue;
 
-    // Se o mesmo ID já foi promovido a Álbum Oficial, nunca duplica em Singles/EPs
+    // Se o mesmo projeto já está em Álbuns Oficiais (mesmo ID ou mesmo baseKey sendo EP), nunca duplica
     const albumSameBase = albumsMap.get(baseKey);
-    if (albumSameBase && albumSameBase.id === item.id) {
+    if (albumSameBase && (albumSameBase.id === item.id || verdict === 'ep')) {
       continue;
     }
 

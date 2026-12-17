@@ -10,7 +10,7 @@ import { onStorageHydrated, Storage } from './storage';
 
 const CACHE_KEY = 'musicpostr_artist_images_v1';
 const PROFILE_CACHE_KEY = 'musicpostr_artist_profiles_v1';
-const DISCOGRAPHY_CACHE_PREFIX = 'musicpostr_deezer_discog_v2_';
+const DISCOGRAPHY_CACHE_PREFIX = 'musicpostr_deezer_discog_v3_';
 const DISCOGRAPHY_TTL_MS = 1000 * 60 * 60 * 24 * 3; // 3 dias
 
 export interface DeezerArtistProfile {

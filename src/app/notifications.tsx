@@ -3,7 +3,9 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Modal,
   Platform,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -41,6 +43,7 @@ import { useAppTheme } from '@/context/ThemeContext';
 import { useAuth } from '@/context/AuthContext';
 import { useSettings } from '@/context/SettingsContext';
 import {
+  deduplicateNotifications,
   dismissNotification,
   dismissNotifications,
   fetchUserNotifications,
@@ -88,6 +91,7 @@ export default function NotificationsScreen() {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [systemModalNotif, setSystemModalNotif] = useState<AppNotificationItem | null>(null);
 
   const loadNotifications = useCallback(async (forceRefresh = false) => {
     if (!user?.id) {
@@ -97,7 +101,7 @@ export default function NotificationsScreen() {
     }
     try {
       const list = await fetchUserNotifications(user.id, profile, { forceRefresh });
-      setNotifications(list);
+      setNotifications(deduplicateNotifications(list));
     } finally {
       setLoading(false);
     }
@@ -252,14 +256,37 @@ export default function NotificationsScreen() {
       return;
     }
     triggerHaptic(10);
+
+    // Notificações da aplicação (sistema): abre apenas uma modal para confirmar leitura
+    if (item.category === 'system' || item.type === 'welcome') {
+      setSystemModalNotif(item);
+      return;
+    }
+
     if (user?.id && !item.read) {
       setNotifications((prev) =>
         prev.map((n) => (n.id === item.id ? { ...n, read: true } : n))
       );
       await markNotificationAsRead(user.id, item.id);
     }
-    if (item.route) {
-      router.push(item.route as any);
+    if (!item.route) return;
+    if (item.route.startsWith('/settings?section=')) {
+      const section = item.route.split('section=')[1];
+      router.push({ pathname: '/settings' as any, params: { section } });
+      return;
+    }
+    router.push(item.route as any);
+  };
+
+  const handleConfirmSystemNotification = async () => {
+    const target = systemModalNotif;
+    setSystemModalNotif(null);
+    if (!target) return;
+    if (user?.id && !target.read) {
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === target.id ? { ...n, read: true } : n))
+      );
+      await markNotificationAsRead(user.id, target.id);
     }
   };
 
@@ -412,7 +439,7 @@ export default function NotificationsScreen() {
                 borderRadius: isCircle ? 24 : 12,
               }}
               fallbackType="artist"
-              quality="low"
+              quality="thumb"
             />
           </View>
         ) : (
@@ -742,18 +769,26 @@ export default function NotificationsScreen() {
                 styles.notifCard,
                 {
                   backgroundColor: isSelected
-                    ? `${colors.primary}18`
+                    ? `${colors.primary}16`
                     : item.read
                       ? colors.card
-                      : `${colors.primary}10`,
+                      : `${colors.primary}0C`,
                   borderColor: isSelected
                     ? colors.primary
                     : item.read
-                      ? colors.border
-                      : `${colors.primary}45`,
+                      ? `${colors.border}CC`
+                      : `${colors.primary}38`,
                 },
               ]}
             >
+              {!item.read && !selectionMode && (
+                <View
+                  style={[
+                    styles.unreadAccentBar,
+                    { backgroundColor: colors.primary },
+                  ]}
+                />
+              )}
               {selectionMode && (
                 <View
                   style={[
@@ -770,30 +805,40 @@ export default function NotificationsScreen() {
 
               {renderLeadingVisual(item)}
 
-              <View style={{ flex: 1, gap: 3, minWidth: 0 }}>
+              <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
                 <View style={styles.notifTopRow}>
                   {item.contextLabel ? (
-                    <View
-                      style={[
-                        styles.contextPill,
-                        { backgroundColor: badge.softBg },
-                      ]}
-                    >
+                    <>
                       <Text
-                        style={[styles.contextPillText, { color: badge.color }]}
+                        style={[
+                          styles.contextLabelMinimal,
+                          { color: badge.color },
+                        ]}
                         numberOfLines={1}
                       >
                         {item.contextLabel}
                       </Text>
-                    </View>
+                      <Text style={[styles.notifTimeDot, { color: colors.mutedForeground }]}>
+                        •
+                      </Text>
+                    </>
                   ) : null}
-                  <Text style={[styles.notifTime, { color: colors.mutedForeground }]}>
+                  <Text
+                    style={[styles.notifTime, { color: colors.mutedForeground }]}
+                    numberOfLines={1}
+                  >
                     {tr(formatRelativeTime(item.createdAt))}
                   </Text>
                 </View>
 
                 <Text
-                  style={[styles.notifTitle, { color: colors.foreground }]}
+                  style={[
+                    styles.notifTitle,
+                    {
+                      color: colors.foreground,
+                      fontWeight: item.read ? '600' : '700',
+                    },
+                  ]}
                   numberOfLines={2}
                 >
                   {item.title}
@@ -801,7 +846,7 @@ export default function NotificationsScreen() {
 
                 <Text
                   style={[styles.notifBody, { color: colors.mutedForeground }]}
-                  numberOfLines={3}
+                  numberOfLines={2}
                 >
                   {item.body}
                 </Text>
@@ -832,7 +877,7 @@ export default function NotificationsScreen() {
                         borderRadius: item.type === 'community' ? 24 : 10,
                       }}
                       fallbackType="album"
-                      quality="low"
+                      quality="thumb"
                     />
                   </View>
                   {!item.read && (
@@ -850,22 +895,98 @@ export default function NotificationsScreen() {
               ) : !item.read ? (
                 <View style={[styles.unreadDot, { backgroundColor: colors.primary }]} />
               ) : null}
-
-              {!selectionMode && (
-                <TouchableOpacity
-                  onPress={() => void handleDeleteSingle(item)}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  activeOpacity={0.7}
-                  accessibilityLabel={tr('Excluir')}
-                  style={styles.singleDeleteBtn}
-                >
-                  <Trash2 size={15} color={colors.mutedForeground} />
-                </TouchableOpacity>
-              )}
             </TouchableOpacity>
           );
         }}
       />
+
+      {/* Modal de confirmação de leitura para notificações da aplicação */}
+      <Modal
+        visible={Boolean(systemModalNotif)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => void handleConfirmSystemNotification()}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => void handleConfirmSystemNotification()}
+        >
+          <Pressable
+            style={[
+              styles.modalCard,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+              },
+            ]}
+            onPress={() => {}}
+          >
+            {systemModalNotif && (
+              <>
+                <View
+                  style={[
+                    styles.modalIconHalo,
+                    {
+                      backgroundColor: `${colors.primary}14`,
+                      borderColor: `${colors.primary}30`,
+                    },
+                  ]}
+                >
+                  <Image
+                    source={MUSICPOSTR_ICON}
+                    style={styles.modalAppIcon}
+                    contentFit="contain"
+                  />
+                </View>
+
+                <View
+                  style={[
+                    styles.modalMetaPill,
+                    {
+                      backgroundColor: `${colors.primary}14`,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.modalMetaText, { color: colors.primary }]}>
+                    {systemModalNotif.contextLabel || 'Musicpostr'}
+                    {' • '}
+                    {tr(formatRelativeTime(systemModalNotif.createdAt))}
+                  </Text>
+                </View>
+
+                <Text style={[styles.modalTitle, { color: colors.foreground }]}>
+                  {systemModalNotif.title}
+                </Text>
+
+                <Text style={[styles.modalBody, { color: colors.mutedForeground }]}>
+                  {systemModalNotif.body}
+                </Text>
+
+                <View
+                  style={[
+                    styles.modalDivider,
+                    { backgroundColor: colors.border },
+                  ]}
+                />
+
+                <TouchableOpacity
+                  onPress={() => void handleConfirmSystemNotification()}
+                  activeOpacity={0.84}
+                  style={[
+                    styles.modalConfirmBtn,
+                    { backgroundColor: colors.primary },
+                  ]}
+                >
+                  <Check size={16} color="#ffffff" strokeWidth={2.6} />
+                  <Text style={styles.modalConfirmBtnText}>
+                    {tr('Confirmar leitura')}
+                  </Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -932,11 +1053,28 @@ const styles = StyleSheet.create({
   notifCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-    borderRadius: 16,
+    gap: 13,
+    paddingHorizontal: 15,
+    paddingVertical: 14,
+    borderRadius: 18,
     borderWidth: 1,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  unreadAccentBar: {
+    position: 'absolute',
+    left: 0,
+    top: 12,
+    bottom: 12,
+    width: 3,
+    borderTopRightRadius: 3,
+    borderBottomRightRadius: 3,
+  },
+  contextLabelMinimal: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+    flexShrink: 1,
   },
   leadingWrap: {
     width: 48,
@@ -966,8 +1104,14 @@ const styles = StyleSheet.create({
   notifTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
+    justifyContent: 'flex-start',
+    gap: 5,
+    flexWrap: 'nowrap',
+  },
+  notifTimeDot: {
+    fontSize: 10,
+    opacity: 0.7,
+    flexShrink: 0,
   },
   contextPill: {
     paddingHorizontal: 7,
@@ -987,7 +1131,7 @@ const styles = StyleSheet.create({
   notifTime: {
     fontSize: 11,
     fontWeight: '600',
-    marginLeft: 'auto',
+    flexShrink: 0,
   },
   notifBody: {
     fontSize: 12,
@@ -1100,5 +1244,78 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 360,
+    borderRadius: 26,
+    borderWidth: 1,
+    paddingTop: 26,
+    paddingBottom: 20,
+    paddingHorizontal: 22,
+    alignItems: 'center',
+    gap: 10,
+  },
+  modalIconHalo: {
+    width: 58,
+    height: 58,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  modalAppIcon: {
+    width: 34,
+    height: 34,
+  },
+  modalMetaPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  modalMetaText: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    lineHeight: 22,
+    textAlign: 'center',
+    letterSpacing: -0.2,
+  },
+  modalBody: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  modalDivider: {
+    width: '100%',
+    height: 1,
+    marginVertical: 6,
+    opacity: 0.65,
+  },
+  modalConfirmBtn: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 13,
+    borderRadius: 15,
+  },
+  modalConfirmBtnText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '800',
   },
 });

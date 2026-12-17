@@ -22,6 +22,7 @@ import {
   type ExtendedSettings,
 } from '@/services/settings.service';
 import { AppEvents } from '@/services/storage';
+import { isProfileProActive } from '@/services/profile.service';
 import { setActiveRatingScale } from '@/utils/rating';
 import { setActiveDateLanguage } from '@/utils/date';
 
@@ -72,24 +73,53 @@ function getDailyLimitMinutes(limit: DailyLimitOption): number | null {
 }
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
-  const { user } = useAuth();
-  const { setHighContrast } = useAppTheme();
+  const { user, profile } = useAuth();
+  const { setDarkMode, setHighContrast, setAccentColor, resetThemeToDefaults } = useAppTheme();
   const [settings, setSettings] = useState<ExtendedSettings>(DEFAULT_EXTENDED_SETTINGS);
   const [dailyUsageMinutes, setDailyUsageMinutes] = useState(0);
   const alertedDateRef = useRef<string | null>(null);
+  const prevUserIdRef = useRef<string | undefined>(undefined);
 
   const refreshSettings = useCallback(async () => {
-    const loaded = await loadExtendedSettings(user?.id);
+    if (!user?.id) {
+      setSettings(DEFAULT_EXTENDED_SETTINGS);
+      resetThemeToDefaults();
+      return;
+    }
+
+    const loaded = await loadExtendedSettings(user.id);
+    if (profile && typeof profile.is_pro === 'boolean') {
+      const dbIsPro = isProfileProActive(profile);
+      if (loaded.isPro !== dbIsPro) {
+        loaded.isPro = dbIsPro;
+        await saveExtendedSettings(loaded, user.id);
+      }
+    }
     setSettings(loaded);
-  }, [user?.id]);
+
+    // Restaura cores e tema salvos para a conta logada
+    setHighContrast(Boolean(loaded.highContrast));
+    setAccentColor(loaded.isPro && loaded.appAccentColor ? loaded.appAccentColor : 'purple');
+    if (profile?.theme_preference === 'light') {
+      setDarkMode(false);
+    } else if (profile?.theme_preference === 'dark') {
+      setDarkMode(true);
+    }
+  }, [user?.id, profile, setDarkMode, setHighContrast, setAccentColor, resetThemeToDefaults]);
 
   useEffect(() => {
+    // Ao desconectar ou trocar de conta, retorna imediatamente ao padrão antes de carregar o próximo usuário
+    if (prevUserIdRef.current !== user?.id) {
+      prevUserIdRef.current = user?.id;
+      setSettings(DEFAULT_EXTENDED_SETTINGS);
+      resetThemeToDefaults();
+    }
     void refreshSettings();
     const unsub = AppEvents.on('musicpostr:settings-updated', () => {
       void refreshSettings();
     });
     return unsub;
-  }, [refreshSettings]);
+  }, [user?.id, refreshSettings, resetThemeToDefaults]);
 
   // Escala de notas padronizada em 1 a 10 com casas decimais
   useEffect(() => {

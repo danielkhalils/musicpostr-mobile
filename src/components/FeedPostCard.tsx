@@ -18,6 +18,7 @@ import {
   UserCheck,
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useAuth } from '@/context/AuthContext';
 import { useSettings } from '@/context/SettingsContext';
 import { containsExplicitContent, isRecentReleaseSpoiler } from '@/utils/moderation';
 import { type FeedPostItem } from '@/services/musicBrainz.service';
@@ -26,6 +27,7 @@ import { formatRating } from '@/utils/rating';
 import { AnimatedLikeButton } from './AnimatedLikeButton';
 import { CoverImage } from './CoverImage';
 import { FavoriteTrackBadge } from './FavoriteTrackBadge';
+import { PremiumBadge } from './PremiumBadge';
 import { TranslatableUserText } from './TranslatableUserText';
 
 export interface FeedPostCardProps {
@@ -38,6 +40,7 @@ export interface FeedPostCardProps {
   onPressAuthor?: () => void;
   onPressTarget: () => void;
   onToggleLike?: () => void;
+  disableLike?: boolean;
   onPressComment?: () => void;
   onShare?: () => void;
   onDelete?: () => void;
@@ -62,14 +65,26 @@ export const FeedPostCard = React.memo(function FeedPostCard({
   onPressAuthor,
   onPressTarget,
   onToggleLike,
+  disableLike = false,
   onPressComment,
   onShare,
   onDelete,
   isDeleting = false,
 }: FeedPostCardProps) {
   const { colors, isDark } = useAppTheme();
+  const { user, profile } = useAuth();
   const { settings, t, tr } = useSettings();
   const [revealedModeration, setRevealedModeration] = useState(false);
+
+  const isOwnPost = Boolean(
+    user &&
+      ((item.userId && item.userId === user.id) ||
+        (profile?.username &&
+          item.friendUsername &&
+          item.friendUsername.trim().toLowerCase() ===
+            profile.username.trim().toLowerCase()))
+  );
+  const isLikeDisabled = Boolean(disableLike || isOwnPost);
 
   const getActivityActionText = (post: FeedPostItem) => {
     const type = post.activityType || 'review';
@@ -223,6 +238,9 @@ export const FeedPostCard = React.memo(function FeedPostCard({
               >
                 {item.friendName}
               </Text>
+              {(item.authorIsPro || (isOwnPost && settings.isPro)) && (
+                <PremiumBadge size="xs" label="PRO" />
+              )}
               <Text
                 style={[styles.authorHandle, { color: colors.primary }]}
                 numberOfLines={1}
@@ -461,18 +479,23 @@ export const FeedPostCard = React.memo(function FeedPostCard({
             isFlat && styles.instagramActionBarFlat,
           ]}
         >
-          {/* Botão Curtir */}
+          {/* Botão Curtir (desabilitado em publicações próprias) */}
           {onToggleLike && (
             <AnimatedLikeButton
-              isLiked={item.isLiked}
+              isLiked={isLikeDisabled ? false : item.isLiked}
               likesCount={item.likesCount}
               size={22}
               activeColor={colors.rose}
               inactiveColor={colors.foreground}
-              onPress={onToggleLike}
+              onPress={isLikeDisabled ? () => {} : onToggleLike}
+              disabled={isLikeDisabled}
               style={styles.instagramActionBtn}
               countStyle={styles.instagramActionCount}
-              accessibilityLabel="Curtir publicação"
+              accessibilityLabel={
+                isLikeDisabled
+                  ? 'Não é possível curtir sua própria publicação'
+                  : 'Curtir publicação'
+              }
             />
           )}
 

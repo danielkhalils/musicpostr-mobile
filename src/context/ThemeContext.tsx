@@ -98,6 +98,7 @@ interface ThemeContextValue {
   setDarkMode: (val: boolean) => void;
   setHighContrast: (val: boolean) => void;
   setAccentColor: (val: AppAccentColorOption) => void;
+  resetThemeToDefaults: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
@@ -109,6 +110,7 @@ const ThemeContext = createContext<ThemeContextValue>({
   setDarkMode: () => {},
   setHighContrast: () => {},
   setAccentColor: () => {},
+  resetThemeToDefaults: () => {},
 });
 
 const THEME_STORAGE_KEY = 'musicpostr_theme';
@@ -154,6 +156,15 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const resetThemeToDefaults = useCallback(() => {
+    setIsDark(true);
+    setHighContrastState(false);
+    setAccentColorState('purple');
+    Storage.removeItem(THEME_STORAGE_KEY);
+    Storage.removeItem(HIGH_CONTRAST_STORAGE_KEY);
+    Storage.removeItem(ACCENT_COLOR_STORAGE_KEY);
+  }, []);
+
   const value = useMemo(() => {
     const baseColors = isDark
       ? highContrast
@@ -179,8 +190,9 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setDarkMode,
       setHighContrast,
       setAccentColor,
+      resetThemeToDefaults,
     };
-  }, [isDark, highContrast, accentColor, toggleTheme, setDarkMode, setHighContrast, setAccentColor]);
+  }, [isDark, highContrast, accentColor, toggleTheme, setDarkMode, setHighContrast, setAccentColor, resetThemeToDefaults]);
 
   return (
     <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>

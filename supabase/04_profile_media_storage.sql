@@ -30,7 +30,7 @@ CREATE POLICY "Users can upload own profile media" ON storage.objects
   FOR INSERT TO authenticated
   WITH CHECK (
     bucket_id = 'profile-media'
-    AND (storage.foldername(name))[1] = auth.uid()::text
+    AND LOWER((storage.foldername(name))[1]) = LOWER(auth.uid()::text)
   );
 
 -- Usuários autenticados podem atualizar arquivos na própria pasta
@@ -39,11 +39,11 @@ CREATE POLICY "Users can update own profile media" ON storage.objects
   FOR UPDATE TO authenticated
   USING (
     bucket_id = 'profile-media'
-    AND (storage.foldername(name))[1] = auth.uid()::text
+    AND LOWER((storage.foldername(name))[1]) = LOWER(auth.uid()::text)
   )
   WITH CHECK (
     bucket_id = 'profile-media'
-    AND (storage.foldername(name))[1] = auth.uid()::text
+    AND LOWER((storage.foldername(name))[1]) = LOWER(auth.uid()::text)
   );
 
 -- Usuários autenticados podem excluir arquivos na própria pasta
@@ -52,5 +52,5 @@ CREATE POLICY "Users can delete own profile media" ON storage.objects
   FOR DELETE TO authenticated
   USING (
     bucket_id = 'profile-media'
-    AND (storage.foldername(name))[1] = auth.uid()::text
+    AND LOWER((storage.foldername(name))[1]) = LOWER(auth.uid()::text)
   );

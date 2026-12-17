@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -24,8 +24,16 @@ import {
 } from 'lucide-react-native';
 import { PageHeader } from '@/components/PageHeader';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useAuth } from '@/context/AuthContext';
 import { useSettings } from '@/context/SettingsContext';
 import { showDynamicToast } from '@/context/ToastContext';
+import { isProfileProActive, updateUserProStatus } from '@/services/profile.service';
+import {
+  clearListeningStory,
+  detectLocalNowPlaying,
+  openNotificationAccessSettings,
+  publishListeningStory,
+} from '@/services/listeningStory.service';
 import {
   APP_ACCENT_COLORS,
   type ActivityStatusOption,
@@ -54,17 +62,21 @@ const APP_ICON_OPTIONS: {
 
 export default function MusicproScreen() {
   const { colors, isDark, accentColor, setAccentColor } = useAppTheme();
+  const { user, profile, refreshProfile } = useAuth();
   const { settings, updateSetting, tr, triggerHaptic } = useSettings();
   const insets = useSafeAreaInsets();
 
-  const isPro = Boolean(settings.isPro);
-  const [trackInput, setTrackInput] = useState(settings.nowPlayingTrack || '');
-  const [artistInput, setArtistInput] = useState(settings.nowPlayingArtist || '');
+  const isPro = Boolean(settings.isPro || isProfileProActive(profile));
+  const [detectingTrack, setDetectingTrack] = useState(false);
 
   const handleTogglePro = async () => {
     triggerHaptic(20);
     const next = !isPro;
     await updateSetting('isPro', next);
+    if (user?.id) {
+      await updateUserProStatus(user.id, next);
+      await refreshProfile();
+    }
     if (!next) {
       setAccentColor('purple');
       await updateSetting('appAccentColor', 'purple');
@@ -118,19 +130,63 @@ export default function MusicproScreen() {
     });
   };
 
-  const handleSaveNowPlaying = async () => {
+  const handleDetectNowPlaying = async (silentIfEmpty = false) => {
     if (!requireProGuard()) return;
     triggerHaptic(10);
-    await updateSetting('nowPlayingTrack', trackInput.trim());
-    await updateSetting('nowPlayingArtist', artistInput.trim());
-    await updateSetting('showNowPlaying', Boolean(trackInput.trim()));
-    showDynamicToast({
-      title: tr('Status musical atualizado'),
-      subtitle: trackInput.trim()
-        ? `${trackInput.trim()}${artistInput.trim() ? ` • ${artistInput.trim()}` : ''}`
-        : tr('Ouvindo agora ocultado'),
-      type: 'premium',
-    });
+    setDetectingTrack(true);
+    try {
+      const res = await detectLocalNowPlaying();
+      if (res.needsPermission) {
+        showDynamicToast({
+          title: tr('Permissão necessária'),
+          subtitle: tr('Ative o Acesso às Notificações para detectar músicas dos streamings.'),
+          type: 'info',
+          durationMs: 3600,
+        });
+        await openNotificationAccessSettings();
+        return;
+      }
+
+      if (res.trackTitle) {
+        await updateSetting('nowPlayingTrack', res.trackTitle);
+        await updateSetting('nowPlayingArtist', res.artistName || '');
+        await updateSetting('showNowPlaying', true);
+        if (user?.id) {
+          await publishListeningStory({
+            userId: user.id,
+            trackTitle: res.trackTitle,
+            artistName: res.artistName || 'Artista',
+            albumTitle: res.albumTitle,
+            sourceApp: res.sourceApp || 'Streaming',
+          });
+        }
+        showDynamicToast({
+          title: tr('Música detectada!'),
+          subtitle: `${res.trackTitle}${res.artistName ? ` • ${res.artistName}` : ''}`,
+          type: 'premium',
+        });
+      } else if (!silentIfEmpty) {
+        showDynamicToast({
+          title: tr('Nenhuma música de streaming tocando'),
+          subtitle: res.reason || tr('Abra Spotify, YouTube Music, Apple Music ou Deezer e tente novamente.'),
+          type: 'info',
+          durationMs: 3400,
+        });
+      }
+    } finally {
+      setDetectingTrack(false);
+    }
+  };
+
+  const handleToggleNowPlaying = async (val: boolean) => {
+    if (!requireProGuard()) return;
+    triggerHaptic(8);
+    await updateSetting('showNowPlaying', val);
+    if (val) {
+      await handleDetectNowPlaying(true);
+    } else if (user?.id) {
+      await clearListeningStory(user.id);
+    }
   };
 
   return (
@@ -415,54 +471,60 @@ export default function MusicproScreen() {
             </Text>
             <Switch
               value={Boolean(settings.showNowPlaying) && isPro}
-              onValueChange={(val) => {
-                if (!requireProGuard()) return;
-                void updateSetting('showNowPlaying', val);
-              }}
+              onValueChange={(val) => void handleToggleNowPlaying(val)}
               trackColor={{ false: colors.border, true: `${colors.primary}90` }}
               thumbColor={settings.showNowPlaying && isPro ? colors.primary : '#f4f4f5'}
             />
           </View>
 
-          <View style={{ gap: 8 }}>
-            <TextInput
-              value={trackInput}
-              onChangeText={setTrackInput}
-              editable={isPro}
-              placeholder={tr('Nome da música (ex: Pink + White)')}
-              placeholderTextColor={colors.mutedForeground}
+          <Text style={[styles.rowSub, { color: colors.mutedForeground }]}>
+            {tr(
+              'Detecta automaticamente apenas músicas tocando em apps de streaming (Spotify, YouTube Music, Apple Music, Deezer, etc.) — nunca áudios ou gravações locais.'
+            )}
+          </Text>
+
+          {Boolean(settings.showNowPlaying && settings.nowPlayingTrack && isPro) && (
+            <View
               style={[
-                styles.input,
-                {
-                  backgroundColor: colors.secondary,
-                  borderColor: colors.border,
-                  color: colors.foreground,
-                },
+                styles.nowPlayingPreview,
+                { backgroundColor: colors.secondary, borderColor: colors.border },
               ]}
-            />
-            <TextInput
-              value={artistInput}
-              onChangeText={setArtistInput}
-              editable={isPro}
-              placeholder={tr('Artista (ex: Frank Ocean)')}
-              placeholderTextColor={colors.mutedForeground}
-              style={[
-                styles.input,
-                {
-                  backgroundColor: colors.secondary,
-                  borderColor: colors.border,
-                  color: colors.foreground,
-                },
-              ]}
-            />
-            <TouchableOpacity
-              onPress={() => void handleSaveNowPlaying()}
-              activeOpacity={0.82}
-              style={[styles.saveSmallBtn, { backgroundColor: colors.primary }]}
             >
-              <Text style={styles.saveSmallBtnText}>{tr('Salvar no perfil')}</Text>
-            </TouchableOpacity>
-          </View>
+              <Headphones size={14} color={colors.primary} />
+              <Text
+                style={{ fontSize: 12.5, fontWeight: '700', color: colors.foreground, flex: 1 }}
+                numberOfLines={1}
+              >
+                {settings.nowPlayingTrack}
+                {settings.nowPlayingArtist ? ` • ${settings.nowPlayingArtist}` : ''}
+              </Text>
+            </View>
+          )}
+
+          <TouchableOpacity
+            onPress={() => void handleDetectNowPlaying(false)}
+            disabled={detectingTrack}
+            activeOpacity={0.82}
+            style={[
+              styles.saveSmallBtn,
+              {
+                backgroundColor: colors.primary,
+                opacity: detectingTrack ? 0.7 : 1,
+                flexDirection: 'row',
+                justifyContent: 'center',
+                gap: 8,
+              },
+            ]}
+          >
+            {detectingTrack ? (
+              <ActivityIndicator size="small" color="#ffffff" />
+            ) : (
+              <Radio size={15} color="#ffffff" />
+            )}
+            <Text style={styles.saveSmallBtnText}>
+              {tr('Detectar música agora')}
+            </Text>
+          </TouchableOpacity>
         </View>
 
         {/* 4. Escolher ícone do app */}
@@ -678,6 +740,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 13,
+  },
+  nowPlayingPreview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
   },
   saveSmallBtn: {
     paddingVertical: 10,

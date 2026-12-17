@@ -105,6 +105,7 @@ import {
 import { CoverImage } from '@/components/CoverImage';
 import { ShareProfileModal } from '@/components/ShareProfileModal';
 import { FeedPostCard } from '@/components/FeedPostCard';
+import { PremiumBadge } from '@/components/PremiumBadge';
 import { TranslatableUserText } from '@/components/TranslatableUserText';
 import { SmoothModal } from '@/components/SmoothModal';
 import { FeedCommentsModal, FeedShareModal } from '@/components/FeedPostModals';
@@ -392,6 +393,15 @@ export function ProfileView({
       if (!target) return;
       if (!user) {
         router.push('/login' as any);
+        return;
+      }
+      if (
+        (target.userId && target.userId === user.id) ||
+        (authProfile?.username &&
+          target.friendUsername &&
+          target.friendUsername.trim().toLowerCase() ===
+            authProfile.username.trim().toLowerCase())
+      ) {
         return;
       }
       const prevLiked = target.isLiked;
@@ -1281,12 +1291,17 @@ export function ProfileView({
           </View>
 
           <View style={styles.identityRightCol}>
-            <Text
-              style={[styles.userName, { color: colors.foreground }]}
-              numberOfLines={1}
-            >
-              {displayProfile.name}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text
+                style={[styles.userName, { color: colors.foreground, flexShrink: 1 }]}
+                numberOfLines={1}
+              >
+                {displayProfile.name}
+              </Text>
+              {(displayProfile.isPro || (!isVisiting && settings.isPro)) && (
+                <PremiumBadge size="sm" label="PRO" />
+              )}
+            </View>
             {!isVisiting &&
               settings.isPro &&
               settings.showNowPlaying &&
@@ -1326,31 +1341,12 @@ export function ProfileView({
                 const locationText = isVisiting
                   ? extras.location
                   : settings.location || extras.location;
-                const privacy = extractProfilePrivacy(displayProfile.socials);
-                const showOnline = isVisiting
-                  ? privacy.showOnlineStatus
-                  : settings.showOnlineStatus;
                 return (
                   <>
                     {pronounsText ? (
                       <Text style={{ fontSize: 11.5, color: colors.mutedForeground, fontWeight: '600' }}>
                         • {pronounsText}
                       </Text>
-                    ) : null}
-                    {showOnline ? (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                        <View
-                          style={{
-                            width: 7,
-                            height: 7,
-                            borderRadius: 4,
-                            backgroundColor: colors.emerald,
-                          }}
-                        />
-                        <Text style={{ fontSize: 10.5, color: colors.emerald, fontWeight: '700' }}>
-                          {t('privacy.onlineNow')}
-                        </Text>
-                      </View>
                     ) : null}
                     {locationText ? (
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>

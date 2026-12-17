@@ -48,8 +48,43 @@ export interface UserProfileData {
   auth_provider: string;
   theme_preference: string;
   socials: SocialLinks;
+  is_pro?: boolean;
+  pro_plan?: string | null;
+  pro_started_at?: string | null;
+  pro_expires_at?: string | null;
   created_at?: string;
   updated_at?: string;
+}
+
+export function isProfileProActive(profile?: Partial<UserProfileData> | null): boolean {
+  if (!profile?.is_pro) return false;
+  if (!profile.pro_expires_at) return true;
+  const expiresMs = new Date(profile.pro_expires_at).getTime();
+  return !Number.isFinite(expiresMs) || expiresMs > Date.now();
+}
+
+export async function updateUserProStatus(
+  userId: string,
+  isPro: boolean,
+  plan: string = isPro ? 'musicpro' : 'free'
+): Promise<boolean> {
+  if (!userId) return false;
+  try {
+    const nowIso = new Date().toISOString();
+    const { error } = await supabase
+      .from('profiles')
+      .update({
+        is_pro: isPro,
+        pro_plan: plan,
+        pro_started_at: isPro ? nowIso : null,
+        pro_expires_at: null,
+        updated_at: nowIso,
+      })
+      .eq('id', userId);
+    return !error;
+  } catch {
+    return false;
+  }
 }
 
 export interface ProfileStats {
@@ -76,6 +111,7 @@ export interface UnifiedProfileViewData {
   releasesNotif: boolean;
   isLinkedGoogle: boolean;
   isLinkedApple: boolean;
+  isPro?: boolean;
   socials: SocialLinks;
   stats: ProfileStats;
 }
@@ -106,6 +142,7 @@ export function mapSupabaseProfileToView(
     releasesNotif: profile.releases_notif ?? false,
     isLinkedGoogle: profile.is_linked_google ?? false,
     isLinkedApple: profile.is_linked_apple ?? false,
+    isPro: isProfileProActive(profile),
     socials: profile.socials || {},
     stats: {
       reviews: stats?.reviews ?? 0,

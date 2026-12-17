@@ -249,10 +249,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               {toast.imageUri ? (
                 <View style={styles.thumbWrap}>
                   <Image
-                    source={{ uri: optimizeCoverUrl(toast.imageUri, '250') || toast.imageUri }}
+                    source={{ uri: optimizeCoverUrl(toast.imageUri, 'thumb') || toast.imageUri }}
                     style={styles.thumbImage}
                     contentFit="cover"
                     cachePolicy="memory-disk"
+                    priority="low"
+                    transition={0}
                     allowDownscaling
                   />
                   <View

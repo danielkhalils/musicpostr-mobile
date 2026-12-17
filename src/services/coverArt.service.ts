@@ -295,20 +295,29 @@ export function getReleaseCoverUrl(
 
 export function optimizeCoverUrl(
   url?: string | null,
-  targetSize: '250' | '500' | '1200' = '250'
+  targetSize: 'thumb' | '250' | '500' | '1200' = '250'
 ): string | undefined {
   if (!url) return undefined;
+  const isThumb = targetSize === 'thumb';
   if (url.includes('coverartarchive.org')) {
-    return url.replace(/\/(front|back)(?:-(1200|500|250))?\b/, `/$1-${targetSize}`);
+    const caaSize = isThumb ? '250' : targetSize;
+    return url.replace(/\/(front|back)(?:-(1200|500|250))?\b/, `/$1-${caaSize}`);
   }
   if (url.includes('dzcdn.net') || url.includes('e-cdns-images.dzcdn.net')) {
-    const dim = targetSize === '1200' ? '1000x1000' : targetSize === '500' ? '500x500' : '250x250';
-    const jpgQuality = targetSize === '1200' ? '90' : targetSize === '500' ? '85' : '80';
+    const dim = isThumb
+      ? '100x100'
+      : targetSize === '1200'
+        ? '1000x1000'
+        : targetSize === '500'
+          ? '500x500'
+          : '250x250';
+    const jpgQuality = isThumb ? '65' : targetSize === '1200' ? '90' : targetSize === '500' ? '85' : '80';
     return url.replace(/\/\d+x\d+-\d+-\d+-\d+-\d+\.jpg/i, `/${dim}-000000-${jpgQuality}-0-0.jpg`);
   }
   if (url.includes('mzstatic.com')) {
-    const dim =
-      targetSize === '1200'
+    const dim = isThumb
+      ? '100x100bb-60'
+      : targetSize === '1200'
         ? '1000x1000bb'
         : targetSize === '500'
           ? '400x400bb-80'
@@ -316,11 +325,14 @@ export function optimizeCoverUrl(
     return url.replace(/\/\d+x\d+bb(?:-\d+)?(\.[a-z0-9]+)$/i, `/${dim}$1`);
   }
   if (url.includes('images.unsplash.com')) {
-    const width = targetSize === '1200' ? '1200' : targetSize === '500' ? '600' : '300';
-    const quality = targetSize === '1200' ? '85' : '75';
+    const width = isThumb ? '120' : targetSize === '1200' ? '1200' : targetSize === '500' ? '600' : '300';
+    const quality = isThumb ? '55' : targetSize === '1200' ? '85' : '75';
     return url
       .replace(/([?&])q=\d+/, `$1q=${quality}`)
       .replace(/([?&])w=\d+/, `$1w=${width}`);
+  }
+  if (isThumb && url.includes('i.scdn.co/image/ab67616d0000b273')) {
+    return url.replace('ab67616d0000b273', 'ab67616d00004851');
   }
   return url;
 }

@@ -101,6 +101,7 @@ export interface FeedPostItem {
   friendName: string;
   friendUsername: string;
   friendAvatar: string;
+  authorIsPro?: boolean;
   albumTitle: string;
   artistName: string;
   albumCover: string;
