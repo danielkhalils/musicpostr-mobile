@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
   Animated,
   Easing,
   Modal,
@@ -8,7 +7,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -16,9 +14,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import {
   Headphones,
-  Plus,
-  Radio,
-  Trash2,
   User as UserIcon,
   X,
 } from 'lucide-react-native';
@@ -27,25 +22,12 @@ import { PremiumBadge } from '@/components/PremiumBadge';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useAuth } from '@/context/AuthContext';
 import { useSettings } from '@/context/SettingsContext';
-import { showDynamicToast } from '@/context/ToastContext';
 import {
-  clearListeningStory,
-  detectLocalNowPlaying,
   fetchHomeListeningStories,
   LISTENING_STORIES_UPDATED_EVENT,
-  openNotificationAccessSettings,
-  publishListeningStory,
   type ListeningStoryItem,
 } from '@/services/listeningStory.service';
 import { AppEvents } from '@/services/storage';
-
-const SOURCE_APPS = [
-  'Player Local',
-  'Spotify',
-  'YouTube Music',
-  'Apple Music',
-  'Deezer',
-];
 
 function formatStoryAge(iso: string): string {
   const ts = new Date(iso).getTime();
@@ -117,19 +99,12 @@ function MusicEqualizerBars({ color }: { color: string }) {
 }
 
 export function ListeningStoriesBar() {
-  const { colors, isDark } = useAppTheme();
+  const { colors } = useAppTheme();
   const { user, profile } = useAuth();
-  const { settings, updateSetting, tr, triggerHaptic } = useSettings();
+  const { tr, triggerHaptic } = useSettings();
 
   const [stories, setStories] = useState<ListeningStoryItem[]>([]);
   const [viewerStory, setViewerStory] = useState<ListeningStoryItem | null>(null);
-  const [composerOpen, setComposerOpen] = useState(false);
-
-  const [trackInput, setTrackInput] = useState(settings.nowPlayingTrack || '');
-  const [artistInput, setArtistInput] = useState(settings.nowPlayingArtist || '');
-  const [sourceApp, setSourceApp] = useState('Player Local');
-  const [saving, setSaving] = useState(false);
-  const [detecting, setDetecting] = useState(false);
 
   const loadStories = useCallback(async () => {
     if (!user?.id) {
@@ -154,124 +129,6 @@ export function ListeningStoriesBar() {
   const ownStory = stories.find((s) => s.isOwn) || null;
   const friendStories = stories.filter((s) => !s.isOwn);
 
-  const openComposer = () => {
-    triggerHaptic(10);
-    setTrackInput(ownStory?.trackTitle || settings.nowPlayingTrack || '');
-    setArtistInput(ownStory?.artistName || settings.nowPlayingArtist || '');
-    setSourceApp(ownStory?.sourceApp || 'Player Local');
-    setComposerOpen(true);
-  };
-
-  const handleDetectLocal = async () => {
-    triggerHaptic(10);
-    setDetecting(true);
-    try {
-      const res = await detectLocalNowPlaying();
-      if (res.needsPermission) {
-        showDynamicToast({
-          title: tr('Permissão necessária'),
-          subtitle: tr('Ative o Acesso às Notificações para o Musicpostr.'),
-          type: 'info',
-          durationMs: 3600,
-        });
-        await openNotificationAccessSettings();
-        return;
-      }
-      if (res.trackTitle) {
-        const detectedArtist = res.artistName || 'Artista';
-        const detectedApp = res.sourceApp || 'Streaming';
-        setTrackInput(res.trackTitle);
-        setArtistInput(detectedArtist);
-        setSourceApp(detectedApp);
-
-        if (user?.id) {
-          await updateSetting('nowPlayingTrack', res.trackTitle);
-          await updateSetting('nowPlayingArtist', detectedArtist);
-          await publishListeningStory({
-            userId: user.id,
-            trackTitle: res.trackTitle,
-            artistName: detectedArtist,
-            albumTitle: res.albumTitle,
-            sourceApp: detectedApp,
-          });
-          setComposerOpen(false);
-        }
-
-        showDynamicToast({
-          title: tr('Music Story atualizado!'),
-          subtitle: `${res.trackTitle}${detectedArtist ? ` • ${detectedArtist}` : ''}`,
-          type: 'success',
-        });
-      } else {
-        showDynamicToast({
-          title: tr('Detecção automática'),
-          subtitle: res.reason || tr('Nenhuma música detectada no momento.'),
-          type: 'info',
-          durationMs: 3600,
-        });
-      }
-    } finally {
-      setDetecting(false);
-    }
-  };
-
-  const handlePublish = async () => {
-    if (!user?.id) return;
-    if (!trackInput.trim() || !artistInput.trim()) {
-      showDynamicToast({
-        title: tr('Preencha música e artista'),
-        type: 'warning',
-      });
-      return;
-    }
-
-    setSaving(true);
-    try {
-      const res = await publishListeningStory({
-        userId: user.id,
-        trackTitle: trackInput.trim(),
-        artistName: artistInput.trim(),
-        sourceApp,
-      });
-      if (!res.success) {
-        showDynamicToast({
-          title: tr('Erro ao publicar Music Story'),
-          subtitle: res.error,
-          type: 'error',
-        });
-        return;
-      }
-
-      await updateSetting('nowPlayingTrack', trackInput.trim());
-      await updateSetting('nowPlayingArtist', artistInput.trim());
-      setComposerOpen(false);
-      await loadStories();
-      showDynamicToast({
-        title: tr('Music Story publicado!'),
-        subtitle: `${trackInput.trim()} • ${artistInput.trim()}`,
-        type: 'success',
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleClearOwnStory = async () => {
-    if (!user?.id) return;
-    setSaving(true);
-    try {
-      await clearListeningStory(user.id);
-      setComposerOpen(false);
-      await loadStories();
-      showDynamicToast({
-        title: tr('Music Story removido'),
-        type: 'info',
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
-
   if (!user) return null;
 
   return (
@@ -281,17 +138,16 @@ export function ListeningStoriesBar() {
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-        {/* Meu Story em cápsula */}
+        {/* Meu Music Story em cápsula (atualizado automaticamente ao ativar no MusicPro) */}
         <TouchableOpacity
           onPress={() => {
+            triggerHaptic(8);
             if (ownStory) {
-              triggerHaptic(8);
               setViewerStory(ownStory);
             } else {
-              openComposer();
+              router.push('/musicpro' as any);
             }
           }}
-          onLongPress={openComposer}
           activeOpacity={0.84}
           style={[
             styles.storyCapsule,
@@ -348,7 +204,7 @@ export function ListeningStoriesBar() {
               style={[styles.capsuleUserName, { color: colors.foreground }]}
               numberOfLines={1}
             >
-              {ownStory ? profile?.full_name || tr('Você') : tr('Seu Music Story')}
+              {ownStory ? profile?.full_name || tr('Você') : tr('Music Story')}
             </Text>
             <Text
               style={[styles.capsuleTrackLine, { color: colors.mutedForeground }]}
@@ -356,22 +212,11 @@ export function ListeningStoriesBar() {
             >
               {ownStory
                 ? `${ownStory.trackTitle} • ${ownStory.artistName}`
-                : tr('Compartilhar o que está ouvindo')}
+                : tr('Compartilhe com a galera')}
             </Text>
           </View>
 
-          {ownStory ? (
-            <MusicEqualizerBars color={colors.primary} />
-          ) : (
-            <View
-              style={[
-                styles.capsulePlusBtn,
-                { backgroundColor: `${colors.primary}1F` },
-              ]}
-            >
-              <Plus size={14} color={colors.primary} strokeWidth={2.6} />
-            </View>
-          )}
+          {ownStory && <MusicEqualizerBars color={colors.primary} />}
         </TouchableOpacity>
 
         {/* Stories dos Amigos em cápsula */}
@@ -541,7 +386,7 @@ export function ListeningStoriesBar() {
                     <TouchableOpacity
                       onPress={() => {
                         setViewerStory(null);
-                        openComposer();
+                        router.push('/musicpro' as any);
                       }}
                       activeOpacity={0.82}
                       style={[
@@ -550,7 +395,7 @@ export function ListeningStoriesBar() {
                       ]}
                     >
                       <Text style={styles.primaryBtnText}>
-                        {tr('Atualizar o que estou ouvindo')}
+                        {tr('Gerenciar no MusicPro')}
                       </Text>
                     </TouchableOpacity>
                   ) : (
@@ -574,174 +419,6 @@ export function ListeningStoriesBar() {
                   )}
                 </View>
               </>
-            )}
-          </Pressable>
-        </Pressable>
-      </Modal>
-
-      {/* Modal Publicar / Atualizar Story */}
-      <Modal
-        visible={composerOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setComposerOpen(false)}
-      >
-        <Pressable
-          style={styles.modalBackdrop}
-          onPress={() => setComposerOpen(false)}
-        >
-          <Pressable
-            style={[
-              styles.composerCard,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-              },
-            ]}
-            onPress={() => {}}
-          >
-            <View style={styles.composerHeader}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Headphones size={18} color={colors.primary} />
-                <Text style={[styles.composerTitle, { color: colors.foreground }]}>
-                  {tr('O que você está ouvindo?')}
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => setComposerOpen(false)}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <X size={18} color={colors.mutedForeground} />
-              </TouchableOpacity>
-            </View>
-
-            <TouchableOpacity
-              onPress={() => void handleDetectLocal()}
-              disabled={detecting}
-              activeOpacity={0.8}
-              style={[
-                styles.detectBtn,
-                {
-                  backgroundColor: isDark
-                    ? 'rgba(139, 92, 246, 0.16)'
-                    : 'rgba(124, 58, 237, 0.10)',
-                  borderColor: `${colors.primary}45`,
-                },
-              ]}
-            >
-              {detecting ? (
-                <ActivityIndicator size="small" color={colors.primary} />
-              ) : (
-                <Radio size={15} color={colors.primary} />
-              )}
-              <Text style={[styles.detectBtnText, { color: colors.primary }]}>
-                {tr('Detectar música tocando no aparelho')}
-              </Text>
-            </TouchableOpacity>
-
-            <TextInput
-              value={trackInput}
-              onChangeText={setTrackInput}
-              placeholder={tr('Nome da música')}
-              placeholderTextColor={colors.mutedForeground}
-              style={[
-                styles.input,
-                {
-                  backgroundColor: colors.secondary,
-                  borderColor: colors.border,
-                  color: colors.foreground,
-                },
-              ]}
-            />
-
-            <TextInput
-              value={artistInput}
-              onChangeText={setArtistInput}
-              placeholder={tr('Artista')}
-              placeholderTextColor={colors.mutedForeground}
-              style={[
-                styles.input,
-                {
-                  backgroundColor: colors.secondary,
-                  borderColor: colors.border,
-                  color: colors.foreground,
-                },
-              ]}
-            />
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.sourcesRow}
-            >
-              {SOURCE_APPS.map((app) => {
-                const active = sourceApp === app;
-                return (
-                  <TouchableOpacity
-                    key={app}
-                    onPress={() => setSourceApp(app)}
-                    style={[
-                      styles.sourceChip,
-                      {
-                        backgroundColor: active
-                          ? `${colors.primary}20`
-                          : colors.secondary,
-                        borderColor: active ? colors.primary : colors.border,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 11.5,
-                        fontWeight: active ? '800' : '600',
-                        color: active ? colors.primary : colors.mutedForeground,
-                      }}
-                    >
-                      {app}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-
-            <TouchableOpacity
-              onPress={() => void handlePublish()}
-              disabled={saving}
-              activeOpacity={0.85}
-              style={[
-                styles.primaryBtn,
-                { backgroundColor: colors.primary, opacity: saving ? 0.7 : 1 },
-              ]}
-            >
-              {saving ? (
-                <ActivityIndicator size="small" color="#ffffff" />
-              ) : (
-                <Text style={styles.primaryBtnText}>
-                  {tr('Publicar no Music Story')}
-                </Text>
-              )}
-            </TouchableOpacity>
-
-            {ownStory && (
-              <TouchableOpacity
-                onPress={() => void handleClearOwnStory()}
-                disabled={saving}
-                activeOpacity={0.8}
-                style={[
-                  styles.deleteBtn,
-                  {
-                    backgroundColor: `${colors.destructive}14`,
-                    borderColor: `${colors.destructive}40`,
-                  },
-                ]}
-              >
-                <Trash2 size={14} color={colors.destructive} />
-                <Text
-                  style={[styles.deleteBtnText, { color: colors.destructive }]}
-                >
-                  {tr('Remover Music Story atual')}
-                </Text>
-              </TouchableOpacity>
             )}
           </Pressable>
         </Pressable>

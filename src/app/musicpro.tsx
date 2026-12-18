@@ -12,12 +12,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Crown,
   Headphones,
   Layers,
   Lock,
+  Music,
   Palette,
   Radio,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Trophy,
@@ -68,6 +72,7 @@ export default function MusicproScreen() {
 
   const isPro = Boolean(settings.isPro || isProfileProActive(profile));
   const [detectingTrack, setDetectingTrack] = useState(false);
+  const [showMusicStoryGuide, setShowMusicStoryGuide] = useState(false);
 
   const handleTogglePro = async () => {
     triggerHaptic(20);
@@ -290,9 +295,14 @@ export default function MusicproScreen() {
           ]}
         >
           <View style={styles.perkRow}>
-            <View style={[styles.iconBadge, { backgroundColor: 'rgba(251, 191, 36, 0.14)' }]}>
-              <Sparkles size={17} color="#f59e0b" />
-            </View>
+            <LinearGradient
+              colors={['#f59e0b', '#f97316']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.iconBadge}
+            >
+              <Sparkles size={16} color="#ffffff" />
+            </LinearGradient>
             <View style={{ flex: 1 }}>
               <Text style={[styles.rowTitle, { color: colors.foreground }]}>
                 {tr('Superfã ilimitado')}
@@ -311,9 +321,14 @@ export default function MusicproScreen() {
           <View style={[styles.divider, { backgroundColor: colors.border }]} />
 
           <View style={styles.perkRow}>
-            <View style={[styles.iconBadge, { backgroundColor: 'rgba(16, 185, 129, 0.14)' }]}>
-              <Layers size={17} color="#10b981" />
-            </View>
+            <LinearGradient
+              colors={['#10b981', '#06b6d4']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.iconBadge}
+            >
+              <Layers size={16} color="#ffffff" />
+            </LinearGradient>
             <View style={{ flex: 1 }}>
               <Text style={[styles.rowTitle, { color: colors.foreground }]}>
                 {tr('Listas ilimitadas')}
@@ -332,9 +347,14 @@ export default function MusicproScreen() {
           <View style={[styles.divider, { backgroundColor: colors.border }]} />
 
           <View style={styles.perkRow}>
-            <View style={[styles.iconBadge, { backgroundColor: 'rgba(234, 179, 8, 0.16)' }]}>
-              <Trophy size={17} color="#eab308" />
-            </View>
+            <LinearGradient
+              colors={['#eab308', '#f59e0b']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.iconBadge}
+            >
+              <Trophy size={16} color="#ffffff" />
+            </LinearGradient>
             <View style={{ flex: 1 }}>
               <Text style={[styles.rowTitle, { color: colors.foreground }]}>
                 {tr('Alertas de prêmios dos Superfãs')}
@@ -364,9 +384,14 @@ export default function MusicproScreen() {
           ]}
         >
           <View style={styles.sectionHeader}>
-            <View style={[styles.iconBadge, { backgroundColor: 'rgba(168, 85, 247, 0.14)' }]}>
-              <Palette size={17} color="#a855f7" />
-            </View>
+            <LinearGradient
+              colors={['#a855f7', '#6366f1']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.iconBadge}
+            >
+              <Palette size={16} color="#ffffff" />
+            </LinearGradient>
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
               {tr('Cor do aplicativo')}
             </Text>
@@ -414,9 +439,14 @@ export default function MusicproScreen() {
           ]}
         >
           <View style={styles.sectionHeader}>
-            <View style={[styles.iconBadge, { backgroundColor: 'rgba(16, 185, 129, 0.14)' }]}>
-              <Radio size={17} color="#10b981" />
-            </View>
+            <LinearGradient
+              colors={['#10b981', '#0ea5e9']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.iconBadge}
+            >
+              <Radio size={16} color="#ffffff" />
+            </LinearGradient>
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
               {tr('Controle de atividade')}
             </Text>
@@ -455,7 +485,7 @@ export default function MusicproScreen() {
           </View>
         </View>
 
-        {/* 3. Mostrar música que está ouvindo */}
+        {/* 3. Music Story (detecção automática em tempo real) */}
         <View
           style={[
             styles.card,
@@ -463,12 +493,44 @@ export default function MusicproScreen() {
           ]}
         >
           <View style={styles.sectionHeader}>
-            <View style={[styles.iconBadge, { backgroundColor: 'rgba(14, 165, 233, 0.14)' }]}>
-              <Headphones size={17} color="#0ea5e9" />
+            <LinearGradient
+              colors={['#8b5cf6', '#ec4899']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.iconBadge}
+            >
+              <Headphones size={16} color="#ffffff" />
+            </LinearGradient>
+            <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+              <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+                {tr('Music Story')}
+              </Text>
+              {Boolean(settings.showNowPlaying && isPro) && (
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    paddingHorizontal: 7,
+                    paddingVertical: 2,
+                    borderRadius: 999,
+                    backgroundColor: 'rgba(16, 185, 129, 0.16)',
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: 3,
+                      backgroundColor: '#10b981',
+                    }}
+                  />
+                  <Text style={{ fontSize: 10, fontWeight: '800', color: '#10b981' }}>
+                    {tr('Ao vivo')}
+                  </Text>
+                </View>
+              )}
             </View>
-            <Text style={[styles.sectionTitle, { color: colors.foreground, flex: 1 }]}>
-              {tr('Ouvindo agora')}
-            </Text>
             <Switch
               value={Boolean(settings.showNowPlaying) && isPro}
               onValueChange={(val) => void handleToggleNowPlaying(val)}
@@ -477,27 +539,154 @@ export default function MusicproScreen() {
             />
           </View>
 
-          <Text style={[styles.rowSub, { color: colors.mutedForeground }]}>
+          <Text style={[styles.rowSub, { color: colors.mutedForeground, lineHeight: 19 }]}>
             {tr(
-              'Detecta automaticamente apenas músicas tocando em apps de streaming (Spotify, YouTube Music, Apple Music, Deezer, etc.) — nunca áudios ou gravações locais.'
+              'Compartilhe em tempo real o que você está ouvindo na tela inicial e no seu perfil. Sempre que você trocar de música no seu streaming, o Music Story atualiza sozinho.'
             )}
           </Text>
 
+          {/* Preview ao vivo da faixa detectada */}
           {Boolean(settings.showNowPlaying && settings.nowPlayingTrack && isPro) && (
-            <View
+            <LinearGradient
+              colors={
+                isDark
+                  ? ['rgba(139, 92, 246, 0.16)', 'rgba(236, 72, 153, 0.10)']
+                  : ['rgba(124, 58, 237, 0.10)', 'rgba(236, 72, 153, 0.06)']
+              }
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
               style={[
                 styles.nowPlayingPreview,
-                { backgroundColor: colors.secondary, borderColor: colors.border },
+                { borderColor: `${colors.primary}45` },
               ]}
             >
-              <Headphones size={14} color={colors.primary} />
-              <Text
-                style={{ fontSize: 12.5, fontWeight: '700', color: colors.foreground, flex: 1 }}
-                numberOfLines={1}
-              >
-                {settings.nowPlayingTrack}
-                {settings.nowPlayingArtist ? ` • ${settings.nowPlayingArtist}` : ''}
+              <Music size={15} color={colors.primary} />
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{ fontSize: 10.5, fontWeight: '700', color: colors.primary }}
+                  numberOfLines={1}
+                >
+                  {tr('Tocando agora no seu Music Story')}
+                </Text>
+                <Text
+                  style={{ fontSize: 13, fontWeight: '800', color: colors.foreground }}
+                  numberOfLines={1}
+                >
+                  {settings.nowPlayingTrack}
+                  {settings.nowPlayingArtist ? ` • ${settings.nowPlayingArtist}` : ''}
+                </Text>
+              </View>
+            </LinearGradient>
+          )}
+
+          {/* Guia interativo expansível: Como ativar e como funciona */}
+          <TouchableOpacity
+            onPress={() => {
+              triggerHaptic(6);
+              setShowMusicStoryGuide((prev) => !prev);
+            }}
+            activeOpacity={0.8}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingHorizontal: 12,
+              paddingVertical: 10,
+              borderRadius: 12,
+              backgroundColor: colors.secondary,
+              borderWidth: 1,
+              borderColor: colors.border,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Sparkles size={14} color={colors.primary} />
+              <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.foreground }}>
+                {tr('Como ativar e como funciona')}
               </Text>
+            </View>
+            {showMusicStoryGuide ? (
+              <ChevronUp size={16} color={colors.mutedForeground} />
+            ) : (
+              <ChevronDown size={16} color={colors.mutedForeground} />
+            )}
+          </TouchableOpacity>
+
+          {showMusicStoryGuide && (
+            <View
+              style={{
+                gap: 10,
+                padding: 12,
+                borderRadius: 12,
+                backgroundColor: colors.secondary,
+                borderWidth: 1,
+                borderColor: colors.border,
+              }}
+            >
+              {[
+                {
+                  step: '1',
+                  title: tr('Ative a chave do Music Story'),
+                  desc: tr(
+                    'Ligue o botão no topo deste card para habilitar a detecção automática em tempo real.'
+                  ),
+                },
+                {
+                  step: '2',
+                  title: tr('Autorize o Acesso às Notificações'),
+                  desc: tr(
+                    'No Android, permita o Musicpostr ler apenas players de streaming (Spotify, YouTube Music, Apple Music, Deezer, Tidal, etc.) — nunca áudios pessoais ou gravações.'
+                  ),
+                },
+                {
+                  step: '3',
+                  title: tr('Dê play e deixe com a gente'),
+                  desc: tr(
+                    'Cada faixa tocada aparece e atualiza sozinha no seu Music Story e no perfil. Se seu perfil for privado, apenas seus amigos podem ver.'
+                  ),
+                },
+              ].map((item) => (
+                <View key={item.step} style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
+                  <View
+                    style={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: 11,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: `${colors.primary}22`,
+                      marginTop: 1,
+                    }}
+                  >
+                    <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.primary }}>
+                      {item.step}
+                    </Text>
+                  </View>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.foreground }}>
+                      {item.title}
+                    </Text>
+                    <Text style={{ fontSize: 11.5, color: colors.mutedForeground, lineHeight: 16 }}>
+                      {item.desc}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                  paddingTop: 6,
+                  borderTopWidth: StyleSheet.hairlineWidth,
+                  borderTopColor: colors.border,
+                }}
+              >
+                <ShieldCheck size={13} color="#10b981" />
+                <Text style={{ fontSize: 11, color: colors.mutedForeground, flex: 1 }}>
+                  {tr('Privacidade garantida: áudios locais e mensagens são sempre ignorados.')}
+                </Text>
+              </View>
             </View>
           )}
 
@@ -522,7 +711,7 @@ export default function MusicproScreen() {
               <Radio size={15} color="#ffffff" />
             )}
             <Text style={styles.saveSmallBtnText}>
-              {tr('Detectar música agora')}
+              {tr('Sincronizar música agora')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -535,9 +724,14 @@ export default function MusicproScreen() {
           ]}
         >
           <View style={styles.sectionHeader}>
-            <View style={[styles.iconBadge, { backgroundColor: 'rgba(244, 63, 94, 0.14)' }]}>
-              <Smartphone size={17} color="#f43f5e" />
-            </View>
+            <LinearGradient
+              colors={['#f43f5e', '#fb923c']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.iconBadge}
+            >
+              <Smartphone size={16} color="#ffffff" />
+            </LinearGradient>
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
               {tr('Ícone do aplicativo')}
             </Text>

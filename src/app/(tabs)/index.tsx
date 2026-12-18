@@ -29,6 +29,7 @@ import {
 import { AppEvents } from '@/services/storage';
 import { router, useFocusEffect } from 'expo-router';
 import { Disc, Sparkles, Star, X } from 'lucide-react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -507,17 +508,14 @@ export default function HomeScreen() {
               ]}
             >
               <View style={styles.headerRow}>
-                <View
-                  style={[
-                    styles.iconBox,
-                    {
-                      backgroundColor: `${colors.primary}18`,
-                      borderColor: `${colors.primary}35`,
-                    },
-                  ]}
+                <LinearGradient
+                  colors={['#8b5cf6', '#ec4899']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.iconBox}
                 >
-                  <Sparkles size={22} color={colors.primary} />
-                </View>
+                  <Sparkles size={20} color="#ffffff" />
+                </LinearGradient>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.pageTitle, { color: colors.foreground }]}>
                     {t('home.welcomeTitle')}
@@ -643,10 +641,15 @@ const styles = StyleSheet.create({
     paddingBottom: 110,
   },
   headerBox: {
-    padding: 14,
-    borderRadius: 18,
+    padding: 16,
+    borderRadius: 20,
     borderWidth: 1,
     marginBottom: 14,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    elevation: 2,
   },
   headerBoxSocial: {
     marginHorizontal: 14,

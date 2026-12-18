@@ -106,10 +106,11 @@ export default function AlbumCommunityScreen() {
     }>();
 
   const { colors, isDark } = useAppTheme();
-  const { t, tr } = useSettings();
+  const { t, tr, triggerHaptic } = useSettings();
   const { user, profile: authProfile } = useAuth();
   const insets = useSafeAreaInsets();
   const inputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const [sortMode, setSortMode] = useState<'recent' | 'active'>('recent');
 
   const [album, setAlbum] = useState<CatalogAlbum | null>(() =>
     paramTitle
@@ -501,12 +502,16 @@ export default function AlbumCommunityScreen() {
       }
     }
 
-    // Mais recentes primeiro no topo para discussão ativa
-    return [...roots].reverse().map((root) => ({
+    // Ordenação interativa: mais recentes ou com mais respostas
+    const groups = [...roots].reverse().map((root) => ({
       root,
       replies: repliesMap.get(root.id) || [],
     }));
-  }, [comments]);
+    if (sortMode === 'active') {
+      return [...groups].sort((a, b) => b.replies.length - a.replies.length);
+    }
+    return groups;
+  }, [comments, sortMode]);
 
   const communityScore = album?.communityRating || 0;
   const communityTotalReviews = album?.totalReviews || 0;
@@ -558,7 +563,7 @@ export default function AlbumCommunityScreen() {
                 style={isReply ? styles.replyAvatar : styles.commentAvatar}
                 fallbackType="artist"
               />
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <View style={styles.authorTitleRow}>
                   <Text
                     style={[styles.authorName, { color: colors.foreground }]}
@@ -567,18 +572,18 @@ export default function AlbumCommunityScreen() {
                     {c.authorName}
                   </Text>
                   <Text
-                    style={[styles.authorHandle, { color: colors.primary }]}
+                    style={[styles.authorHandle, { color: colors.mutedForeground }]}
                     numberOfLines={1}
                   >
                     @{c.authorUsername}
                   </Text>
                 </View>
-                <Text style={[styles.commentTime, { color: colors.mutedForeground }]}>
-                  {c.timeAgo}
-                  {c.isEdited ? ` ${tr('• editado')}` : ''}
-                </Text>
               </View>
             </TouchableOpacity>
+            <Text style={[styles.commentTime, { color: colors.mutedForeground }]}>
+              {c.timeAgo}
+              {c.isEdited ? ` • ${tr('editado')}` : ''}
+            </Text>
           </View>
 
           <TranslatableUserText
@@ -593,11 +598,17 @@ export default function AlbumCommunityScreen() {
 
           <View style={styles.commentActionsRow}>
             <TouchableOpacity
-              onPress={() => handleStartReply(c)}
-              style={styles.commentActionBtn}
+              onPress={() => {
+                triggerHaptic(6);
+                handleStartReply(c);
+              }}
+              style={[
+                styles.commentActionBtn,
+                { backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)' },
+              ]}
               activeOpacity={0.75}
             >
-              <CornerDownRight size={12} color={colors.mutedForeground} />
+              <CornerDownRight size={11} color={colors.mutedForeground} />
               <Text style={[styles.commentActionText, { color: colors.mutedForeground }]}>
                 {tr('Responder')}
               </Text>
@@ -606,11 +617,17 @@ export default function AlbumCommunityScreen() {
             {isMine && (
               <>
                 <TouchableOpacity
-                  onPress={() => handleStartEdit(c)}
-                  style={styles.commentActionBtn}
+                  onPress={() => {
+                    triggerHaptic(6);
+                    handleStartEdit(c);
+                  }}
+                  style={[
+                    styles.commentActionBtn,
+                    { backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)' },
+                  ]}
                   activeOpacity={0.75}
                 >
-                  <Pencil size={12} color={colors.mutedForeground} />
+                  <Pencil size={11} color={colors.mutedForeground} />
                   <Text
                     style={[styles.commentActionText, { color: colors.mutedForeground }]}
                   >
@@ -619,16 +636,22 @@ export default function AlbumCommunityScreen() {
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  onPress={() => handleDelete(c.id)}
+                  onPress={() => {
+                    triggerHaptic(8);
+                    handleDelete(c.id);
+                  }}
                   disabled={deletingCommentId === c.id}
-                  style={styles.commentActionBtn}
+                  style={[
+                    styles.commentActionBtn,
+                    { backgroundColor: `${colors.destructive}12` },
+                  ]}
                   activeOpacity={0.75}
                 >
                   {deletingCommentId === c.id ? (
                     <ActivityIndicator size="small" color={colors.destructive} />
                   ) : (
                     <>
-                      <Trash2 size={12} color={colors.destructive} />
+                      <Trash2 size={11} color={colors.destructive} />
                       <Text
                         style={[styles.commentActionText, { color: colors.destructive }]}
                       >
@@ -652,6 +675,7 @@ export default function AlbumCommunityScreen() {
       handleStartReply,
       handleStartEdit,
       handleDelete,
+      triggerHaptic,
       tr,
     ]
   );
@@ -825,8 +849,15 @@ export default function AlbumCommunityScreen() {
         </View>
       </View>
 
-      {/* Card Nota da Comunidade */}
-      <View
+      {/* Card Nota da Comunidade (minimalista e clicável para avaliar) */}
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={() => {
+          triggerHaptic(6);
+          if (album?.id || albumId) {
+            router.push(`/album/${album?.id || albumId}` as any);
+          }
+        }}
         style={[
           styles.communityScoreCard,
           { backgroundColor: colors.card, borderColor: colors.border },
@@ -836,35 +867,83 @@ export default function AlbumCommunityScreen() {
           style={[
             styles.communityScoreCircle,
             {
-              backgroundColor: colors.secondary,
+              backgroundColor: `${communityScoreColor}14`,
               borderColor: communityScoreColor,
             },
           ]}
         >
-          <Text style={[styles.communityScoreText, { color: colors.foreground }]}>
+          <Text style={[styles.communityScoreText, { color: communityScoreColor }]}>
             {communityTotalReviews > 0 ? formatRating(communityScore) : '—'}
           </Text>
         </View>
         <View style={{ flex: 1, gap: 2 }}>
           <Text style={[styles.communityScoreLabel, { color: colors.foreground }]}>
-            {tr('NOTA DA COMUNIDADE')}
+            {tr('Nota da comunidade')}
           </Text>
           <Text style={[styles.communityScoreSub, { color: colors.mutedForeground }]}>
             {communityTotalReviews > 0
               ? tr(`Baseada em ${communityTotalReviews} ${
                   communityTotalReviews === 1 ? 'avaliação' : 'avaliações'
-                } da comunidade`)
-              : tr('Este álbum ainda não recebeu avaliações da comunidade')}
+                }`)
+              : tr('Seja o primeiro a avaliar este álbum')}
           </Text>
         </View>
-      </View>
+        <View
+          style={{
+            paddingHorizontal: 10,
+            paddingVertical: 6,
+            borderRadius: 999,
+            backgroundColor: `${colors.primary}16`,
+          }}
+        >
+          <Text style={{ fontSize: 11, fontWeight: '800', color: colors.primary }}>
+            {tr('Avaliar')}
+          </Text>
+        </View>
+      </TouchableOpacity>
 
-      {/* Cabeçalho da Discussão */}
+      {/* Cabeçalho da Discussão + Filtro interativo */}
       <View style={styles.discussionHeadingRow}>
-        <MessageSquare size={15} color={colors.primary} />
-        <Text style={[styles.discussionHeading, { color: colors.foreground }]}>
-          {tr('Discussão da comunidade')}
-        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+          <MessageSquare size={14} color={colors.primary} />
+          <Text style={[styles.discussionHeading, { color: colors.foreground }]}>
+            {tr('Discussão')}
+          </Text>
+        </View>
+        <View
+          style={[
+            styles.sortPillsWrap,
+            { backgroundColor: colors.secondary, borderColor: colors.border },
+          ]}
+        >
+          {(['recent', 'active'] as const).map((mode) => {
+            const active = sortMode === mode;
+            return (
+              <TouchableOpacity
+                key={mode}
+                onPress={() => {
+                  triggerHaptic(6);
+                  setSortMode(mode);
+                }}
+                activeOpacity={0.8}
+                style={[
+                  styles.sortPill,
+                  active && { backgroundColor: colors.card },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 11,
+                    fontWeight: active ? '800' : '600',
+                    color: active ? colors.foreground : colors.mutedForeground,
+                  }}
+                >
+                  {mode === 'recent' ? tr('Recentes') : tr('Populares')}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
       </View>
     </View>
   );
@@ -1106,7 +1185,9 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 999,
-    backgroundColor: 'rgba(0, 0, 0, 0.52)',
+    backgroundColor: 'rgba(9, 9, 11, 0.56)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.18)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1114,10 +1195,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 11,
+    paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 999,
-    backgroundColor: 'rgba(0, 0, 0, 0.52)',
+    backgroundColor: 'rgba(9, 9, 11, 0.56)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.18)',
   },
   openAlbumPillText: {
     color: '#fff',
@@ -1205,8 +1288,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
-    height: 38,
-    borderRadius: 12,
+    height: 40,
+    borderRadius: 999,
     borderWidth: 1,
   },
   membershipBtnText: {
@@ -1215,30 +1298,29 @@ const styles = StyleSheet.create({
   },
   communityScoreCard: {
     marginHorizontal: 14,
-    marginBottom: 10,
-    padding: 12,
-    borderRadius: 16,
+    marginBottom: 12,
+    padding: 14,
+    borderRadius: 18,
     borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
   communityScoreCircle: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    borderWidth: 2.5,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
   communityScoreText: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: '900',
   },
   communityScoreLabel: {
-    fontSize: 11.5,
-    fontWeight: '900',
-    letterSpacing: 0.5,
+    fontSize: 13,
+    fontWeight: '800',
   },
   communityScoreSub: {
     fontSize: 11.5,
@@ -1247,38 +1329,52 @@ const styles = StyleSheet.create({
   discussionHeadingRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    justifyContent: 'space-between',
+    gap: 8,
     paddingHorizontal: 14,
-    paddingTop: 6,
-    paddingBottom: 10,
+    paddingTop: 4,
+    paddingBottom: 12,
   },
   discussionHeading: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '800',
   },
+  sortPillsWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+    gap: 2,
+  },
+  sortPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
   listContent: {
-    paddingBottom: 20,
+    paddingBottom: 24,
   },
   threadBlock: {
     paddingHorizontal: 14,
-    marginBottom: 10,
+    marginBottom: 12,
   },
   commentCard: {
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
-    padding: 12,
-    gap: 8,
+    padding: 14,
+    gap: 9,
   },
   replyCard: {
     borderRadius: 14,
     borderWidth: 1,
-    padding: 10,
-    gap: 6,
+    padding: 11,
+    gap: 7,
   },
   repliesContainer: {
-    marginLeft: 18,
+    marginLeft: 16,
     paddingLeft: 10,
-    borderLeftWidth: 2,
+    borderLeftWidth: 1.5,
     marginTop: 8,
     gap: 8,
   },
@@ -1286,6 +1382,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   commentAuthorRow: {
     flexDirection: 'row',
@@ -1294,13 +1391,13 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   commentAvatar: {
-    width: 34,
-    height: 34,
+    width: 32,
+    height: 32,
     borderRadius: 999,
   },
   replyAvatar: {
-    width: 26,
-    height: 26,
+    width: 24,
+    height: 24,
     borderRadius: 999,
   },
   authorTitleRow: {
@@ -1315,27 +1412,29 @@ const styles = StyleSheet.create({
   },
   authorHandle: {
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   commentTime: {
     fontSize: 10.5,
-    marginTop: 1,
+    fontWeight: '600',
   },
   commentContent: {
     fontSize: 13.5,
-    lineHeight: 19,
+    lineHeight: 20,
   },
   commentActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 8,
     marginTop: 2,
   },
   commentActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingVertical: 2,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
   },
   commentActionText: {
     fontSize: 11,
