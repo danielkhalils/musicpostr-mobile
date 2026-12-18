@@ -1,195 +1,394 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  View,
-  Text,
+  ActivityIndicator,
+  Dimensions,
   ScrollView,
+  StyleSheet,
+  Text,
   TextInput,
   TouchableOpacity,
-  Modal,
-  StyleSheet,
+  View,
 } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
-import { ListMusic, ArrowLeft, Plus, X } from 'lucide-react-native';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { safeGoBack } from '@/utils/navigation';
+import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
+import { Disc, ListMusic, Plus, X } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
-import { MobileHeader } from '@/components/MobileHeader';
+import { useSettings } from '@/context/SettingsContext';
+import { showDynamicToast } from '@/context/ToastContext';
+import { useAuth } from '@/context/AuthContext';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CoverImage } from '@/components/CoverImage';
+import { PageHeader } from '@/components/PageHeader';
+import { SmoothModal } from '@/components/SmoothModal';
 import {
-  type UserListRecord,
-  getUserLists,
-  addUserList,
+  notifyCatalogUpdated,
   subscribeAlbumsUpdated,
+  type UserListRecord,
 } from '@/services/musicBrainz.service';
+import { getUserListsFromSupabase } from '@/services/profile.service';
+import { supabase } from '@/services/supabase';
+
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const GRID_PADDING = 14;
+const GRID_GAP = 12;
+const CARD_WIDTH = Math.floor((SCREEN_WIDTH - GRID_PADDING * 2 - GRID_GAP) / 2);
+
+function ListCoverCollage({
+  albums,
+  isDefault,
+  albumCountLabel,
+}: {
+  albums?: { id: string; title: string; artist?: string; cover: string }[];
+  isDefault?: boolean;
+  albumCountLabel: string;
+}) {
+  const { colors } = useAppTheme();
+  const { tr } = useSettings();
+  const listAlbums = albums || [];
+
+  return (
+    <View
+      style={[
+        styles.coverBox,
+        {
+          backgroundColor: isDefault ? `${colors.primary}18` : colors.secondary,
+          borderColor: colors.border,
+        },
+      ]}
+    >
+      {listAlbums.length >= 4 ? (
+        <View style={styles.collageGrid}>
+          {listAlbums.slice(0, 4).map((album, idx) => (
+            <View key={`${album.id}-${idx}`} style={styles.collageCell}>
+              <CoverImage
+                uri={album.cover}
+                albumTitle={album.title}
+                albumArtist={album.artist}
+                style={styles.collageCellImg}
+                fallbackType="album"
+                quality="medium"
+              />
+            </View>
+          ))}
+        </View>
+      ) : listAlbums.length >= 1 ? (
+        <CoverImage
+          uri={listAlbums[0].cover}
+          albumTitle={listAlbums[0].title}
+          albumArtist={listAlbums[0].artist}
+          style={styles.singleCoverImg}
+          fallbackType="album"
+          quality="medium"
+        />
+      ) : (
+        <View style={styles.emptyCoverCenter}>
+          <ListMusic
+            size={36}
+            color={isDefault ? colors.primary : colors.mutedForeground}
+          />
+        </View>
+      )}
+
+      {/* Badge Padrão no topo esquerdo */}
+      {isDefault && (
+        <View
+          style={[
+            styles.coverTopBadge,
+            { backgroundColor: 'rgba(9, 9, 11, 0.78)' },
+          ]}
+        >
+          <Text style={styles.coverTopBadgeText}>{tr('Padrão')}</Text>
+        </View>
+      )}
+
+      {/* Contagem de álbuns no canto inferior direito */}
+      <View style={styles.coverCountPill}>
+        <Disc size={10} color="#ffffff" />
+        <Text style={styles.coverCountText}>{albumCountLabel}</Text>
+      </View>
+    </View>
+  );
+}
 
 export default function ListsScreen() {
   const { username } = useLocalSearchParams<{ username?: string }>();
   const isVisiting = Boolean(username);
   const { colors } = useAppTheme();
+  const { settings, t, tr } = useSettings();
+  const { user } = useAuth();
+  const insets = useSafeAreaInsets();
 
-  const [lists, setLists] = useState<UserListRecord[]>(() => getUserLists());
+  const [lists, setLists] = useState<UserListRecord[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newDesc, setNewDesc] = useState('');
+  const [isSavingList, setIsSavingList] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [visibleCount, setVisibleCount] = useState(INFINITE_PAGE_SIZE);
+
+  const loadLists = useCallback(async () => {
+    try {
+      if (isVisiting && username) {
+        const data = await getUserListsFromSupabase({ username });
+        setLists(data);
+      } else if (user) {
+        const data = await getUserListsFromSupabase({ userId: user.id });
+        setLists(data);
+      } else {
+        setLists([]);
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  }, [isVisiting, username, user]);
 
   useEffect(() => {
     const unsubscribe = subscribeAlbumsUpdated(() => {
-      setLists(getUserLists());
+      void loadLists();
     });
     return unsubscribe;
-  }, []);
+  }, [loadLists]);
 
-  const handleCreateList = () => {
-    if (!newTitle.trim()) return;
-    const updated = addUserList(newTitle, newDesc);
-    setLists(updated);
-    setNewTitle('');
-    setNewDesc('');
-    setIsModalOpen(false);
+  useFocusEffect(
+    useCallback(() => {
+      void loadLists();
+    }, [loadLists])
+  );
+
+  const totalAlbumsCount = useMemo(
+    () => lists.reduce((acc, item) => acc + (item.count || 0), 0),
+    [lists]
+  );
+
+  const handleCreateList = async () => {
+    if (!newTitle.trim() || !user || isSavingList) return;
+    if (!settings.isPro && lists.length >= 3) {
+      setIsModalOpen(false);
+      showDynamicToast({
+        title: tr('Limite de 3 listas atingido'),
+        subtitle: tr('Assine o Musicpro para criar listas ilimitadas.'),
+        type: 'premium',
+      });
+      router.push('/musicpro' as any);
+      return;
+    }
+    setIsSavingList(true);
+    try {
+      const { data, error } = await supabase
+        .from('user_lists')
+        .insert({
+          user_id: user.id,
+          title: newTitle.trim(),
+          description: newDesc.trim() || 'Nova coleção musical.',
+          items_count: 0,
+          is_default: false,
+          created_label: 'Agora mesmo',
+        })
+        .select('*')
+        .single();
+
+      if (!error && data) {
+        setLists((prev) => [
+          {
+            id: String(data.id),
+            title: data.title,
+            count: data.items_count || 0,
+            description: data.description || '',
+            createdAt: data.created_label || 'Agora mesmo',
+            isDefault: Boolean(data.is_default),
+            albums: [],
+          },
+          ...prev,
+        ]);
+        notifyCatalogUpdated();
+        showDynamicToast({
+          title: tr('Lista criada'),
+          subtitle: data.title,
+          type: 'success',
+        });
+      }
+      setNewTitle('');
+      setNewDesc('');
+      setIsModalOpen(false);
+    } finally {
+      setIsSavingList(false);
+    }
   };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <MobileHeader />
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={styles.container}
+        contentContainerStyle={[
+          styles.container,
+          { paddingTop: Math.max(insets.top, 16) },
+        ]}
         showsVerticalScrollIndicator={false}
+        scrollEventThrottle={32}
+        onScroll={(e) => {
+          if (visibleCount < lists.length && isNearScrollBottom(e)) {
+            setVisibleCount((prev) =>
+              Math.min(lists.length, prev + INFINITE_PAGE_SIZE)
+            );
+          }
+        }}
       >
-        <TouchableOpacity
-          style={styles.backBtn}
-          onPress={() => router.back()}
-        >
-          <ArrowLeft size={15} color={colors.mutedForeground} />
-          <Text
-            style={{
-              fontSize: 12,
-              fontWeight: '700',
-              color: colors.mutedForeground,
-            }}
-          >
-            Voltar ao Perfil
-          </Text>
-        </TouchableOpacity>
-
-        <View style={styles.headerRow}>
-          <View style={{ flex: 1, gap: 4 }}>
-            <View
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}
-            >
-              <ListMusic size={24} color={colors.emerald} />
-              <Text style={[styles.pageTitle, { color: colors.foreground }]}>
-                {isVisiting ? `Listas de @${username}` : 'Minhas Listas'}
-              </Text>
-            </View>
-            <Text
-              style={[styles.pageSubtitle, { color: colors.mutedForeground }]}
-            >
-              Coletâneas temáticas de álbuns organizadas.
-            </Text>
-          </View>
-
-          {!isVisiting && (
-            <TouchableOpacity
-              onPress={() => setIsModalOpen(true)}
-              style={[
-                styles.newBtn,
-                { backgroundColor: colors.primary },
-              ]}
-            >
-              <Plus size={15} color="#fff" />
-              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>
-                Nova Lista
-              </Text>
-            </TouchableOpacity>
-          )}
-        </View>
-
-        <View style={{ gap: 12 }}>
-          {lists.map((list) => (
-            <TouchableOpacity
-              key={list.id}
-              style={[
-                styles.listCard,
-                { backgroundColor: colors.card, borderColor: colors.border },
-              ]}
-              onPress={() => router.push('/(tabs)/reviews')}
-              activeOpacity={0.85}
-            >
-              <View style={styles.cardTopRow}>
-                <Text
-                  style={[styles.listTitle, { color: colors.foreground }]}
-                  numberOfLines={1}
-                >
-                  {list.title}
-                </Text>
-                <View
-                  style={[
-                    styles.countBadge,
-                    {
-                      backgroundColor: colors.secondary,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      fontWeight: '700',
-                      color: colors.mutedForeground,
-                    }}
-                  >
-                    {list.count} álbuns
-                  </Text>
-                </View>
-              </View>
-
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: colors.mutedForeground,
-                  lineHeight: 18,
-                }}
+        <PageHeader
+          title={isVisiting ? t('lists.userTitle', { username: String(username || '') }) : t('lists.title')}
+          subtitle={t('lists.subtitle')}
+          onBack={() => safeGoBack('/(tabs)/profile')}
+          backLabel={t('settings.backToProfile')}
+          rightAction={
+            !isVisiting ? (
+              <TouchableOpacity
+                onPress={() => setIsModalOpen(true)}
+                style={[styles.newBtn, { backgroundColor: colors.primary }]}
+                activeOpacity={0.85}
               >
-                {list.description}
-              </Text>
-
-              <View
-                style={[
-                  styles.cardFooter,
-                  { borderTopColor: colors.border },
-                ]}
-              >
-                <Text
-                  style={{ fontSize: 11, color: colors.mutedForeground }}
-                >
-                  {list.createdAt}
+                <Plus size={15} color="#fff" />
+                <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>
+                  {tr('Nova Lista')}
                 </Text>
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: '800',
-                    color: colors.primary,
-                  }}
-                >
-                  Ver lista →
-                </Text>
-              </View>
-            </TouchableOpacity>
-          ))}
-        </View>
-      </ScrollView>
+              </TouchableOpacity>
+            ) : undefined
+          }
+        />
 
-      <Modal
-        visible={isModalOpen}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setIsModalOpen(false)}
-      >
-        <View style={styles.modalBackdrop}>
+        {/* Barra de resumo */}
+        {!isLoading && lists.length > 0 && (
           <View
             style={[
-              styles.modalCard,
+              styles.summaryBar,
               { backgroundColor: colors.card, borderColor: colors.border },
             ]}
           >
+            <View style={styles.summaryItem}>
+              <ListMusic size={14} color={colors.primary} />
+              <Text style={[styles.summaryText, { color: colors.foreground }]}>
+                {lists.length} {lists.length === 1 ? tr('Lista').toLowerCase() : t('profile.lists').toLowerCase()}
+              </Text>
+            </View>
+            <View
+              style={[styles.summaryDivider, { backgroundColor: colors.border }]}
+            />
+            <View style={styles.summaryItem}>
+              <Disc size={14} color={colors.emerald} />
+              <Text style={[styles.summaryText, { color: colors.foreground }]}>
+                {totalAlbumsCount}{' '}
+                {totalAlbumsCount === 1 ? tr('álbum salvo') : tr('álbuns salvos')}
+              </Text>
+            </View>
+          </View>
+        )}
+
+        {isLoading && lists.length === 0 ? (
+          <View style={styles.loadingBox}>
+            <ActivityIndicator size="large" color={colors.primary} />
+          </View>
+        ) : lists.length === 0 ? (
+          <View
+            style={[
+              styles.emptyStateBox,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <View
+              style={[
+                styles.emptyIconCircle,
+                { backgroundColor: `${colors.primary}18` },
+              ]}
+            >
+              <ListMusic size={28} color={colors.primary} />
+            </View>
+            <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
+              {tr('Nenhuma lista criada ainda')}
+            </Text>
+            <Text style={[styles.emptySubtitle, { color: colors.mutedForeground }]}>
+              {tr('Organize seus álbuns favoritos em coleções personalizadas por humor, ano ou estilo.')}
+            </Text>
+            {!isVisiting && (
+              <TouchableOpacity
+                onPress={() => setIsModalOpen(true)}
+                style={[styles.emptyCtaBtn, { backgroundColor: colors.primary }]}
+                activeOpacity={0.85}
+              >
+                <Plus size={15} color="#fff" />
+                <Text style={{ color: '#fff', fontSize: 12.5, fontWeight: '800' }}>
+                  {tr('Criar minha primeira lista')}
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        ) : (
+          <View style={styles.squareGrid}>
+            {lists.slice(0, visibleCount).map((list) => {
+              const isDefaultList =
+                list.id === 'want-to-listen' || Boolean(list.isDefault);
+              const albumLabel =
+                list.count === 1 ? tr('1 álbum') : tr(`${list.count} álbuns`);
+
+              return (
+                <TouchableOpacity
+                  key={list.id}
+                  style={[
+                    styles.squareCard,
+                    {
+                      width: CARD_WIDTH,
+                      backgroundColor: colors.card,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                  onPress={() => router.push(`/list/${list.id}` as any)}
+                  activeOpacity={0.85}
+                >
+                  {/* Capa quadrada em colagem (4 primeiros) ou 1º álbum */}
+                  <ListCoverCollage
+                    albums={list.albums}
+                    isDefault={isDefaultList}
+                    albumCountLabel={albumLabel}
+                  />
+
+                  {/* Informações compactas abaixo da capa */}
+                  <View style={styles.squareCardBody}>
+                    <Text
+                      style={[styles.listTitle, { color: colors.foreground }]}
+                      numberOfLines={1}
+                    >
+                      {list.title}
+                    </Text>
+
+                    {Boolean(list.description) && (
+                      <Text
+                        style={[
+                          styles.listDesc,
+                          { color: colors.mutedForeground },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {list.description}
+                      </Text>
+                    )}
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+      </ScrollView>
+
+      <SmoothModal
+        visible={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        variant="dialog"
+        avoidKeyboard
+      >
+        <View
+          style={[
+            styles.modalCard,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
             <View style={styles.modalHeader}>
               <Text
                 style={{
@@ -198,7 +397,7 @@ export default function ListsScreen() {
                   color: colors.foreground,
                 }}
               >
-                Criar Nova Lista
+                {tr('Criar Nova Lista')}
               </Text>
               <TouchableOpacity onPress={() => setIsModalOpen(false)}>
                 <X size={20} color={colors.mutedForeground} />
@@ -206,7 +405,7 @@ export default function ListsScreen() {
             </View>
 
             <TextInput
-              placeholder="Título da lista (ex: Melhores de 2026)"
+              placeholder={tr('Título da lista (ex: Melhores de 2026)')}
               placeholderTextColor={colors.mutedForeground}
               value={newTitle}
               onChangeText={setNewTitle}
@@ -222,7 +421,7 @@ export default function ListsScreen() {
 
             <TextInput
               multiline
-              placeholder="Descrição da coletânea..."
+              placeholder={tr('Descrição da coletânea...')}
               placeholderTextColor={colors.mutedForeground}
               value={newDesc}
               onChangeText={setNewDesc}
@@ -238,46 +437,31 @@ export default function ListsScreen() {
 
             <TouchableOpacity
               onPress={handleCreateList}
+              disabled={!newTitle.trim() || isSavingList}
               style={[
                 styles.createBtn,
-                { backgroundColor: colors.primary },
+                {
+                  backgroundColor: colors.primary,
+                  opacity: !newTitle.trim() || isSavingList ? 0.7 : 1,
+                },
               ]}
             >
+              {isSavingList && <ActivityIndicator size="small" color="#fff" />}
               <Text style={{ color: '#fff', fontSize: 13, fontWeight: '800' }}>
-                Salvar Lista
+                {isSavingList ? t('common.saving') : tr('Salvar Lista')}
               </Text>
             </TouchableOpacity>
           </View>
-        </View>
-      </Modal>
+      </SmoothModal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    padding: 14,
-    paddingBottom: 36,
+    padding: GRID_PADDING,
+    paddingBottom: 42,
     gap: 14,
-  },
-  backBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  pageTitle: {
-    fontSize: 22,
-    fontWeight: '900',
-  },
-  pageSubtitle: {
-    fontSize: 12,
-    lineHeight: 17,
   },
   newBtn: {
     flexDirection: 'row',
@@ -287,36 +471,150 @@ const styles = StyleSheet.create({
     height: 36,
     borderRadius: 12,
   },
-  listCard: {
+  summaryBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    gap: 16,
+  },
+  summaryItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  summaryText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  summaryDivider: {
+    width: 1,
+    height: 16,
+  },
+  loadingBox: {
+    flex: 1,
+    minHeight: 380,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyStateBox: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 28,
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 8,
+  },
+  emptyIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyTitle: {
+    fontSize: 15.5,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  emptySubtitle: {
+    fontSize: 12.5,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  emptyCtaBtn: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 18,
+    height: 40,
+    borderRadius: 999,
+  },
+  squareGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: GRID_GAP,
+  },
+  squareCard: {
     borderRadius: 18,
     borderWidth: 1,
-    padding: 14,
-    gap: 8,
+    overflow: 'hidden',
   },
-  cardTopRow: {
+  coverBox: {
+    width: '100%',
+    aspectRatio: 1,
+    overflow: 'hidden',
+    position: 'relative',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  collageGrid: {
+    width: '100%',
+    height: '100%',
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
+    flexWrap: 'wrap',
   },
-  listTitle: {
+  collageCell: {
+    width: '50%',
+    height: '50%',
+  },
+  collageCellImg: {
+    width: '100%',
+    height: '100%',
+  },
+  singleCoverImg: {
+    width: '100%',
+    height: '100%',
+  },
+  emptyCoverCenter: {
     flex: 1,
-    fontSize: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  coverTopBadge: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+  },
+  coverTopBadgeText: {
+    color: '#ffffff',
+    fontSize: 9.5,
     fontWeight: '800',
   },
-  countBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  cardFooter: {
+  coverCountPill: {
+    position: 'absolute',
+    right: 8,
+    bottom: 8,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    borderTopWidth: 1,
-    paddingTop: 10,
-    marginTop: 4,
+    gap: 4,
+    backgroundColor: 'rgba(9, 9, 11, 0.78)',
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    borderRadius: 999,
+  },
+  coverCountText: {
+    color: '#ffffff',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  squareCardBody: {
+    padding: 10,
+    gap: 3,
+  },
+  listTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  listDesc: {
+    fontSize: 11,
+    lineHeight: 15,
   },
   modalBackdrop: {
     flex: 1,
@@ -338,24 +636,26 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   input: {
-    height: 42,
+    height: 44,
     borderRadius: 12,
     borderWidth: 1,
     paddingHorizontal: 12,
-    fontSize: 13,
+    fontSize: 13.5,
   },
   textarea: {
     minHeight: 80,
     borderRadius: 12,
     borderWidth: 1,
     padding: 12,
-    fontSize: 13,
+    fontSize: 13.5,
     textAlignVertical: 'top',
   },
   createBtn: {
-    height: 42,
+    height: 44,
     borderRadius: 999,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
   },
 });

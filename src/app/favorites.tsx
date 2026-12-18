@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   ScrollView,
@@ -8,15 +9,17 @@ import {
   Dimensions,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Heart, Disc, ArrowLeft } from 'lucide-react-native';
+import { safeGoBack } from '@/utils/navigation';
+import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
+import { Disc } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
-import { MobileHeader } from '@/components/MobileHeader';
+import { useSettings } from '@/context/SettingsContext';
+import { useAuth } from '@/context/AuthContext';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PageHeader } from '@/components/PageHeader';
 import { CoverImage } from '@/components/CoverImage';
-import {
-  type FavoriteAlbumRecord,
-  getFavoriteAlbums,
-  subscribeAlbumsUpdated,
-} from '@/services/musicBrainz.service';
+import { type FavoriteAlbumRecord } from '@/services/musicBrainz.service';
+import { getUserFavoriteAlbums } from '@/services/profile.service';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const CARD_WIDTH = (SCREEN_WIDTH - 42) / 2;
@@ -25,70 +28,74 @@ export default function FavoritesScreen() {
   const { username } = useLocalSearchParams<{ username?: string }>();
   const isVisiting = Boolean(username);
   const { colors } = useAppTheme();
+  const { t, tr } = useSettings();
+  const { user } = useAuth();
+  const insets = useSafeAreaInsets();
 
-  const [favorites, setFavorites] = useState<FavoriteAlbumRecord[]>(() =>
-    getFavoriteAlbums()
-  );
+  const [favorites, setFavorites] = useState<FavoriteAlbumRecord[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [visibleCount, setVisibleCount] = useState(INFINITE_PAGE_SIZE);
 
   useEffect(() => {
-    const unsubscribe = subscribeAlbumsUpdated(() => {
-      setFavorites(getFavoriteAlbums());
-    });
-    return unsubscribe;
-  }, []);
+    let active = true;
+    const load = async () => {
+      try {
+        if (isVisiting && username) {
+          const data = await getUserFavoriteAlbums({ username });
+          if (active) setFavorites(data);
+        } else if (user) {
+          const data = await getUserFavoriteAlbums({ userId: user.id });
+          if (active) setFavorites(data);
+        } else {
+          setFavorites([]);
+        }
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    };
+    load();
+    return () => {
+      active = false;
+    };
+  }, [isVisiting, username, user]);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <MobileHeader />
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={styles.container}
+        contentContainerStyle={[
+          styles.container,
+          { paddingTop: Math.max(insets.top, 16) },
+        ]}
         showsVerticalScrollIndicator={false}
+        scrollEventThrottle={32}
+        onScroll={(e) => {
+          if (visibleCount < favorites.length && isNearScrollBottom(e)) {
+            setVisibleCount((prev) => Math.min(favorites.length, prev + INFINITE_PAGE_SIZE));
+          }
+        }}
       >
-        <TouchableOpacity
-          style={styles.backBtn}
-          onPress={() => router.back()}
-        >
-          <ArrowLeft size={15} color={colors.mutedForeground} />
-          <Text
-            style={{
-              fontSize: 12,
-              fontWeight: '700',
-              color: colors.mutedForeground,
-            }}
-          >
-            Voltar ao Perfil
-          </Text>
-        </TouchableOpacity>
+        <PageHeader
+          title={isVisiting ? `${t('favorites.title')} (@${username})` : t('favorites.title')}
+          subtitle={t('favorites.subtitle')}
+          onBack={() => safeGoBack('/(tabs)/profile')}
+          backLabel={t('settings.backToProfile')}
+        />
 
-        <View style={styles.headerBlock}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Heart size={24} color={colors.rose} fill={colors.rose} />
-            <Text style={[styles.pageTitle, { color: colors.foreground }]}>
-              {isVisiting
-                ? `Favoritos de @${username}`
-                : 'Meus Álbuns Favoritos'}
-            </Text>
+        {isLoading && favorites.length === 0 ? (
+          <View style={{ flex: 1, minHeight: 420, alignItems: 'center', justifyContent: 'center' }}>
+            <ActivityIndicator size="large" color={colors.primary} />
           </View>
-          <Text
-            style={[styles.pageSubtitle, { color: colors.mutedForeground }]}
-          >
-            {isVisiting
-              ? `Discos prediletos selecionados por @${username}.`
-              : 'Sua seleção definitiva de discos prediletos.'}
-          </Text>
-        </View>
-
-        {favorites.length === 0 ? (
+        ) : favorites.length === 0 ? (
           <View style={styles.emptyBox}>
             <Disc size={44} color={colors.mutedForeground} />
             <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-              Nenhum álbum favoritado ainda.
+              {tr('Nenhum álbum favoritado ainda.')}
             </Text>
           </View>
         ) : (
           <View style={styles.grid}>
-            {favorites.map((album) => (
+            {favorites.slice(0, visibleCount).map((album) => (
               <TouchableOpacity
                 key={album.id}
                 style={[
@@ -105,13 +112,11 @@ export default function FavoritesScreen() {
                 <CoverImage uri={album.cover} style={styles.cover} />
                 <Text
                   style={[styles.title, { color: colors.foreground }]}
-                  numberOfLines={1}
                 >
                   {album.title}
                 </Text>
                 <Text
                   style={{ fontSize: 11, color: colors.mutedForeground }}
-                  numberOfLines={1}
                 >
                   {album.artist}
                 </Text>

@@ -1,70 +1,151 @@
-import React, { useState, useEffect } from 'react';
-import {
-  View,
-  Text,
-  ScrollView,
-  TextInput,
-  TouchableOpacity,
-  Share,
-  StyleSheet,
-} from 'react-native';
-import { router } from 'expo-router';
-import {
-  Star,
-  Heart,
-  MessageSquare,
-  Send,
-  Disc,
-  Sparkles,
-  Award,
-  UserCheck,
-  Share2,
-  Bookmark,
-  ChevronRight,
-  Clock,
-  X,
-} from 'lucide-react-native';
+import { FeedPostCard } from '@/components/FeedPostCard';
+import { ListeningStoriesBar } from '@/components/ListeningStoriesBar';
+import { FeedCommentsModal, FeedShareModal } from '@/components/FeedPostModals';
+import { MobileHeader } from '@/components/MobileHeader';
+import { ScreenLoader } from '@/components/ScreenLoader';
+import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
+import { useTabBarScroll } from '@/hooks/use-tab-bar-scroll';
+import { useHeaderVisibility } from '@/context/HeaderVisibilityContext';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
+import { showDynamicToast } from '@/context/ToastContext';
+import { getProfileByUsername } from '@/services/profile.service';
+import { extractProfilePrivacy } from '@/utils/moderation';
+import { INFINITE_PAGE_SIZE } from '@/utils/pagination';
+import { useAuth } from '@/context/AuthContext';
 import {
-  type FeedPostItem,
-  getCommunityFeedPosts,
-  saveCommunityFeedPosts,
-  getUserProfile,
-  subscribeAlbumsUpdated,
   consumeTimelineIntroOnce,
+  type FeedPostItem,
+  subscribeAlbumsUpdated,
 } from '@/services/musicBrainz.service';
-import { CoverImage } from '@/components/CoverImage';
+import {
+  getFeedPostsFromSupabase,
+  ensureFeedPostInSupabase,
+  toggleFeedPostLikeInSupabase,
+  addFeedPostCommentInSupabase,
+  updateFeedPostCommentInSupabase,
+  deleteFeedPostCommentInSupabase,
+} from '@/services/catalog.service';
+import { AppEvents } from '@/services/storage';
+import { router, useFocusEffect } from 'expo-router';
+import { Disc, Sparkles, Star, X } from 'lucide-react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Alert,
+  FlatList,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  Platform,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 
 export default function HomeScreen() {
-  const { colors, isDark } = useAppTheme();
+  const { colors } = useAppTheme();
+  const { t, tr, triggerHaptic } = useSettings();
+  const { user, profile: authProfile } = useAuth();
+  const { setIsHeaderVisible } = useHeaderVisibility();
+  const { mode: cardMode } = useActivityCardMode();
+  const isSocialMode = cardMode === 'social';
+  const lastScrollY = useRef(0);
+  const feedListRef = useRef<FlatList<FeedPostItem>>(null);
+  const handleTabBarScroll = useTabBarScroll();
 
-  const [feedItems, setFeedItems] = useState<FeedPostItem[]>(() =>
-    getCommunityFeedPosts()
-  );
-  const [userProfile, setUserProfile] = useState(() => getUserProfile());
+  useEffect(() => {
+    return AppEvents.on('musicpostr:tab-scroll-top:index', () => {
+      setIsHeaderVisible(true);
+      feedListRef.current?.scrollToOffset({ offset: 0, animated: true });
+    });
+  }, [setIsHeaderVisible]);
+
+  const [feedItems, setFeedItems] = useState<FeedPostItem[]>([]);
+  const [visibleCount, setVisibleCount] = useState<number>(INFINITE_PAGE_SIZE);
+  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
   const [showTimelineIntro, setShowTimelineIntro] = useState<boolean>(() =>
     consumeTimelineIntroOnce()
   );
-  const [commentInputs, setCommentInputs] = useState<{ [key: string]: string }>(
-    {}
+  const [refreshing, setRefreshing] = useState(false);
+  const [activeCommentPostId, setActiveCommentPostId] = useState<string | null>(null);
+  const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
+  const [sharePostItem, setSharePostItem] = useState<FeedPostItem | null>(null);
+
+  const activeCommentPost = useMemo(
+    () => feedItems.find((item) => item.id === activeCommentPostId) ?? null,
+    [feedItems, activeCommentPostId]
   );
-  const [activeCommentSection, setActiveCommentSection] = useState<{
-    [key: string]: boolean;
-  }>({});
-  const [bookmarkedPosts, setBookmarkedPosts] = useState<{
-    [key: string]: boolean;
-  }>({});
+
+  const feedLoadingRef = useRef(false);
+  const lastFeedFetchAtRef = useRef(0);
+  const feedDirtyRef = useRef(true);
+
+  const loadFeed = useCallback(async (force = false) => {
+    if (!user?.id) {
+      setFeedItems([]);
+      setIsInitialLoading(false);
+      return;
+    }
+    if (feedLoadingRef.current) return;
+    const now = Date.now();
+    if (!force && !feedDirtyRef.current && now - lastFeedFetchAtRef.current < 15_000) {
+      return;
+    }
+    feedLoadingRef.current = true;
+    feedDirtyRef.current = false;
+    try {
+      const posts = await getFeedPostsFromSupabase(user.id);
+      lastFeedFetchAtRef.current = Date.now();
+      setFeedItems(posts);
+    } finally {
+      feedLoadingRef.current = false;
+      setIsInitialLoading(false);
+    }
+  }, [user?.id]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      setVisibleCount(INFINITE_PAGE_SIZE);
+      await loadFeed(true);
+    } catch {
+      // ignore
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadFeed]);
+
+  const handleLoadMore = useCallback(() => {
+    setVisibleCount((prev) =>
+      prev < feedItems.length
+        ? Math.min(feedItems.length, prev + INFINITE_PAGE_SIZE)
+        : prev
+    );
+  }, [feedItems.length]);
+
+  const displayedFeedItems = useMemo(
+    () => feedItems.slice(0, visibleCount),
+    [feedItems, visibleCount]
+  );
 
   useEffect(() => {
     const unsubscribe = subscribeAlbumsUpdated(() => {
-      setFeedItems(getCommunityFeedPosts());
-      setUserProfile(getUserProfile());
+      feedDirtyRef.current = true;
+      void loadFeed(true);
       if (consumeTimelineIntroOnce()) {
         setShowTimelineIntro(true);
       }
     });
     return unsubscribe;
-  }, []);
+  }, [loadFeed]);
+
+  // Carrega no primeiro foco e revalida apenas se passou >15s ou houve atualização
+  useFocusEffect(
+    useCallback(() => {
+      void loadFeed(false);
+    }, [loadFeed])
+  );
 
   useEffect(() => {
     if (!showTimelineIntro) return;
@@ -74,793 +155,480 @@ export default function HomeScreen() {
     return () => clearTimeout(timer);
   }, [showTimelineIntro]);
 
-  const handleToggleLike = (id: string) => {
-    setFeedItems((prev) => {
-      const next = prev.map((item) => {
-        if (item.id === id) {
-          return {
-            ...item,
-            isLiked: !item.isLiked,
-            likesCount: item.isLiked
-              ? item.likesCount - 1
-              : item.likesCount + 1,
-          };
-        }
-        return item;
-      });
-      saveCommunityFeedPosts(next);
-      return next;
-    });
-  };
+  useEffect(() => {
+    return () => {
+      setIsHeaderVisible(true);
+    };
+  }, [setIsHeaderVisible]);
 
-  const handleToggleBookmark = (id: string) => {
-    setBookmarkedPosts((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
+  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    handleTabBarScroll(event);
+    const currentScrollY = event.nativeEvent.contentOffset.y;
+    const diff = currentScrollY - lastScrollY.current;
 
-  const handleSharePost = async (item: FeedPostItem) => {
-    try {
-      const actionDesc =
-        item.activityType === 'follow_idol'
-          ? `passou a seguir ${item.albumTitle}`
-          : item.activityType === 'favorite'
-            ? `favoritou o álbum "${item.albumTitle}" de ${item.artistName}`
-            : `avaliou "${item.albumTitle}" de ${item.artistName} com nota ${item.rating}/10`;
-
-      await Share.share({
-        title: `Publicação de ${item.friendName} no Musicpostr`,
-        message: `${item.friendName} (@${item.friendUsername}) ${actionDesc} no Musicpostr:\n"${item.comment}"`,
-      });
-    } catch {
-      // ignore
+    if (currentScrollY <= 25) {
+      setIsHeaderVisible(true);
+    } else if (diff > 20 && currentScrollY > 70) {
+      setIsHeaderVisible(false);
+    } else if (diff < -15) {
+      setIsHeaderVisible(true);
     }
+
+    lastScrollY.current = currentScrollY;
   };
 
-  const handleToggleCommentSection = (id: string) => {
-    setActiveCommentSection((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
+  const handleToggleLike = useCallback(
+    async (id: string) => {
+      const target = feedItems.find((item) => item.id === id);
+      if (!target) return;
+      if (
+        user &&
+        target.userId &&
+        target.userId === user.id
+      ) {
+        return;
+      }
+      triggerHaptic(12);
+      const prevLiked = target.isLiked;
 
-  const handleAddComment = (id: string) => {
-    const text = commentInputs[id]?.trim();
-    if (!text) return;
-
-    const profile = getUserProfile();
-
-    setFeedItems((prev) => {
-      const next = prev.map((item) => {
-        if (item.id === id) {
-          const newComment = {
-            id: Date.now().toString(),
-            author: profile.name,
-            avatar: profile.avatarUrl,
-            text,
-            time: 'Agora mesmo',
-          };
-          return {
-            ...item,
-            comments: [...item.comments, newComment],
-          };
-        }
-        return item;
-      });
-      saveCommunityFeedPosts(next);
-      return next;
-    });
-
-    setCommentInputs((prev) => ({ ...prev, [id]: '' }));
-    setActiveCommentSection((prev) => ({ ...prev, [id]: true }));
-  };
-
-  const getActivityActionText = (item: FeedPostItem) => {
-    const type = item.activityType || 'review';
-    if (type === 'favorite') return 'favoritou um álbum';
-    if (type === 'follow_idol') return 'seguiu um novo ídolo';
-    return 'publicou uma avaliação';
-  };
-
-  const renderActivityBadge = (item: FeedPostItem) => {
-    const type = item.activityType || 'review';
-    if (type === 'favorite') {
-      return (
-        <View
-          style={[
-            styles.activityTypeBadge,
-            {
-              backgroundColor: `${colors.rose}16`,
-              borderColor: `${colors.rose}38`,
-            },
-          ]}
-        >
-          <Heart size={11} color={colors.rose} fill={colors.rose} />
-          <Text
-            style={[
-              styles.activityTypeBadgeText,
-              { color: colors.rose },
-            ]}
-          >
-            Favoritado
-          </Text>
-        </View>
+      setFeedItems((prev) =>
+        prev.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                isLiked: !prevLiked,
+                likesCount: Math.max(0, prevLiked ? item.likesCount - 1 : item.likesCount + 1),
+              }
+            : item
+        )
       );
-    }
 
-    if (type === 'follow_idol') {
-      return (
-        <View
-          style={[
-            styles.activityTypeBadge,
-            {
-              backgroundColor: '#a855f716',
-              borderColor: '#a855f738',
-            },
-          ]}
-        >
-          <UserCheck size={11} color="#a855f7" />
-          <Text
-            style={[
-              styles.activityTypeBadgeText,
-              { color: '#a855f7' },
-            ]}
-          >
-            Novo Ídolo
-          </Text>
-        </View>
-      );
-    }
-
-    return (
-      <View
-        style={[
-          styles.activityTypeBadge,
-          {
-            backgroundColor: `${colors.primary}16`,
-            borderColor: `${colors.primary}38`,
-          },
-        ]}
-      >
-        <Star size={11} color={colors.primary} fill={colors.primary} />
-        <Text
-          style={[
-            styles.activityTypeBadgeText,
-            { color: colors.primary },
-          ]}
-        >
-          Review
-        </Text>
-      </View>
-    );
-  };
-
-  const renderStarRatingBar = (rating: number) => {
-    const filledStars = Math.round(rating / 2);
-    return (
-      <View style={styles.starsInlineRow}>
-        {[1, 2, 3, 4, 5].map((starIdx) => {
-          const isFilled = starIdx <= filledStars;
-          return (
-            <Star
-              key={starIdx}
-              size={11}
-              color={isFilled ? colors.amber : colors.mutedForeground}
-              fill={isFilled ? colors.amber : 'transparent'}
-            />
+      if (user) {
+        const realPostId = await ensureFeedPostInSupabase(target);
+        if (!realPostId) return;
+        if (realPostId !== id) {
+          setFeedItems((prev) =>
+            prev.map((item) => (item.id === id ? { ...item, id: realPostId } : item))
           );
-        })}
+          setActiveCommentPostId((prev) => (prev === id ? realPostId : prev));
+        }
+        await toggleFeedPostLikeInSupabase(realPostId, user.id, prevLiked);
+      }
+    },
+    [feedItems, user, triggerHaptic]
+  );
+
+  const handleSharePost = useCallback((item: FeedPostItem) => {
+    setSharePostItem(item);
+  }, []);
+
+  const handleOpenComments = useCallback((id: string) => {
+    setActiveCommentPostId(id);
+  }, []);
+
+  const handleAddComment = async (
+    id: string,
+    commentText: string,
+    parentCommentId?: string
+  ): Promise<boolean> => {
+    const text = commentText.trim();
+    if (!text) return false;
+    if (!user) {
+      setActiveCommentPostId(null);
+      router.push('/login' as any);
+      return false;
+    }
+
+    const target = feedItems.find((item) => item.id === id);
+    if (!target) return false;
+
+    // Respeita configuração de privacidade de quem pode comentar nas reviews do autor
+    if (
+      target.friendUsername &&
+      target.friendUsername.toLowerCase() !== (authProfile?.username || '').toLowerCase()
+    ) {
+      const authorProfile = await getProfileByUsername(target.friendUsername);
+      if (authorProfile) {
+        const privacy = extractProfilePrivacy(authorProfile.socials);
+        if (privacy.whoCanComment === 'nobody') {
+          Alert.alert(t('settings.hub.privacy.title'), t('privacy.commentsRestricted'));
+          return false;
+        }
+      }
+    }
+
+    const realPostId = await ensureFeedPostInSupabase(target);
+    if (!realPostId) return false;
+
+    const authorName = authProfile?.full_name || authProfile?.username || 'Usuário';
+    const authorAvatar = authProfile?.avatar_url || '';
+
+    const created = await addFeedPostCommentInSupabase({
+      postId: realPostId,
+      userId: user.id,
+      author: authorName,
+      avatar: authorAvatar,
+      text,
+      parentCommentId,
+    });
+
+    if (created) {
+      setFeedItems((prev) =>
+        prev.map((item) =>
+          item.id === id || item.id === realPostId
+            ? {
+                ...item,
+                id: realPostId,
+                comments: [...item.comments, created],
+              }
+            : item
+        )
+      );
+      if (realPostId !== id) {
+        setActiveCommentPostId((prev) => (prev === id ? realPostId : prev));
+      }
+      showDynamicToast({
+        title: parentCommentId
+          ? tr('Resposta publicada')
+          : tr('Comentário publicado'),
+        subtitle: target.albumTitle || target.artistName,
+        type: 'success',
+        imageUri: target.albumCover || undefined,
+      });
+      return true;
+    }
+    return false;
+  };
+
+  const handleEditComment = async (
+    postId: string,
+    commentId: string,
+    newText: string
+  ): Promise<boolean> => {
+    const trimmed = newText.trim();
+    if (!trimmed) return false;
+    const ok = await updateFeedPostCommentInSupabase(commentId, trimmed);
+    if (ok) {
+      setFeedItems((prev) =>
+        prev.map((item) =>
+          item.id === postId
+            ? {
+                ...item,
+                comments: item.comments.map((c) =>
+                  c.id === commentId
+                    ? { ...c, text: trimmed, isEdited: true }
+                    : c
+                ),
+              }
+            : item
+        )
+      );
+      showDynamicToast({
+        title: tr('Comentário editado'),
+        type: 'success',
+      });
+    }
+    return ok;
+  };
+
+  const executeDeleteComment = async (postId: string, commentId: string) => {
+    if (deletingCommentId) return;
+    setDeletingCommentId(commentId);
+    try {
+      const ok = await deleteFeedPostCommentInSupabase(commentId);
+      if (ok) {
+        setFeedItems((prev) =>
+          prev.map((item) =>
+            item.id === postId
+              ? {
+                  ...item,
+                  comments: item.comments.filter(
+                    (c) => c.id !== commentId && c.parentCommentId !== commentId
+                  ),
+                }
+              : item
+          )
+        );
+        showDynamicToast({
+          title: tr('Comentário excluído'),
+          type: 'info',
+        });
+      } else {
+        showDynamicToast({
+          title: tr('Erro ao excluir comentário'),
+          subtitle: tr('Não foi possível excluir este comentário. Tente novamente.'),
+          type: 'error',
+        });
+      }
+    } finally {
+      setDeletingCommentId(null);
+    }
+  };
+
+  const handleDeleteComment = (postId: string, commentId: string) => {
+    if (deletingCommentId) return;
+    const message = 'Tem certeza que deseja excluir este comentário?';
+    if (Platform.OS === 'web') {
+      const confirmed = typeof window !== 'undefined' && window.confirm(message);
+      if (confirmed) {
+        executeDeleteComment(postId, commentId);
+      }
+      return;
+    }
+
+    Alert.alert('Excluir comentário', message, [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Excluir',
+        style: 'destructive',
+        onPress: () => executeDeleteComment(postId, commentId),
+      },
+    ]);
+  };
+
+  const renderFeedItem = useCallback(
+    ({ item }: { item: FeedPostItem }) => {
+      const isArtistActivity =
+        item.activityType === 'follow_idol' ||
+        item.activityType === 'superfan';
+      const targetRoute = isArtistActivity
+        ? `/artist/${item.artistId || ''}`
+        : `/album/${item.albumId}`;
+      const authorRoute =
+        item.friendUsername === 'anabeat' ||
+        (authProfile?.username &&
+          item.friendUsername.toLowerCase() ===
+            authProfile.username.toLowerCase())
+          ? '/(tabs)/profile'
+          : `/user/${item.friendUsername}`;
+      const canShare = Boolean(
+        item.activityType !== 'follow_idol' &&
+          user &&
+          ((item.userId && item.userId === user.id) ||
+            (authProfile?.username &&
+              item.friendUsername.toLowerCase() ===
+                authProfile.username.toLowerCase()))
+      );
+
+      return (
+        <FeedPostCard
+          item={item}
+          cardMode={cardMode}
+          variant={isSocialMode ? 'flat' : 'card'}
+          isCommentsOpen={activeCommentPostId === item.id}
+          canShare={canShare}
+          onPressAuthor={() => router.push(authorRoute as any)}
+          onPressTarget={() => router.push(targetRoute as any)}
+          onToggleLike={() => handleToggleLike(item.id)}
+          onPressComment={() => handleOpenComments(item.id)}
+          onShare={() => handleSharePost(item)}
+        />
+      );
+    },
+    [
+      authProfile?.username,
+      user,
+      cardMode,
+      isSocialMode,
+      activeCommentPostId,
+      handleToggleLike,
+      handleOpenComments,
+      handleSharePost,
+    ]
+  );
+
+  const renderSeparator = useCallback(
+    () =>
+      isSocialMode ? (
+        <View style={[styles.feedDivider, { backgroundColor: colors.border }]} />
+      ) : (
+        <View style={{ height: 14 }} />
+      ),
+    [isSocialMode, colors.border]
+  );
+
+  const keyExtractor = useCallback((item: FeedPostItem) => item.id, []);
+
+  if (isInitialLoading && feedItems.length === 0) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.background }}>
+        <MobileHeader showNotificationsButton />
+        <ScreenLoader />
       </View>
     );
-  };
+  }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: colors.background }}
-      contentContainerStyle={styles.container}
-      showsVerticalScrollIndicator={false}
-    >
-      {/* Sessão "Timeline de Atividades" - exibida apenas uma vez quando o usuário se cadastra e depois some */}
-      {showTimelineIntro && (
-        <View
-          style={[
-            styles.headerBox,
-            {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
-            },
-          ]}
-        >
-          <View style={styles.headerRow}>
-            <View
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <MobileHeader showNotificationsButton />
+      <FlatList
+        ref={feedListRef}
+        data={displayedFeedItems}
+        keyExtractor={keyExtractor}
+        renderItem={renderFeedItem}
+        ItemSeparatorComponent={renderSeparator}
+        style={{ flex: 1 }}
+        contentContainerStyle={
+          isSocialMode ? styles.containerSocial : styles.container
+        }
+        showsVerticalScrollIndicator={false}
+        onScroll={handleScroll}
+        scrollEventThrottle={48}
+        onEndReached={handleLoadMore}
+        onEndReachedThreshold={0.6}
+        initialNumToRender={5}
+        maxToRenderPerBatch={4}
+        updateCellsBatchingPeriod={50}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS !== 'web'}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+            progressBackgroundColor={colors.card}
+          />
+        }
+        ListHeaderComponent={
+          <View>
+            <ListeningStoriesBar />
+            {showTimelineIntro ? (
+              <View
               style={[
-                styles.iconBox,
+                styles.headerBox,
+                isSocialMode && styles.headerBoxSocial,
                 {
-                  backgroundColor: `${colors.primary}18`,
-                  borderColor: `${colors.primary}35`,
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
                 },
               ]}
             >
-              <Sparkles size={22} color={colors.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.pageTitle, { color: colors.foreground }]}>
-                Timeline de Atividades
-              </Text>
-              <Text
-                style={[styles.pageSubtitle, { color: colors.mutedForeground }]}
-              >
-                Veja álbuns favoritados, notas compartilhadas por amigos e por
-                você, ídolos seguidos, curta e comente!
-              </Text>
-            </View>
-            <TouchableOpacity
-              onPress={() => setShowTimelineIntro(false)}
-              style={styles.dismissIntroBtn}
-              accessibilityLabel="Fechar boas-vindas"
-            >
-              <X size={16} color={colors.mutedForeground} />
-            </TouchableOpacity>
-          </View>
-        </View>
-      )}
-
-      {feedItems.length === 0 ? (
-        <View
-          style={[
-            styles.emptyBox,
-            { backgroundColor: colors.card, borderColor: colors.border },
-          ]}
-        >
-          <Disc size={44} color={colors.mutedForeground} />
-          <Text
-            style={{
-              fontSize: 13,
-              color: colors.mutedForeground,
-              textAlign: 'center',
-            }}
-          >
-            Nenhuma atividade encontrada. Avalie ou favorite álbuns para
-            movimentar sua timeline!
-          </Text>
-        </View>
-      ) : (
-        <View style={styles.feedList}>
-          {feedItems.map((item) => {
-            const isIdolActivity = item.activityType === 'follow_idol';
-            const isFavoriteActivity = item.activityType === 'favorite';
-            const isBookmarked = Boolean(bookmarkedPosts[item.id]);
-            const isCommentsOpen = Boolean(activeCommentSection[item.id]);
-            const targetRoute = isIdolActivity
-              ? `/artist/${item.artistId || ''}`
-              : `/album/${item.albumId}`;
-            const authorRoute =
-              item.friendUsername === 'anabeat'
-                ? '/(tabs)/profile'
-                : `/user/${item.friendUsername}`;
-
-            return (
-              <View
-                key={item.id}
-                style={[
-                  styles.postCard,
-                  {
-                    backgroundColor: colors.card,
-                    borderColor: colors.border,
-                    shadowOpacity: isDark ? 0.35 : 0.06,
-                  },
-                ]}
-              >
-                {/* 1. CABEÇALHO DO POST (Autor + Ação + Tempo + Badge) */}
-                <View style={styles.postHeader}>
-                  <TouchableOpacity
-                    style={styles.authorTouchArea}
-                    onPress={() => router.push(authorRoute as any)}
-                    activeOpacity={0.8}
-                  >
-                    <View
-                      style={[
-                        styles.avatarRing,
-                        { borderColor: `${colors.primary}55` },
-                      ]}
-                    >
-                      <CoverImage
-                        uri={item.friendAvatar}
-                        style={styles.authorAvatar}
-                        fallbackType="artist"
-                      />
-                    </View>
-
-                    <View style={styles.authorInfoCol}>
-                      <View style={styles.authorNameLine}>
-                        <Text
-                          style={[
-                            styles.authorName,
-                            { color: colors.foreground },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {item.friendName}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.authorHandle,
-                            { color: colors.primary },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          @{item.friendUsername}
-                        </Text>
-                      </View>
-
-                      <View style={styles.authorSubLine}>
-                        <Text
-                          style={[
-                            styles.authorActionLabel,
-                            { color: colors.mutedForeground },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {getActivityActionText(item)}
-                        </Text>
-                        <Text style={{ color: colors.mutedForeground, fontSize: 10 }}>
-                          •
-                        </Text>
-                        <View style={styles.timeLine}>
-                          <Clock size={10} color={colors.mutedForeground} />
-                          <Text
-                            style={[
-                              styles.timeText,
-                              { color: colors.mutedForeground },
-                            ]}
-                          >
-                            {item.timeAgo}
-                          </Text>
-                        </View>
-                      </View>
-                    </View>
-                  </TouchableOpacity>
-
-                  {renderActivityBadge(item)}
-                </View>
-
-                {/* 2. TEXTO / PUBLICAÇÃO DO USUÁRIO (Caption de Rede Social) */}
-                {Boolean(item.comment) && (
-                  <View style={styles.captionContainer}>
-                    <Text
-                      style={[
-                        styles.captionText,
-                        { color: colors.foreground },
-                      ]}
-                    >
-                      {item.comment}
-                    </Text>
-                  </View>
-                )}
-
-                {/* 3. CARD DE MÍDIA DESTACADO (Álbum Avaliado / Favoritado / Ídolo) */}
-                <TouchableOpacity
-                  style={[
-                    styles.mediaAttachmentCard,
-                    {
-                      backgroundColor: isDark
-                        ? 'rgba(39, 39, 42, 0.55)'
-                        : colors.secondary,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                  onPress={() => router.push(targetRoute as any)}
-                  activeOpacity={0.85}
-                >
-                  <View style={styles.mediaCoverWrapper}>
-                    <CoverImage
-                      uri={item.albumCover}
-                      style={[
-                        styles.mediaCover,
-                        isIdolActivity && { borderRadius: 999 },
-                      ]}
-                      fallbackType={isIdolActivity ? 'artist' : 'album'}
-                    />
-                  </View>
-
-                  <View style={styles.mediaDetailsCol}>
-                    <View style={styles.mediaTopMetaRow}>
-                      <View
-                        style={[
-                          styles.mediaTypeTag,
-                          {
-                            backgroundColor: isIdolActivity
-                              ? '#a855f720'
-                              : `${colors.primary}18`,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.mediaTypeTagText,
-                            {
-                              color: isIdolActivity
-                                ? '#a855f7'
-                                : colors.primary,
-                            },
-                          ]}
-                        >
-                          {isIdolActivity ? 'ARTISTA / ÍDOLO' : 'ÁLBUM MUSICAL'}
-                        </Text>
-                      </View>
-                    </View>
-
-                    <Text
-                      style={[
-                        styles.mediaTitle,
-                        { color: colors.foreground },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {item.albumTitle}
-                    </Text>
-
-                    <Text
-                      style={[
-                        styles.mediaSubtitle,
-                        { color: colors.mutedForeground },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {item.artistName}
-                    </Text>
-
-                    {/* Rodapé do Card de Mídia: Nota + Estrelas ou Status + Link */}
-                    <View style={styles.mediaBottomRow}>
-                      {isIdolActivity ? (
-                        <View style={styles.mediaStatusPill}>
-                          <Award size={13} color="#a855f7" />
-                          <Text
-                            style={{
-                              fontSize: 11.5,
-                              fontWeight: '800',
-                              color: '#a855f7',
-                            }}
-                          >
-                            Seguindo na Comunidade
-                          </Text>
-                        </View>
-                      ) : isFavoriteActivity ? (
-                        <View style={styles.mediaStatusPill}>
-                          <Heart
-                            size={12}
-                            color={colors.rose}
-                            fill={colors.rose}
-                          />
-                          <Text
-                            style={{
-                              fontSize: 11.5,
-                              fontWeight: '800',
-                              color: colors.rose,
-                            }}
-                          >
-                            Salvo nos Favoritos • ★ {item.rating.toFixed(1)}
-                          </Text>
-                        </View>
-                      ) : (
-                        <View style={styles.ratingScoreContainer}>
-                          <View
-                            style={[
-                              styles.scoreHighlightBadge,
-                              { backgroundColor: colors.primary },
-                            ]}
-                          >
-                            <Text style={styles.scoreHighlightNumber}>
-                              {item.rating.toFixed(1)}
-                            </Text>
-                            <Text style={styles.scoreHighlightMax}>/10</Text>
-                          </View>
-                          {renderStarRatingBar(item.rating)}
-                        </View>
-                      )}
-
-                      <View style={styles.mediaActionHint}>
-                        <Text
-                          style={{
-                            fontSize: 11,
-                            fontWeight: '700',
-                            color: colors.mutedForeground,
-                          }}
-                        >
-                          Ver
-                        </Text>
-                        <ChevronRight size={13} color={colors.mutedForeground} />
-                      </View>
-                    </View>
-                  </View>
-                </TouchableOpacity>
-
-                {/* 4. BARRA DE INTERAÇÃO DE REDE SOCIAL (Curtir, Comentar, Compartilhar, Salvar) */}
+              <View style={styles.headerRow}>
                 <View
                   style={[
-                    styles.socialActionBar,
-                    { borderTopColor: colors.border },
+                    styles.iconBox,
+                    {
+                      backgroundColor: `${colors.primary}18`,
+                      borderColor: `${colors.primary}35`,
+                    },
                   ]}
                 >
-                  <View style={styles.socialActionsLeft}>
-                    {/* Botão Curtir */}
-                    <TouchableOpacity
-                      style={[
-                        styles.socialActionPill,
-                        {
-                          backgroundColor: item.isLiked
-                            ? `${colors.rose}16`
-                            : colors.secondary,
-                          borderColor: item.isLiked
-                            ? `${colors.rose}40`
-                            : colors.border,
-                        },
-                      ]}
-                      onPress={() => handleToggleLike(item.id)}
-                      activeOpacity={0.8}
-                    >
-                      <Heart
-                        size={15}
-                        color={
-                          item.isLiked ? colors.rose : colors.mutedForeground
-                        }
-                        fill={item.isLiked ? colors.rose : 'transparent'}
-                      />
-                      <Text
-                        style={[
-                          styles.socialActionText,
-                          {
-                            color: item.isLiked
-                              ? colors.rose
-                              : colors.foreground,
-                          },
-                        ]}
-                      >
-                        {item.likesCount}
-                      </Text>
-                    </TouchableOpacity>
-
-                    {/* Botão Comentar */}
-                    <TouchableOpacity
-                      style={[
-                        styles.socialActionPill,
-                        {
-                          backgroundColor: isCommentsOpen
-                            ? `${colors.primary}16`
-                            : colors.secondary,
-                          borderColor: isCommentsOpen
-                            ? `${colors.primary}40`
-                            : colors.border,
-                        },
-                      ]}
-                      onPress={() => handleToggleCommentSection(item.id)}
-                      activeOpacity={0.8}
-                    >
-                      <MessageSquare
-                        size={15}
-                        color={
-                          isCommentsOpen
-                            ? colors.primary
-                            : colors.mutedForeground
-                        }
-                      />
-                      <Text
-                        style={[
-                          styles.socialActionText,
-                          {
-                            color: isCommentsOpen
-                              ? colors.primary
-                              : colors.foreground,
-                          },
-                        ]}
-                      >
-                        {item.comments.length}
-                      </Text>
-                    </TouchableOpacity>
-
-                    {/* Botão Compartilhar */}
-                    <TouchableOpacity
-                      style={[
-                        styles.socialActionPill,
-                        {
-                          backgroundColor: colors.secondary,
-                          borderColor: colors.border,
-                        },
-                      ]}
-                      onPress={() => handleSharePost(item)}
-                      activeOpacity={0.8}
-                    >
-                      <Share2 size={14} color={colors.mutedForeground} />
-                      <Text
-                        style={[
-                          styles.socialActionText,
-                          { color: colors.mutedForeground },
-                        ]}
-                      >
-                        Compartilhar
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-
-                  {/* Botão Salvar / Bookmark */}
-                  <TouchableOpacity
-                    style={[
-                      styles.bookmarkBtn,
-                      {
-                        backgroundColor: isBookmarked
-                          ? `${colors.amber}18`
-                          : colors.secondary,
-                        borderColor: isBookmarked
-                          ? `${colors.amber}45`
-                          : colors.border,
-                      },
-                    ]}
-                    onPress={() => handleToggleBookmark(item.id)}
-                    accessibilityLabel="Salvar publicação"
-                    activeOpacity={0.8}
-                  >
-                    <Bookmark
-                      size={15}
-                      color={
-                        isBookmarked ? colors.amber : colors.mutedForeground
-                      }
-                      fill={isBookmarked ? colors.amber : 'transparent'}
-                    />
-                  </TouchableOpacity>
+                  <Sparkles size={22} color={colors.primary} />
                 </View>
-
-                {/* 5. PRÉVIA DO ÚLTIMO COMENTÁRIO (quando fechado) */}
-                {!isCommentsOpen && item.comments.length > 0 && (
-                  <TouchableOpacity
-                    style={[
-                      styles.commentPreviewBox,
-                      {
-                        backgroundColor: isDark
-                          ? 'rgba(39, 39, 42, 0.35)'
-                          : colors.secondary,
-                        borderColor: colors.border,
-                      },
-                    ]}
-                    onPress={() => handleToggleCommentSection(item.id)}
-                    activeOpacity={0.8}
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.pageTitle, { color: colors.foreground }]}>
+                    {t('home.welcomeTitle')}
+                  </Text>
+                  <Text
+                    style={[styles.pageSubtitle, { color: colors.mutedForeground }]}
                   >
-                    <CoverImage
-                      uri={item.comments[item.comments.length - 1].avatar}
-                      style={styles.commentPreviewAvatar}
-                      fallbackType="artist"
-                    />
-                    <Text
-                      style={[
-                        styles.commentPreviewText,
-                        { color: colors.mutedForeground },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      <Text
-                        style={{
-                          fontWeight: '800',
-                          color: colors.foreground,
-                        }}
-                      >
-                        {item.comments[item.comments.length - 1].author}:{' '}
-                      </Text>
-                      {item.comments[item.comments.length - 1].text}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-
-                {/* 6. SEÇÃO EXPANDIDA DE COMENTÁRIOS */}
-                {isCommentsOpen && (
-                  <View
-                    style={[
-                      styles.commentsSection,
-                      { borderTopColor: colors.border },
-                    ]}
-                  >
-                    {item.comments.length === 0 ? (
-                      <Text
-                        style={{
-                          fontSize: 12,
-                          color: colors.mutedForeground,
-                          textAlign: 'center',
-                          paddingVertical: 6,
-                        }}
-                      >
-                        Seja o primeiro a comentar nesta publicação!
-                      </Text>
-                    ) : (
-                      item.comments.map((comment) => (
-                        <View
-                          key={comment.id}
-                          style={[
-                            styles.commentItem,
-                            {
-                              backgroundColor: colors.secondary,
-                              borderColor: colors.border,
-                            },
-                          ]}
-                        >
-                          <CoverImage
-                            uri={comment.avatar}
-                            style={styles.commentAvatar}
-                            fallbackType="artist"
-                          />
-                          <View style={{ flex: 1 }}>
-                            <View style={styles.commentHeader}>
-                              <Text
-                                style={{
-                                  fontSize: 12,
-                                  fontWeight: '800',
-                                  color: colors.foreground,
-                                }}
-                              >
-                                {comment.author}
-                              </Text>
-                              <Text
-                                style={{
-                                  fontSize: 10,
-                                  color: colors.mutedForeground,
-                                }}
-                              >
-                                {comment.time}
-                              </Text>
-                            </View>
-                            <Text
-                              style={{
-                                fontSize: 12,
-                                color: colors.foreground,
-                                opacity: 0.9,
-                                marginTop: 3,
-                                lineHeight: 17,
-                              }}
-                            >
-                              {comment.text}
-                            </Text>
-                          </View>
-                        </View>
-                      ))
-                    )}
-
-                    {/* Input de Comentário com Avatar do Usuário Logado */}
-                    <View style={styles.commentInputRow}>
-                      <CoverImage
-                        uri={userProfile.avatarUrl}
-                        style={styles.commentInputUserAvatar}
-                        fallbackType="artist"
-                      />
-                      <TextInput
-                        placeholder="Escreva um comentário..."
-                        placeholderTextColor={colors.mutedForeground}
-                        value={commentInputs[item.id] || ''}
-                        onChangeText={(val) =>
-                          setCommentInputs((prev) => ({
-                            ...prev,
-                            [item.id]: val,
-                          }))
-                        }
-                        style={[
-                          styles.commentInput,
-                          {
-                            backgroundColor: colors.background,
-                            borderColor: colors.border,
-                            color: colors.foreground,
-                          },
-                        ]}
-                      />
-                      <TouchableOpacity
-                        style={[
-                          styles.sendBtn,
-                          { backgroundColor: colors.primary },
-                        ]}
-                        onPress={() => handleAddComment(item.id)}
-                        activeOpacity={0.85}
-                      >
-                        <Send size={15} color="#fff" />
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                )}
+                    {t('home.welcomeSub')}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setShowTimelineIntro(false)}
+                  style={styles.dismissIntroBtn}
+                  accessibilityLabel="Fechar boas-vindas"
+                >
+                  <X size={16} color={colors.mutedForeground} />
+                </TouchableOpacity>
               </View>
-            );
-          })}
-        </View>
-      )}
-    </ScrollView>
+            </View>
+            ) : null}
+          </View>
+        }
+        ListEmptyComponent={
+          <View
+            style={[
+              styles.emptyBox,
+              isSocialMode && styles.emptyBoxSocial,
+              { backgroundColor: colors.card, borderColor: colors.border, gap: 10 },
+            ]}
+          >
+            <Disc size={44} color={colors.primary} />
+            <Text
+              style={{
+                fontSize: 16,
+                fontWeight: '900',
+                color: colors.foreground,
+                textAlign: 'center',
+              }}
+            >
+              {t('home.emptyTitle')}
+            </Text>
+            <Text
+              style={{
+                fontSize: 13,
+                color: colors.mutedForeground,
+                textAlign: 'center',
+                lineHeight: 19,
+              }}
+            >
+              {t('home.emptySub')}
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 6 }}>
+              <TouchableOpacity
+                onPress={() => router.push('/(tabs)/artists' as any)}
+                activeOpacity={0.85}
+                style={{
+                  backgroundColor: colors.primary,
+                  paddingHorizontal: 18,
+                  paddingVertical: 11,
+                  borderRadius: 999,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <Star size={15} color="#fff" fill="#fff" />
+                <Text style={{ color: '#fff', fontSize: 13, fontWeight: '800' }}>
+                  {tr('Avaliar meu primeiro álbum')}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => router.push('/(tabs)/reviews' as any)}
+                activeOpacity={0.85}
+                style={{
+                  backgroundColor: colors.secondary,
+                  borderColor: colors.border,
+                  borderWidth: 1,
+                  paddingHorizontal: 16,
+                  paddingVertical: 11,
+                  borderRadius: 999,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: '800' }}>
+                  {tr('Explorar Comunidades')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        }
+      />
+
+      <FeedCommentsModal
+        post={activeCommentPost}
+        currentUserId={user?.id}
+        currentUsername={authProfile?.username}
+        currentUserAvatar={authProfile?.avatar_url}
+        deletingCommentId={deletingCommentId}
+        onClose={() => setActiveCommentPostId(null)}
+        onAddComment={handleAddComment}
+        onEditComment={handleEditComment}
+        onDeleteComment={handleDeleteComment}
+      />
+
+      <FeedShareModal
+        post={sharePostItem}
+        onClose={() => setSharePostItem(null)}
+      />
+    </View>
   );
 }
 
@@ -869,11 +637,21 @@ const styles = StyleSheet.create({
     padding: 14,
     paddingBottom: 110,
   },
+  containerSocial: {
+    paddingHorizontal: 0,
+    paddingTop: 0,
+    paddingBottom: 110,
+  },
   headerBox: {
     padding: 14,
     borderRadius: 18,
     borderWidth: 1,
     marginBottom: 14,
+  },
+  headerBoxSocial: {
+    marginHorizontal: 14,
+    marginTop: 12,
+    marginBottom: 8,
   },
   headerRow: {
     flexDirection: 'row',
@@ -908,286 +686,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
+  emptyBoxSocial: {
+    marginHorizontal: 14,
+    marginTop: 16,
+  },
   feedList: {
     gap: 16,
   },
-  postCard: {
-    borderRadius: 22,
-    borderWidth: 1,
-    padding: 15,
-    gap: 12,
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowRadius: 12,
+  feedListSocial: {
+    gap: 0,
   },
-  postHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  authorTouchArea: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
-    flex: 1,
-  },
-  avatarRing: {
-    padding: 2,
-    borderRadius: 999,
-    borderWidth: 1.5,
-  },
-  authorAvatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 999,
-  },
-  authorInfoCol: {
-    flex: 1,
-    gap: 2,
-  },
-  authorNameLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  authorName: {
-    fontSize: 14.5,
-    fontWeight: '800',
-    flexShrink: 1,
-  },
-  authorHandle: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  authorSubLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  authorActionLabel: {
-    fontSize: 11.5,
-    fontWeight: '500',
-    flexShrink: 1,
-  },
-  timeLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
-  timeText: {
-    fontSize: 11,
-  },
-  activityTypeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  activityTypeBadgeText: {
-    fontSize: 10.5,
-    fontWeight: '800',
-  },
-  captionContainer: {
-    paddingHorizontal: 2,
-  },
-  captionText: {
-    fontSize: 13.5,
-    lineHeight: 20,
-    fontWeight: '400',
-  },
-  mediaAttachmentCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 13,
-    padding: 11,
-    borderRadius: 16,
-    borderWidth: 1,
-  },
-  mediaCoverWrapper: {
-    position: 'relative',
-  },
-  mediaCover: {
-    width: 84,
-    height: 84,
-    borderRadius: 12,
-  },
-  mediaDetailsCol: {
-    flex: 1,
-    justifyContent: 'space-between',
-    gap: 3,
-  },
-  mediaTopMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  mediaTypeTag: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  mediaTypeTagText: {
-    fontSize: 9,
-    fontWeight: '900',
-    letterSpacing: 0.5,
-  },
-  mediaTitle: {
-    fontSize: 15,
-    fontWeight: '900',
-    marginTop: 1,
-  },
-  mediaSubtitle: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  mediaBottomRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 5,
-    gap: 8,
-  },
-  mediaStatusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  ratingScoreContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  scoreHighlightBadge: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  scoreHighlightNumber: {
-    color: '#fff',
-    fontSize: 12,
-    fontWeight: '900',
-  },
-  scoreHighlightMax: {
-    color: 'rgba(255,255,255,0.8)',
-    fontSize: 9.5,
-    fontWeight: '700',
-    marginLeft: 1,
-  },
-  starsInlineRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  mediaActionHint: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  socialActionBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 11,
-    borderTopWidth: 1,
-    gap: 8,
-  },
-  socialActionsLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-  },
-  socialActionPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    height: 34,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  socialActionText: {
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  bookmarkBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 999,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  commentPreviewBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  commentPreviewAvatar: {
-    width: 20,
-    height: 20,
-    borderRadius: 999,
-  },
-  commentPreviewText: {
-    flex: 1,
-    fontSize: 11.5,
-  },
-  commentsSection: {
-    paddingTop: 12,
-    borderTopWidth: 1,
-    gap: 8,
-  },
-  commentItem: {
-    flexDirection: 'row',
-    gap: 9,
-    padding: 10,
-    borderRadius: 14,
-    borderWidth: 1,
-  },
-  commentAvatar: {
-    width: 30,
-    height: 30,
-    borderRadius: 999,
-  },
-  commentHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  commentInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 4,
-  },
-  commentInputUserAvatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 999,
-  },
-  commentInput: {
-    flex: 1,
-    height: 40,
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    fontSize: 13,
-  },
-  sendBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 999,
-    alignItems: 'center',
-    justifyContent: 'center',
+  feedDivider: {
+    height: StyleSheet.hairlineWidth,
+    width: '100%',
   },
 });

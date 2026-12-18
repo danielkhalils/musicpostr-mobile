@@ -1,185 +1,402 @@
-import React, { useState, useEffect } from 'react';
+import { CoverImage } from '@/components/CoverImage';
+import { PageHeader } from '@/components/PageHeader';
+import { FeedPostCard } from '@/components/FeedPostCard';
+import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
+import { useTabBarScroll } from '@/hooks/use-tab-bar-scroll';
+import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
+import { INFINITE_PAGE_SIZE } from '@/utils/pagination';
+import { useAuth } from '@/context/AuthContext';
 import {
-  View,
-  Text,
-  ScrollView,
-  TextInput,
-  TouchableOpacity,
-  ActivityIndicator,
-  StyleSheet,
-  Dimensions,
-} from 'react-native';
+  searchAlbumsForRankingFromApi,
+  subscribeAlbumsUpdated,
+  type CatalogAlbum,
+  type FeedPostItem,
+} from '@/services/musicBrainz.service';
+import {
+  getAlbumCommunitiesFromSupabase,
+  getCommunityReviewsFromSupabase,
+  searchAlbumsInSupabase,
+  toggleReviewLikeInSupabase,
+  type AlbumCommunitySummary,
+  type CommunityReviewItem,
+} from '@/services/catalog.service';
+import { AppEvents } from '@/services/storage';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   Award,
-  Music,
+  ChevronDown,
+  Clock,
+  Flame,
+  MessageSquare,
   Search,
-  Calendar,
-  User,
-  Building2,
-  ChevronLeft,
-  ChevronRight,
-  Filter,
-  Headphones,
+  Sparkles,
+  Users,
   X,
 } from 'lucide-react-native';
-import { useAppTheme } from '@/context/ThemeContext';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  type CatalogAlbum,
-  getInternalAlbumsStore,
-  searchAlbumsInMusicBrainz,
-  subscribeAlbumsUpdated,
-} from '@/services/musicBrainz.service';
-import { CoverImage } from '@/components/CoverImage';
+  ActivityIndicator,
+  FlatList,
+  Platform,
+  RefreshControl,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const CARD_WIDTH = (SCREEN_WIDTH - 42) / 2;
+type CommunityFilter = 'all' | 'recent' | 'top_rated' | 'popular' | 'album_specific';
 
-const GENRES_LIST = [
-  { name: 'Todos', emoji: '🌟' },
-  { name: 'Pop', emoji: '🎤' },
-  { name: 'Hip-Hop', emoji: '🔥' },
-  { name: 'Rock', emoji: '🎸' },
-  { name: 'Indie', emoji: '🎧' },
-  { name: 'Eletrônica', emoji: '⚡' },
-  { name: 'R&B', emoji: '🎷' },
-  { name: 'Samba e pagode', emoji: '🥁' },
-];
+type CommunityReviewCardItem = CommunityReviewItem;
 
-export default function ReviewsScreen() {
-  const limit = 14;
+export default function CommunityReviewsScreen() {
+  const params = useLocalSearchParams<{ albumId?: string; search?: string }>();
   const { colors } = useAppTheme();
-  const params = useLocalSearchParams<{ genre?: string }>();
-
-  const [albums, setAlbums] = useState<CatalogAlbum[]>(() =>
-    getInternalAlbumsStore().slice(0, limit)
-  );
-  const [isLoading, setIsLoading] = useState(false);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-
-  const [selectedYear, setSelectedYear] = useState('');
-  const [selectedGenre, setSelectedGenre] = useState<string>('Todos');
-  const [selectedLabel, setSelectedLabel] = useState('');
-
-  const [currentPage, setCurrentPage] = useState(1);
-  const [totalResults, setTotalResults] = useState(
-    () => getInternalAlbumsStore().length
-  );
+  const { t, tr } = useSettings();
+  const { user } = useAuth();
+  const insets = useSafeAreaInsets();
+  const { mode: cardMode } = useActivityCardMode();
+  const reviewsListRef = useRef<FlatList<any>>(null);
+  const handleTabBarScroll = useTabBarScroll();
 
   useEffect(() => {
-    if (params.genre) {
-      const matched = GENRES_LIST.find(
-        (g) => g.name.toLowerCase() === String(params.genre).toLowerCase()
-      );
-      if (matched) {
-        setSelectedGenre(matched.name);
-      }
+    return AppEvents.on('musicpostr:tab-scroll-top:reviews', () => {
+      reviewsListRef.current?.scrollToOffset({ offset: 0, animated: true });
+    });
+  }, []);
+
+  const [filter, setFilter] = useState<CommunityFilter>('all');
+  const [searchTerm, setSearchTerm] = useState(params.search || '');
+  const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(params.albumId || null);
+
+  useEffect(() => {
+    if (params.albumId) {
+      setSelectedAlbumId(params.albumId);
     }
-  }, [params.genre]);
+    if (params.search !== undefined) {
+      setSearchTerm(params.search);
+    }
+  }, [params.albumId, params.search]);
+  const [visibleCount, setVisibleCount] = useState(10);
+
+  const [allReviews, setAllReviews] = useState<CommunityReviewCardItem[]>([]);
+  const [albumCommunities, setAlbumCommunities] = useState<AlbumCommunitySummary[]>([]);
+  const [searchedAlbums, setSearchedAlbums] = useState<CatalogAlbum[]>([]);
+  const [isSearchingAlbums, setIsSearchingAlbums] = useState<boolean>(false);
 
   useEffect(() => {
-    const trimmed = searchTerm.trim();
-    if (!trimmed) {
-      setDebouncedSearch('');
-      setCurrentPage(1);
+    let active = true;
+    const load = async () => {
+      const [reviewsData, communitiesData] = await Promise.all([
+        getCommunityReviewsFromSupabase(user?.id),
+        getAlbumCommunitiesFromSupabase(40),
+      ]);
+      if (active) {
+        setAllReviews(reviewsData);
+        setAlbumCommunities(communitiesData);
+      }
+    };
+    load();
+    const unsubscribe = subscribeAlbumsUpdated(() => {
+      load();
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    setVisibleCount(10);
+  }, [filter, searchTerm, selectedAlbumId]);
+
+  // Busca álbuns no catálogo (Supabase + API) para exibir a comunidade ou opção de iniciar discussão
+  useEffect(() => {
+    const q = searchTerm.trim();
+    if (q.length < 2) {
+      setSearchedAlbums([]);
+      setIsSearchingAlbums(false);
       return;
     }
 
-    const instantMatches = getInternalAlbumsStore().filter(
-      (a) =>
-        a.title.toLowerCase().includes(trimmed.toLowerCase()) ||
-        a.artist.name.toLowerCase().includes(trimmed.toLowerCase())
-    );
-    if (instantMatches.length > 0) {
-      setAlbums(instantMatches.slice(0, limit));
-    }
+    let alive = true;
+    setIsSearchingAlbums(true);
+    const timer = setTimeout(async () => {
+      try {
+        const [dbAlbums, apiAlbums] = await Promise.all([
+          searchAlbumsInSupabase(q, 8).catch(() => []),
+          searchAlbumsForRankingFromApi(q, 'international', 10).catch(() => []),
+        ]);
+        if (!alive) return;
 
-    const timer = setTimeout(() => {
-      setDebouncedSearch(trimmed);
-      setCurrentPage(1);
-    }, 280);
+        const merged: CatalogAlbum[] = [];
+        const seenIds = new Set<string>();
+        const seenKeys = new Set<string>();
+        const norm = (s: string) =>
+          s
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase()
+            .trim();
 
-    return () => clearTimeout(timer);
-  }, [searchTerm]);
-
-  useEffect(() => {
-    let isMounted = true;
-    const offset = (currentPage - 1) * limit;
-
-    if (!debouncedSearch.trim()) {
-      const store = getInternalAlbumsStore();
-      setAlbums(store.slice(offset, offset + limit));
-      setTotalResults(store.length);
-      setIsLoading(false);
-    } else {
-      setIsLoading(true);
-      searchAlbumsInMusicBrainz(debouncedSearch, limit, offset)
-        .then(({ albums: fetched, total }) => {
-          if (!isMounted) return;
-          setAlbums(fetched);
-          setTotalResults(total);
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (isMounted) setIsLoading(false);
-        });
-    }
-
-    const unsubscribe = subscribeAlbumsUpdated(() => {
-      if (!debouncedSearch.trim()) {
-        const store = getInternalAlbumsStore();
-        setAlbums(store.slice(offset, offset + limit));
-        setTotalResults(store.length);
+        for (const alb of [...dbAlbums, ...apiAlbums]) {
+          const key = `${norm(alb.title)}::${norm(alb.artist?.name || '')}`;
+          if (seenIds.has(alb.id) || seenKeys.has(key)) continue;
+          seenIds.add(alb.id);
+          seenKeys.add(key);
+          merged.push(alb);
+          if (merged.length >= 10) break;
+        }
+        setSearchedAlbums(merged);
+      } finally {
+        if (alive) setIsSearchingAlbums(false);
       }
-    });
+    }, 350);
 
     return () => {
-      isMounted = false;
-      unsubscribe();
+      alive = false;
+      clearTimeout(timer);
     };
-  }, [debouncedSearch, currentPage]);
+  }, [searchTerm]);
 
-  const availableYears = Array.from(
-    new Set(albums.map((a) => a.release_date?.substring(0, 4)).filter(Boolean))
-  )
-    .sort()
-    .reverse();
+  const handleToggleLike = useCallback(
+    async (reviewId: string) => {
+      const target = allReviews.find((item) => item.id === reviewId);
+      if (!target) return;
+      const prevLiked = target.isLiked;
 
-  const filteredAlbums = albums.filter((album) => {
-    const albumYear = album.release_date?.substring(0, 4) || '';
-    const matchYear = selectedYear ? albumYear === selectedYear : true;
-    const matchGenre =
-      selectedGenre === 'Todos' ? true : album.genreName === selectedGenre;
-    const matchLabel = selectedLabel ? album.label === selectedLabel : true;
-    return matchYear && matchGenre && matchLabel;
+      setAllReviews((prev) =>
+        prev.map((item) =>
+          item.id === reviewId
+            ? {
+                ...item,
+                isLiked: !prevLiked,
+                likesCount: Math.max(0, prevLiked ? item.likesCount - 1 : item.likesCount + 1),
+              }
+            : item
+        )
+      );
+
+      if (user) {
+        await toggleReviewLikeInSupabase(reviewId, user.id, prevLiked);
+      }
+    },
+    [allReviews, user]
+  );
+
+  const handleShareReview = useCallback(async (review: CommunityReviewCardItem) => {
+    try {
+      await Share.share({
+        title: `Review de ${review.userName}`,
+        message: `Veja a review de ${review.userName} para o álbum "${review.albumTitle}" (${review.artistName}) no Musicpostr: Nota ${review.rating}/10! "${review.comment}"`,
+      });
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Filtragem de Reviews
+  const filteredReviews = allReviews.filter((item) => {
+    // Filtro por álbum específico selecionado
+    if (selectedAlbumId && item.albumId !== selectedAlbumId) {
+      return false;
+    }
+
+    // Busca textual por álbum, artista, usuário ou comentário
+    if (searchTerm.trim()) {
+      const term = searchTerm.toLowerCase().trim();
+      const matchAlbum = item.albumTitle.toLowerCase().includes(term);
+      const matchArtist = item.artistName.toLowerCase().includes(term);
+      const matchUser =
+        item.userName.toLowerCase().includes(term) ||
+        item.username.toLowerCase().includes(term);
+      const matchComment = item.comment.toLowerCase().includes(term);
+      if (!matchAlbum && !matchArtist && !matchUser && !matchComment) {
+        return false;
+      }
+    }
+
+    // Filtros de comunidade
+    if (filter === 'top_rated') {
+      return item.rating >= 8.5;
+    }
+    return true;
   });
 
-  return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: colors.background }}
-      contentContainerStyle={styles.container}
-      showsVerticalScrollIndicator={false}
-    >
-      {/* Header */}
-      <View
-        style={[
-          styles.headerBox,
-          { borderBottomColor: colors.border },
-        ]}
-      >
-        <View style={styles.titleRow}>
-          <Award size={26} color={colors.primary} />
-          <Text style={[styles.pageTitle, { color: colors.foreground }]}>
-            Avaliações da Comunidade
-          </Text>
-        </View>
-        <Text style={[styles.pageSubtitle, { color: colors.mutedForeground }]}>
-          Explore álbuns, EPs e singles no MusicBrainz, filtre por ano e gênero
-          para refinar suas descobertas ({totalResults} resultados).
-        </Text>
+  const sortedFilteredReviews =
+    filter === 'popular'
+      ? [...filteredReviews].sort(
+          (a, b) =>
+            b.likesCount + b.commentsCount * 2 - (a.likesCount + a.commentsCount * 2)
+        )
+      : filteredReviews;
 
-        {/* Barra de pesquisa */}
+  const displayedReviews = sortedFilteredReviews.slice(0, visibleCount);
+
+  // Índice rápido das comunidades já criadas (1 comunidade única por álbum)
+  const communityLookup = React.useMemo(() => {
+    const byId = new Map<string, AlbumCommunitySummary>();
+    const byKey = new Map<string, AlbumCommunitySummary>();
+    const norm = (s: string) =>
+      s
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+
+    for (const comm of albumCommunities) {
+      if (!comm.albumId) continue;
+      byId.set(comm.albumId, comm);
+      byKey.set(`${norm(comm.title)}::${norm(comm.artistName)}`, comm);
+    }
+    return { byId, byKey, norm };
+  }, [albumCommunities]);
+
+  // Exibe apenas comunidades efetivamente criadas (1 por álbum)
+  const uniqueAlbumCommunities = React.useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return albumCommunities;
+    return albumCommunities.filter(
+      (c) =>
+        c.title.toLowerCase().includes(q) ||
+        c.artistName.toLowerCase().includes(q)
+    );
+  }, [albumCommunities, searchTerm]);
+
+  const [refreshing, setRefreshing] = useState(false);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      const [reviewsData, communitiesData] = await Promise.all([
+        getCommunityReviewsFromSupabase(user?.id),
+        getAlbumCommunitiesFromSupabase(40),
+      ]);
+      setAllReviews(reviewsData);
+      setAlbumCommunities(communitiesData);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    if (allReviews.length > 0) {
+      setIsInitialLoading(false);
+    }
+  }, [allReviews.length]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setIsInitialLoading(false), 1200);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const handleLoadMoreReviews = useCallback(() => {
+    setVisibleCount((prev) =>
+      prev < filteredReviews.length
+        ? Math.min(filteredReviews.length, prev + INFINITE_PAGE_SIZE)
+        : prev
+    );
+  }, [filteredReviews.length]);
+
+  const mappedReviewItems = useMemo(
+    () =>
+      displayedReviews.map((review) => ({
+        review,
+        postItem: {
+          id: review.id,
+          userId: review.userId,
+          activityType: 'review' as const,
+          friendName: review.userName,
+          friendUsername: review.username,
+          friendAvatar: review.userAvatar,
+          albumTitle: review.albumTitle,
+          artistName: review.artistName,
+          albumCover: review.albumCover,
+          albumId: review.albumId,
+          rating: review.rating,
+          comment: review.comment,
+          favoriteTrack: review.favoriteTrack,
+          timeAgo: review.timeAgo,
+          likesCount: review.likesCount,
+          isLiked: review.isLiked,
+          isEdited: review.isEdited,
+          comments: [],
+        } as FeedPostItem,
+      })),
+    [displayedReviews]
+  );
+
+  const renderCommunityReviewItem = useCallback(
+    ({ item }: { item: { review: CommunityReviewCardItem; postItem: FeedPostItem } }) => {
+      const { review, postItem } = item;
+      return (
+        <View style={cardMode === 'social' ? { marginHorizontal: -14 } : undefined}>
+          <FeedPostCard
+            item={postItem}
+            cardMode={cardMode}
+            variant={cardMode === 'social' ? 'flat' : 'card'}
+            commentsCount={review.commentsCount}
+            canShare
+            onPressTarget={() => router.push(`/album/${review.albumId}` as any)}
+            onPressAuthor={() => router.push(`/user/${review.username}` as any)}
+            onToggleLike={() => handleToggleLike(review.id)}
+            onPressComment={() => router.push(`/album/${review.albumId}` as any)}
+            onShare={() => handleShareReview(review)}
+          />
+        </View>
+      );
+    },
+    [cardMode, handleToggleLike, handleShareReview]
+  );
+
+  const renderReviewSeparator = useCallback(
+    () =>
+      cardMode === 'social' ? (
+        <View
+          style={[
+            styles.feedDivider,
+            { backgroundColor: colors.border, marginHorizontal: -14 },
+          ]}
+        />
+      ) : (
+        <View style={{ height: 12 }} />
+      ),
+    [cardMode, colors.border]
+  );
+
+  const reviewKeyExtractor = useCallback(
+    (item: { review: CommunityReviewCardItem; postItem: FeedPostItem }) =>
+      item.review.id,
+    []
+  );
+
+  if (isInitialLoading && allReviews.length === 0) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: colors.background,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
+
+  const communityListHeader = (
+    <View style={{ gap: 16, marginBottom: cardMode === 'social' ? 4 : 12 }}>
+      {/* Título Principal da Página */}
+      <PageHeader title={t('communities.title')} />
+      {/* 1. Barra de Busca de Reviews e Álbuns */}
+      <View style={styles.topSearchContainer}>
         <View
           style={[
             styles.searchBox,
@@ -189,9 +406,9 @@ export default function ReviewsScreen() {
             },
           ]}
         >
-          <Search size={16} color={colors.mutedForeground} />
+          <Search size={18} color={colors.mutedForeground} />
           <TextInput
-            placeholder="Pesquisar álbum, EP, single ou artista..."
+            placeholder={t('communities.searchPlaceholder')}
             placeholderTextColor={colors.mutedForeground}
             value={searchTerm}
             onChangeText={setSearchTerm}
@@ -199,324 +416,496 @@ export default function ReviewsScreen() {
           />
           {searchTerm.length > 0 && (
             <TouchableOpacity onPress={() => setSearchTerm('')}>
-              <X size={16} color={colors.mutedForeground} />
+              <X size={18} color={colors.mutedForeground} />
             </TouchableOpacity>
           )}
         </View>
       </View>
 
-      {/* Filtro por Gênero */}
-      <View style={styles.sectionBlock}>
-        <Text style={[styles.sectionHeading, { color: colors.foreground }]}>
-          Filtrar por Momento ou Gênero
-        </Text>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 8 }}
+      {isSearchingAlbums && searchTerm.trim().length >= 2 && (
+        <View
+          style={[
+            styles.searchLoadingBar,
+            {
+              backgroundColor: colors.card,
+              borderColor: `${colors.primary}35`,
+            },
+          ]}
         >
-          {GENRES_LIST.map((item) => {
-            const active = selectedGenre === item.name;
-            return (
-              <TouchableOpacity
-                key={item.name}
-                onPress={() => setSelectedGenre(item.name)}
-                style={[
-                  styles.genreChip,
-                  {
-                    backgroundColor: active ? colors.primary : colors.card,
-                    borderColor: active ? colors.primary : colors.border,
-                  },
-                ]}
-              >
-                <Text style={{ fontSize: 14 }}>{item.emoji}</Text>
-                <Text
-                  style={[
-                    styles.genreChipText,
-                    { color: active ? '#fff' : colors.foreground },
-                  ]}
-                >
-                  {item.name}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-      </View>
-
-      {/* Filtro por Ano */}
-      <View style={styles.sectionBlock}>
-        <View style={styles.filterHeaderRow}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Filter size={14} color={colors.primary} />
-            <Text
-              style={{
-                fontSize: 12,
-                fontWeight: '700',
-                color: colors.foreground,
-              }}
-            >
-              Filtrar por Ano:
-            </Text>
-          </View>
-          {(selectedYear || selectedGenre !== 'Todos' || selectedLabel) && (
-            <TouchableOpacity
-              onPress={() => {
-                setSelectedYear('');
-                setSelectedGenre('Todos');
-                setSelectedLabel('');
-              }}
-            >
-              <Text
-                style={{
-                  fontSize: 12,
-                  fontWeight: '700',
-                  color: colors.primary,
-                }}
-              >
-                Limpar filtros
-              </Text>
-            </TouchableOpacity>
-          )}
+          <ActivityIndicator size="small" color={colors.primary} />
+          <Text style={[styles.searchLoadingText, { color: colors.mutedForeground }]}>
+            {tr('Buscando resultados...')}
+          </Text>
         </View>
+      )}
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 6, marginTop: 8 }}
+      {/* 2. Filtros da Comunidade */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.filtersScrollRow}
+      >
+        <TouchableOpacity
+          onPress={() => {
+            setFilter('all');
+            setSelectedAlbumId(null);
+          }}
+          style={[
+            styles.filterChip,
+            {
+              backgroundColor:
+                filter === 'all' && !selectedAlbumId
+                  ? colors.primary
+                  : colors.card,
+              borderColor:
+                filter === 'all' && !selectedAlbumId
+                  ? colors.primary
+                  : colors.border,
+            },
+          ]}
+          activeOpacity={0.8}
         >
-          <TouchableOpacity
-            onPress={() => setSelectedYear('')}
+          <Sparkles
+            size={13}
+            color={filter === 'all' && !selectedAlbumId ? '#fff' : colors.mutedForeground}
+          />
+          <Text
             style={[
-              styles.yearChip,
+              styles.filterChipText,
               {
-                backgroundColor:
-                  selectedYear === '' ? colors.primary : colors.card,
-                borderColor:
-                  selectedYear === '' ? colors.primary : colors.border,
+                color:
+                  filter === 'all' && !selectedAlbumId
+                    ? '#fff'
+                    : colors.foreground,
               },
             ]}
           >
-            <Text
-              style={{
-                fontSize: 11,
-                fontWeight: '700',
-                color: selectedYear === '' ? '#fff' : colors.mutedForeground,
-              }}
-            >
-              Todos os Anos
-            </Text>
-          </TouchableOpacity>
-          {availableYears.map((year) => {
-            const active = selectedYear === year;
-            return (
-              <TouchableOpacity
-                key={year}
-                onPress={() => setSelectedYear(active ? '' : year)}
-                style={[
-                  styles.yearChip,
-                  {
-                    backgroundColor: active ? colors.primary : colors.card,
-                    borderColor: active ? colors.primary : colors.border,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    fontSize: 11,
-                    fontWeight: '700',
-                    color: active ? '#fff' : colors.foreground,
-                  }}
-                >
-                  {year}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-      </View>
-
-      {/* Grid de Álbuns */}
-      {isLoading ? (
-        <View style={styles.emptyBox}>
-          <ActivityIndicator size="large" color={colors.primary} />
-        </View>
-      ) : filteredAlbums.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <Music size={42} color={colors.mutedForeground} />
-          <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-            Nenhum álbum encontrado com os filtros selecionados.
+            {tr('Todas as reviews')}
           </Text>
-        </View>
-      ) : (
-        <>
-          <View style={styles.gridContainer}>
-            {filteredAlbums.map((album) => (
-              <TouchableOpacity
-                key={album.id}
-                style={[
-                  styles.card,
-                  {
-                    width: CARD_WIDTH,
-                    backgroundColor: colors.card,
-                    borderColor: colors.border,
-                  },
-                ]}
-                onPress={() => router.push(`/album/${album.id}` as any)}
-                activeOpacity={0.85}
-              >
-                <View>
-                  <View style={styles.coverWrapper}>
-                    <CoverImage
-                      uri={album.cover_medium || album.cover_big}
-                      style={styles.coverImg}
-                    />
-                    <View
-                      style={[
-                        styles.scoreBadge,
-                        { backgroundColor: colors.primary },
-                      ]}
-                    >
-                      <Text style={styles.scoreBadgeText}>
-                        {album.communityRating.toFixed(1)}
-                      </Text>
-                    </View>
-                  </View>
+        </TouchableOpacity>
 
-                  <Text
-                    style={[styles.cardTitle, { color: colors.foreground }]}
-                    numberOfLines={1}
+        <TouchableOpacity
+          onPress={() => {
+            setFilter('recent');
+            setSelectedAlbumId(null);
+          }}
+          style={[
+            styles.filterChip,
+            {
+              backgroundColor:
+                filter === 'recent' && !selectedAlbumId
+                  ? colors.primary
+                  : colors.card,
+              borderColor:
+                filter === 'recent' && !selectedAlbumId
+                  ? colors.primary
+                  : colors.border,
+            },
+          ]}
+          activeOpacity={0.8}
+        >
+          <Clock
+            size={13}
+            color={
+              filter === 'recent' && !selectedAlbumId
+                ? '#fff'
+                : colors.mutedForeground
+            }
+          />
+          <Text
+            style={[
+              styles.filterChipText,
+              {
+                color:
+                  filter === 'recent' && !selectedAlbumId
+                    ? '#fff'
+                    : colors.foreground,
+              },
+            ]}
+          >
+            {tr('Últimas postadas')}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => {
+            setFilter('top_rated');
+            setSelectedAlbumId(null);
+          }}
+          style={[
+            styles.filterChip,
+            {
+              backgroundColor:
+                filter === 'top_rated' && !selectedAlbumId
+                  ? colors.primary
+                  : colors.card,
+              borderColor:
+                filter === 'top_rated' && !selectedAlbumId
+                  ? colors.primary
+                  : colors.border,
+            },
+          ]}
+          activeOpacity={0.8}
+        >
+          <Award
+            size={13}
+            color={
+              filter === 'top_rated' && !selectedAlbumId
+                ? '#fff'
+                : colors.mutedForeground
+            }
+          />
+          <Text
+            style={[
+              styles.filterChipText,
+              {
+                color:
+                  filter === 'top_rated' && !selectedAlbumId
+                    ? '#fff'
+                    : colors.foreground,
+              },
+            ]}
+          >
+            {tr('Melhores notas')}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => {
+            setFilter('popular');
+            setSelectedAlbumId(null);
+          }}
+          style={[
+            styles.filterChip,
+            {
+              backgroundColor:
+                filter === 'popular' && !selectedAlbumId
+                  ? colors.primary
+                  : colors.card,
+              borderColor:
+                filter === 'popular' && !selectedAlbumId
+                  ? colors.primary
+                  : colors.border,
+            },
+          ]}
+          activeOpacity={0.8}
+        >
+          <Flame
+            size={13}
+            color={
+              filter === 'popular' && !selectedAlbumId
+                ? '#fff'
+                : colors.mutedForeground
+            }
+          />
+          <Text
+            style={[
+              styles.filterChipText,
+              {
+                color:
+                  filter === 'popular' && !selectedAlbumId
+                    ? '#fff'
+                    : colors.foreground,
+              },
+            ]}
+          >
+            {tr('Mais curtidas')}
+          </Text>
+        </TouchableOpacity>
+      </ScrollView>
+
+      {/* 3. Resultados da Busca de Álbuns / Comunidades */}
+      {searchTerm.trim().length >= 2 && (
+        <View style={styles.albumSearchResultsSection}>
+          <View style={styles.sectionHeaderRow}>
+            <Search size={15} color={colors.primary} />
+            <Text style={[styles.sectionHeading, { color: colors.foreground }]}>
+              {tr('Álbuns e Comunidades')}
+            </Text>
+            {isSearchingAlbums && (
+              <ActivityIndicator size="small" color={colors.primary} style={{ marginLeft: 4 }} />
+            )}
+          </View>
+
+          {!isSearchingAlbums && searchedAlbums.length === 0 ? (
+            <View
+              style={[
+                styles.emptyCommunitiesHint,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <Text style={{ fontSize: 12.5, color: colors.mutedForeground }}>
+                {t('search.noResults')} (&ldquo;{searchTerm.trim()}&rdquo;)
+              </Text>
+            </View>
+          ) : (
+            <View style={{ gap: 8 }}>
+              {searchedAlbums.map((alb) => {
+                const existingCommunity =
+                  communityLookup.byId.get(alb.id) ||
+                  communityLookup.byKey.get(
+                    `${communityLookup.norm(alb.title)}::${communityLookup.norm(alb.artist?.name || '')}`
+                  );
+                const targetAlbumId = existingCommunity?.albumId || alb.id;
+                const cover = existingCommunity?.cover || alb.cover_medium || alb.cover_big || '';
+
+                return (
+                  <View
+                    key={alb.id}
+                    style={[
+                      styles.searchAlbumCard,
+                      { backgroundColor: colors.card, borderColor: colors.border },
+                    ]}
                   >
-                    {album.title}
-                  </Text>
+                    <CoverImage
+                      uri={cover}
+                      style={styles.searchAlbumCover}
+                      quality="low"
+                      albumTitle={alb.title}
+                      albumArtist={alb.artist?.name}
+                    />
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <Text
+                        style={{ fontSize: 13.5, fontWeight: '800', color: colors.foreground }}
+                      >
+                        {alb.title}
+                      </Text>
+                      <Text
+                        style={{ fontSize: 11.5, color: colors.mutedForeground }}
+                      >
+                        {alb.artist?.name || 'Artista'}
+                      </Text>
+                      {existingCommunity ? (
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}>
+                          {existingCommunity.commentsCount}{' '}
+                          {existingCommunity.commentsCount === 1 ? tr('comentário') : tr('comentários')} •{' '}
+                          {t('communities.members', { count: existingCommunity.membersCount })}
+                        </Text>
+                      ) : (
+                        <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
+                          {tr('Ainda sem comunidade ativa')}
+                        </Text>
+                      )}
+                    </View>
 
-                  <View style={styles.metaItemRow}>
-                    <User size={11} color={colors.mutedForeground} />
-                    <Text
+                    <TouchableOpacity
+                      onPress={() =>
+                        router.push({
+                          pathname: '/community/[albumId]',
+                          params: {
+                            albumId: targetAlbumId,
+                            title: existingCommunity?.title || alb.title,
+                            artist: existingCommunity?.artistName || alb.artist?.name || 'Artista',
+                            cover,
+                          },
+                        } as any)
+                      }
+                      activeOpacity={0.85}
                       style={[
-                        styles.metaItemText,
-                        { color: colors.mutedForeground },
+                        styles.searchAlbumActionBtn,
+                        existingCommunity
+                          ? {
+                              backgroundColor: `${colors.primary}18`,
+                              borderColor: `${colors.primary}45`,
+                            }
+                          : {
+                              backgroundColor: colors.primary,
+                              borderColor: colors.primary,
+                            },
                       ]}
-                      numberOfLines={1}
                     >
-                      {album.artist.name}
-                    </Text>
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: '800',
+                          color: existingCommunity ? colors.primary : '#fff',
+                        }}
+                        numberOfLines={2}
+                      >
+                        {existingCommunity
+                          ? tr('Ver comunidade')
+                          : tr('Iniciar discussão na comunidade')}
+                      </Text>
+                    </TouchableOpacity>
                   </View>
+                );
+              })}
+            </View>
+          )}
+        </View>
+      )}
 
-                  <View style={styles.metaItemRow}>
-                    <Building2 size={11} color={colors.mutedForeground} />
-                    <Text
-                      style={[
-                        styles.metaItemText,
-                        { color: colors.mutedForeground },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {album.label}
-                    </Text>
-                  </View>
+      {/* 4. Comunidades dos álbuns (formato circular com nome abaixo — somente comunidades criadas) */}
+      <View style={styles.albumFilterSection}>
+        <View style={styles.sectionHeaderRow}>
+          <Users size={16} color={colors.primary} />
+          <Text style={[styles.sectionHeading, { color: colors.foreground }]}>
+            {tr('Comunidades dos álbuns')}
+          </Text>
+          {Boolean(selectedAlbumId) && (
+            <TouchableOpacity
+              onPress={() => setSelectedAlbumId(null)}
+              style={styles.clearAlbumFilterBtn}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}>
+                {tr('Todas as comunidades')}
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
 
-                  <View style={styles.metaItemRow}>
-                    <Calendar size={11} color={colors.mutedForeground} />
-                    <Text
-                      style={[
-                        styles.metaItemText,
-                        { color: colors.mutedForeground },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {album.release_date?.substring(0, 4) || '2025'} (
-                      {album.genreName})
-                    </Text>
-                  </View>
-
-                  <View style={styles.metaItemRow}>
-                    <Headphones size={11} color={colors.primary} />
-                    <Text
-                      style={[
-                        styles.metaItemText,
-                        { color: colors.mutedForeground },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {album.listenersCount.toLocaleString('pt-BR')} ouvintes
-                    </Text>
-                  </View>
-                </View>
-
+        {uniqueAlbumCommunities.length === 0 ? (
+          <View
+            style={[
+              styles.emptyCommunitiesHint,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <Text style={{ fontSize: 12.5, color: colors.mutedForeground, textAlign: 'center' }}>
+              {tr('Nenhuma comunidade de álbum criada ainda. Busque um álbum acima para iniciar a primeira discussão!')}
+            </Text>
+          </View>
+        ) : (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.circleCommunitiesRow}
+          >
+            {uniqueAlbumCommunities.map((alb) => (
+              <TouchableOpacity
+                key={alb.albumId}
+                onPress={() =>
+                  router.push({
+                    pathname: '/community/[albumId]',
+                    params: {
+                      albumId: alb.albumId,
+                      title: alb.title,
+                      artist: alb.artistName,
+                      cover: alb.cover,
+                    },
+                  } as any)
+                }
+                style={styles.circleCommunityItem}
+                activeOpacity={0.82}
+              >
                 <View
                   style={[
-                    styles.cardFooter,
-                    { borderTopColor: colors.border },
+                    styles.circleCommunityRing,
+                    { borderColor: `${colors.primary}70`, backgroundColor: colors.card },
                   ]}
                 >
-                  <Text
-                    style={{ fontSize: 10, color: colors.mutedForeground }}
-                  >
-                    {album.totalReviews} aval.
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      fontWeight: '700',
-                      color: colors.primary,
-                    }}
-                  >
-                    Detalhes →
-                  </Text>
+                  <CoverImage
+                    uri={alb.cover}
+                    style={styles.circleCommunityCover}
+                    quality="low"
+                    albumTitle={alb.title}
+                    albumArtist={alb.artistName}
+                  />
                 </View>
+                <Text
+                  style={[styles.circleCommunityTitle, { color: colors.foreground }]}
+                >
+                  {alb.title}
+                </Text>
               </TouchableOpacity>
             ))}
-          </View>
+          </ScrollView>
+        )}
+      </View>
 
-          {/* Paginação */}
-          <View style={styles.paginationRow}>
-            <TouchableOpacity
-              disabled={currentPage === 1 || isLoading}
-              onPress={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              style={[
-                styles.pageBtn,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                  opacity: currentPage === 1 ? 0.45 : 1,
-                },
-              ]}
+      {/* 4. Cabeçalho da Lista de Reviews da Comunidade */}
+      <View style={styles.sectionHeaderRow}>
+        <MessageSquare size={16} color={colors.primary} />
+        <Text style={[styles.sectionHeading, { color: colors.foreground }]}>
+          {selectedAlbumId
+            ? tr('Reviews deste álbum')
+            : filter === 'recent'
+              ? tr('Últimos reviews postados')
+              : filter === 'top_rated'
+                ? tr('Reviews com as maiores notas')
+                : filter === 'popular'
+                  ? tr('Reviews mais curtidas')
+                  : tr('Reviews da Comunidade')}
+        </Text>
+      </View>
+    </View>
+  );
+
+  return (
+    <FlatList
+      ref={reviewsListRef}
+      data={mappedReviewItems}
+      keyExtractor={reviewKeyExtractor}
+      renderItem={renderCommunityReviewItem}
+      ItemSeparatorComponent={renderReviewSeparator}
+      ListHeaderComponent={communityListHeader}
+      style={{ flex: 1, backgroundColor: colors.background }}
+      contentContainerStyle={[
+        styles.container,
+        { paddingTop: Math.max(insets.top, 16) },
+      ]}
+      showsVerticalScrollIndicator={false}
+      onScroll={handleTabBarScroll}
+      scrollEventThrottle={32}
+      keyboardShouldPersistTaps="handled"
+      onEndReached={handleLoadMoreReviews}
+      onEndReachedThreshold={0.6}
+      initialNumToRender={5}
+      maxToRenderPerBatch={4}
+      updateCellsBatchingPeriod={50}
+      windowSize={5}
+      removeClippedSubviews={Platform.OS !== 'web'}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          tintColor={colors.primary}
+          colors={[colors.primary]}
+        />
+      }
+      ListEmptyComponent={
+        <View
+          style={[
+            styles.emptyCard,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
+          <MessageSquare size={38} color={colors.mutedForeground} />
+          <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
+            {selectedAlbumId
+              ? tr('Esta comunidade ainda está vazia. Ela será criada assim que alguém publicar o primeiro comentário sobre este álbum.')
+              : tr('Nenhuma review encontrada com os filtros selecionados.')}
+          </Text>
+        </View>
+      }
+      ListFooterComponent={
+        visibleCount < filteredReviews.length ? (
+          <TouchableOpacity
+            onPress={() => setVisibleCount((prev) => prev + 10)}
+            style={[
+              styles.loadMoreBtn,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+                marginTop: 12,
+              },
+            ]}
+            activeOpacity={0.8}
+          >
+            <Text
+              style={{
+                fontSize: 12.5,
+                fontWeight: '800',
+                color: colors.foreground,
+              }}
             >
-              <ChevronLeft size={16} color={colors.foreground} />
-              <Text style={{ fontSize: 12, fontWeight: '700', color: colors.foreground }}>
-                Anterior
-              </Text>
-            </TouchableOpacity>
-
-            <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
-              Página{' '}
-              <Text style={{ fontWeight: '800', color: colors.foreground }}>
-                {currentPage}
-              </Text>
+              {tr('Carregar mais avaliações (+10)')}
             </Text>
-
-            <TouchableOpacity
-              disabled={albums.length < limit || isLoading}
-              onPress={() => setCurrentPage((p) => p + 1)}
-              style={[
-                styles.pageBtn,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                  opacity: albums.length < limit ? 0.45 : 1,
-                },
-              ]}
-            >
-              <Text style={{ fontSize: 12, fontWeight: '700', color: colors.foreground }}>
-                Próxima
-              </Text>
-              <ChevronRight size={16} color={colors.foreground} />
-            </TouchableOpacity>
-          </View>
-        </>
-      )}
-    </ScrollView>
+            <ChevronDown size={16} color={colors.foreground} />
+          </TouchableOpacity>
+        ) : undefined
+      }
+    />
   );
 }
 
@@ -524,34 +913,30 @@ const styles = StyleSheet.create({
   container: {
     padding: 14,
     paddingBottom: 110,
+    gap: 16,
   },
-  headerBox: {
-    paddingBottom: 16,
-    borderBottomWidth: 1,
-    marginBottom: 16,
+  pageHeaderBlock: {
+    paddingVertical: 2,
+    marginBottom: -4,
   },
-  titleRow: {
+  mainPageTitle: {
+    fontSize: 28,
+    fontWeight: '900',
+    letterSpacing: -0.6,
+  },
+  topSearchContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-  },
-  pageTitle: {
-    fontSize: 22,
-    fontWeight: '900',
-  },
-  pageSubtitle: {
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: 4,
+    gap: 10,
   },
   searchBox: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginTop: 12,
     paddingHorizontal: 12,
-    height: 42,
-    borderRadius: 12,
+    height: 44,
+    borderRadius: 14,
     borderWidth: 1,
   },
   searchInput: {
@@ -559,114 +944,256 @@ const styles = StyleSheet.create({
     fontSize: 13,
     paddingVertical: 0,
   },
-  sectionBlock: {
-    marginBottom: 16,
+  searchLoadingBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginTop: -8,
   },
-  sectionHeading: {
-    fontSize: 14,
-    fontWeight: '800',
-    marginBottom: 8,
+  searchLoadingText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
-  genreChip: {
+  filtersScrollRow: {
+    gap: 8,
+  },
+  filterChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  genreChipText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  filterHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  yearChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  emptyBox: {
-    paddingVertical: 60,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-  },
-  gridContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 14,
-  },
-  card: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 9,
-    justifyContent: 'space-between',
-  },
-  coverWrapper: {
-    position: 'relative',
-    marginBottom: 8,
-  },
-  coverImg: {
-    width: '100%',
-    aspectRatio: 1,
-    borderRadius: 12,
-  },
-  scoreBadge: {
-    position: 'absolute',
-    bottom: 6,
-    right: 6,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  scoreBadgeText: {
-    color: '#fff',
-    fontSize: 11,
-    fontWeight: '900',
-  },
-  cardTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    marginBottom: 3,
-  },
-  metaItemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginTop: 2,
-  },
-  metaItemText: {
-    fontSize: 10.5,
-    flex: 1,
-  },
-  cardFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderTopWidth: 1,
-    paddingTop: 8,
-    marginTop: 8,
-  },
-  paginationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 14,
-    marginTop: 24,
-  },
-  pageBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 999,
     borderWidth: 1,
+  },
+  filterChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  albumFilterSection: {
+    gap: 10,
+  },
+  albumSearchResultsSection: {
+    gap: 8,
+  },
+  emptyCommunitiesHint: {
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+  },
+  searchAlbumCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  searchAlbumCover: {
+    width: 48,
+    height: 48,
+    borderRadius: 10,
+  },
+  searchAlbumActionBtn: {
+    maxWidth: 132,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  circleCommunitiesRow: {
+    gap: 14,
+    paddingVertical: 2,
+  },
+  circleCommunityItem: {
+    width: 78,
+    alignItems: 'center',
+    gap: 6,
+  },
+  circleCommunityRing: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    borderWidth: 2,
+    padding: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  circleCommunityCover: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+  },
+  circleCommunityTitle: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    textAlign: 'center',
+    lineHeight: 14.5,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sectionHeading: {
+    fontSize: 15,
+    fontWeight: '800',
+    flex: 1,
+  },
+  clearAlbumFilterBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  albumFilterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 6,
+    paddingRight: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    maxWidth: 190,
+  },
+  albumFilterCover: {
+    width: 32,
+    height: 32,
+    borderRadius: 7,
+  },
+  albumFilterTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  albumFilterMeta: {
+    fontSize: 10.5,
+  },
+  reviewsListContainer: {
+    gap: 12,
+  },
+  socialReviewsWrapper: {
+    marginHorizontal: -14,
+    gap: 0,
+  },
+  feedDivider: {
+    height: StyleSheet.hairlineWidth,
+    width: '100%',
+  },
+  emptyCard: {
+    padding: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  emptyText: {
+    fontSize: 13,
+    textAlign: 'center',
+  },
+  reviewCard: {
+    padding: 14,
+    borderRadius: 18,
+    borderWidth: 1,
+    gap: 12,
+  },
+  reviewCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  userInfoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  userAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+  },
+  userNameText: {
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  timeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 2,
+  },
+  timeAgoText: {
+    fontSize: 11,
+  },
+  ratingBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  ratingBadgeText: {
+    fontSize: 11.5,
+    fontWeight: '900',
+  },
+  reviewCommentText: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    fontStyle: 'italic',
+  },
+  albumAttachmentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  albumAttachmentCover: {
+    width: 42,
+    height: 42,
+    borderRadius: 8,
+  },
+  albumAttachmentTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  albumAttachmentArtist: {
+    fontSize: 11,
+  },
+  cardActionsFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 18,
+    paddingTop: 4,
+  },
+  actionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  actionBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  loadMoreBtn: {
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    marginTop: 6,
   },
 });
