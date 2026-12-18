@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
   ScrollView,
+  RefreshControl,
   TextInput,
   TouchableOpacity,
   ActivityIndicator,
@@ -14,189 +15,331 @@ import {
   Disc,
   Mic,
   Music,
-  User,
   Award,
   X,
-  Star,
   Radio,
+  Layers,
+  Building2,
+  Users,
+  ChevronDown,
 } from 'lucide-react-native';
+import {
+  searchUsersByUsername,
+  type UserSearchResult,
+} from '@/services/profile.service';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useSettings } from '@/context/SettingsContext';
+import { useAuth } from '@/context/AuthContext';
+import { AppEvents } from '@/services/storage';
+import { useTabBarScroll } from '@/hooks/use-tab-bar-scroll';
 import {
   type CatalogArtist,
   type CatalogAlbum,
   type CatalogTrack,
-  FEATURED_ARTISTS,
-  INITIAL_TOP_TRACKS,
-  getInternalAlbumsStore,
-  searchLocalCatalogInstant,
   searchAlbumsInMusicBrainz,
   searchArtistsInMusicBrainz,
   searchTracksInMusicBrainz,
-  getFollowedArtistIds,
-  toggleFollowArtist,
   subscribeAlbumsUpdated,
 } from '@/services/musicBrainz.service';
+import {
+  getFeaturedArtistsFromSupabase,
+  getPopularAlbumsFromSupabase,
+  getTopTracksFromSupabase,
+  getGenresFromSupabase,
+  getRecordLabelsFromSupabase,
+  searchCatalogInSupabase,
+  getFollowedArtistIdsFromSupabase,
+  toggleFollowArtistInSupabase,
+  type GenreRecord,
+  type RecordLabelRecord,
+} from '@/services/catalog.service';
+import { safeSemanticKey } from '@/utils/text';
+import { showDynamicToast } from '@/context/ToastContext';
 import { CoverImage } from '@/components/CoverImage';
+import { RecordLabelLogo } from '@/components/RecordLabelLogo';
+import { PageHeader } from '@/components/PageHeader';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type SearchCategory =
   | 'all'
+  | 'user'
   | 'artist'
+  | 'track'
   | 'album'
   | 'ep'
-  | 'single'
-  | 'track'
-  | 'user';
-
-interface CommunityUser {
-  id: string;
-  name: string;
-  username: string;
-  avatar: string;
-  bio: string;
-  route: string;
-}
-
-const COMMUNITY_USERS: CommunityUser[] = [
-  {
-    id: 'user-1',
-    name: 'Ana Beatriz',
-    username: 'anabeat',
-    avatar:
-      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=65&w=250&auto=format&fit=crop',
-    bio: 'Amante de música pop, indie e crítica sonora.',
-    route: '/(tabs)/profile',
-  },
-  {
-    id: 'user-2',
-    name: 'Lucas Sound',
-    username: 'lucas_snd',
-    avatar:
-      'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?q=65&w=150',
-    bio: 'Entusiasta de álbuns conceituais e vinil.',
-    route: '/user/lucas_snd',
-  },
-  {
-    id: 'user-3',
-    name: 'Beat Critic',
-    username: 'beatcritic',
-    avatar:
-      'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?q=65&w=150',
-    bio: 'Crítico de música eletrônica, rock e hip-hop.',
-    route: '/user/beatcritic',
-  },
-];
+  | 'genre'
+  | 'label';
 
 export default function GlobalSearchScreen() {
   const { colors } = useAppTheme();
+  const { t, tr } = useSettings();
+  const { user } = useAuth();
+  const insets = useSafeAreaInsets();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<SearchCategory>('all');
+  const [selectedGenre, setSelectedGenre] = useState<string | null>(null);
+  const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
-  const [artists, setArtists] = useState<CatalogArtist[]>(() =>
-    FEATURED_ARTISTS.slice(0, 10)
-  );
-  const [releases, setReleases] = useState<CatalogAlbum[]>(() =>
-    getInternalAlbumsStore()
-  );
-  const [tracks, setTracks] = useState<CatalogTrack[]>(() =>
-    INITIAL_TOP_TRACKS.slice(0, 10)
-  );
-  const [users, setUsers] = useState<CommunityUser[]>(COMMUNITY_USERS);
+  const [initialArtists, setInitialArtists] = useState<CatalogArtist[]>([]);
+  const [initialReleases, setInitialReleases] = useState<CatalogAlbum[]>([]);
+  const [initialTracks, setInitialTracks] = useState<CatalogTrack[]>([]);
+  const [musicGenres, setMusicGenres] = useState<GenreRecord[]>([]);
+  const [recordLabels, setRecordLabels] = useState<RecordLabelRecord[]>([]);
 
-  const [followedIds, setFollowedIds] = useState<string[]>(() =>
-    getFollowedArtistIds()
-  );
+  const [artists, setArtists] = useState<CatalogArtist[]>([]);
+  const [releases, setReleases] = useState<CatalogAlbum[]>([]);
+  const [tracks, setTracks] = useState<CatalogTrack[]>([]);
+  const [matchedUsers, setMatchedUsers] = useState<UserSearchResult[]>([]);
+  const [visibleUsersCount, setVisibleUsersCount] = useState<number>(10);
+
+  const [followedIds, setFollowedIds] = useState<string[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const artistsScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const handleTabBarScroll = useTabBarScroll();
 
   useEffect(() => {
-    const unsubscribe = subscribeAlbumsUpdated(() => {
-      setFollowedIds(getFollowedArtistIds());
+    return AppEvents.on('musicpostr:tab-scroll-top:artists', () => {
+      artistsScrollRef.current?.scrollTo({ y: 0, animated: true });
     });
-    return unsubscribe;
   }, []);
 
-  const handleToggleFollow = (artist: CatalogArtist) => {
-    const nextIds = toggleFollowArtist(artist);
-    setFollowedIds(nextIds);
+  useEffect(() => {
+    let active = true;
+    const loadCatalog = async () => {
+      const [dbArtists, dbAlbums, dbTracks, dbGenres, dbLabels] = await Promise.all([
+        getFeaturedArtistsFromSupabase(15),
+        getPopularAlbumsFromSupabase(24),
+        getTopTracksFromSupabase(15),
+        getGenresFromSupabase(),
+        getRecordLabelsFromSupabase(),
+      ]);
+      if (!active) return;
+      const normSimple = (v: string) =>
+        String(v || '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '');
+
+      const seenArt = new Set<string>();
+      const uniqueInitArtists = dbArtists.filter((a) => {
+        const k = normSimple(a.name);
+        if (!k || seenArt.has(k)) return false;
+        seenArt.add(k);
+        return true;
+      });
+      const seenAlb = new Set<string>();
+      const uniqueInitAlbums = dbAlbums.filter((a) => {
+        const k = `${normSimple(a.title)}::${normSimple(a.artist?.name || '')}`;
+        if (!a.title || seenAlb.has(k)) return false;
+        seenAlb.add(k);
+        return true;
+      });
+      const seenTr = new Set<string>();
+      const uniqueInitTracks = dbTracks.filter((trItem) => {
+        const k = `${normSimple(trItem.title)}::${normSimple(trItem.artist?.name || '')}`;
+        if (!trItem.title || seenTr.has(k)) return false;
+        seenTr.add(k);
+        return true;
+      });
+
+      setInitialArtists(uniqueInitArtists);
+      setInitialReleases(uniqueInitAlbums);
+      setInitialTracks(uniqueInitTracks);
+      setMusicGenres(dbGenres);
+      setRecordLabels(dbLabels);
+      setArtists(uniqueInitArtists);
+      setReleases(uniqueInitAlbums);
+      setTracks(uniqueInitTracks);
+      setIsInitialLoading(false);
+    };
+    loadCatalog();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadFollowed = async () => {
+      if (!user) {
+        if (active) setFollowedIds([]);
+        return;
+      }
+      const ids = await getFollowedArtistIdsFromSupabase(user.id);
+      if (active) setFollowedIds(ids);
+    };
+    loadFollowed();
+    const unsubscribe = subscribeAlbumsUpdated(() => {
+      loadFollowed();
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [user]);
+
+  const handleToggleFollow = async (artist: CatalogArtist) => {
+    if (!user) {
+      router.push('/login' as any);
+      return;
+    }
+    const currentlyFollowing = followedIds.includes(artist.id);
+    setFollowedIds((prev) =>
+      currentlyFollowing ? prev.filter((id) => id !== artist.id) : [...prev, artist.id]
+    );
+    await toggleFollowArtistInSupabase(user.id, artist, currentlyFollowing);
+    showDynamicToast({
+      title: currentlyFollowing ? tr('Deixou de seguir') : tr('Seguindo artista'),
+      subtitle: artist.name,
+      type: currentlyFollowing ? 'info' : 'success',
+      imageUri: artist.imageUrl || undefined,
+    });
+  };
+
+  const handleSelectGenre = (genre: string) => {
+    if (selectedGenre === genre) {
+      setSelectedGenre(null);
+      setSearchQuery('');
+    } else {
+      setSelectedGenre(genre);
+      setSelectedLabel(null);
+      setSearchQuery(genre);
+    }
+  };
+
+  const handleSelectLabel = (label: string) => {
+    router.push(`/label/${encodeURIComponent(label)}` as any);
   };
 
   useEffect(() => {
     let isMounted = true;
     const trimmed = searchQuery.trim();
+    const isAtUserQuery = trimmed.startsWith('@');
+    const shouldSearchUsers = activeCategory === 'user' || isAtUserQuery;
+
+    if (shouldSearchUsers) {
+      setIsLoading(true);
+      const timer = setTimeout(async () => {
+        try {
+          const results = await searchUsersByUsername(trimmed, 40);
+          if (isMounted) {
+            const seenUsernames = new Set<string>();
+            const dedupUsers = results.filter((u) => {
+              const key = u.username.toLowerCase().trim();
+              if (!key || seenUsernames.has(key)) return false;
+              seenUsernames.add(key);
+              return true;
+            });
+            setMatchedUsers(dedupUsers);
+            setVisibleUsersCount(10);
+          }
+        } finally {
+          if (isMounted) setIsLoading(false);
+        }
+      }, 200);
+      return () => {
+        isMounted = false;
+        clearTimeout(timer);
+      };
+    }
 
     if (!trimmed) {
-      setArtists(FEATURED_ARTISTS.slice(0, 10));
-      setReleases(getInternalAlbumsStore());
-      setTracks(INITIAL_TOP_TRACKS.slice(0, 10));
-      setUsers(COMMUNITY_USERS);
+      setArtists(initialArtists);
+      setReleases(initialReleases);
+      setTracks(initialTracks);
+      setMatchedUsers([]);
       setIsLoading(false);
       return;
     }
 
-    // Resultados instantâneos locais
-    const local = searchLocalCatalogInstant(trimmed);
-    const matchedUsers = COMMUNITY_USERS.filter(
-      (u) =>
-        u.name.toLowerCase().includes(trimmed.toLowerCase()) ||
-        u.username.toLowerCase().includes(trimmed.toLowerCase()) ||
-        u.bio.toLowerCase().includes(trimmed.toLowerCase())
-    );
-
-    setArtists(local.artists);
-    setReleases(local.albums);
-    setTracks(local.tracks);
-    setUsers(matchedUsers);
-
-    const hasInstant =
-      local.artists.length > 0 ||
-      local.albums.length > 0 ||
-      local.tracks.length > 0 ||
-      matchedUsers.length > 0;
-    setIsLoading(!hasInstant);
+    setIsLoading(true);
 
     const timer = setTimeout(async () => {
       try {
         const shouldSearchArtists =
-          activeCategory === 'all' || activeCategory === 'artist';
+          activeCategory === 'all' ||
+          activeCategory === 'artist' ||
+          activeCategory === 'genre' ||
+          activeCategory === 'label';
         const shouldSearchReleases =
           activeCategory === 'all' ||
           activeCategory === 'album' ||
           activeCategory === 'ep' ||
-          activeCategory === 'single';
+          activeCategory === 'genre';
         const shouldSearchTracks =
           activeCategory === 'all' || activeCategory === 'track';
 
-        const [artistRes, albumRes, trackRes] = await Promise.all([
+        const [dbLocal, artistRes, albumRes, trackRes] = await Promise.all([
+          searchCatalogInSupabase(trimmed),
           shouldSearchArtists
-            ? searchArtistsInMusicBrainz(trimmed, 12, 0)
-            : Promise.resolve({ artists: local.artists, total: 0 }),
+            ? searchArtistsInMusicBrainz(trimmed, 14, 0)
+            : Promise.resolve({ artists: [] as CatalogArtist[], total: 0 }),
           shouldSearchReleases
             ? searchAlbumsInMusicBrainz(trimmed, 18, 0)
-            : Promise.resolve({ albums: local.albums, total: 0 }),
+            : Promise.resolve({ albums: [] as CatalogAlbum[], total: 0 }),
           shouldSearchTracks
             ? searchTracksInMusicBrainz(trimmed, 10)
-            : Promise.resolve(local.tracks),
+            : Promise.resolve([] as CatalogTrack[]),
         ]);
 
         if (!isMounted) return;
 
-        // Mesclar artistas
-        const artistMap = new Map<string, CatalogArtist>();
-        local.artists.forEach((a) => artistMap.set(a.id, a));
-        artistRes.artists.forEach((a) => artistMap.set(a.id, a));
-        setArtists(Array.from(artistMap.values()));
+        const normKey = (val: string) => {
+          const stripped = String(val || '')
+            .replace(/\s*\([^)]*(?:deluxe|remaster|edition|version|explicit|clean|bonus)[^)]*\)/gi, '')
+            .trim();
+          return safeSemanticKey(stripped || val);
+        };
 
-        // Mesclar álbuns / EPs / singles
-        const releaseMap = new Map<string, CatalogAlbum>();
-        local.albums.forEach((r) => releaseMap.set(r.id, r));
-        albumRes.albums.forEach((r) => releaseMap.set(r.id, r));
-        setReleases(Array.from(releaseMap.values()));
+        // Mesclar artistas oficiais sem duplicatas (por ID e por nome normalizado)
+        // Prioriza resultados validados com obras publicadas (`artistRes.artists`)
+        const artistByName = new Map<string, CatalogArtist>();
+        const artistIds = new Set<string>();
+        const pushArtist = (a: CatalogArtist) => {
+          const nameKey = normKey(a.name);
+          if (!nameKey || artistIds.has(a.id) || artistByName.has(nameKey)) return;
+          artistIds.add(a.id);
+          artistByName.set(nameKey, a);
+        };
+        artistRes.artists.forEach(pushArtist);
+        dbLocal.artists
+          .filter((a) => Boolean(a.name && (a.nbFans > 0 || a.imageUrl || a.genre !== 'Artista')))
+          .forEach(pushArtist);
+        setArtists(Array.from(artistByName.values()));
 
-        // Mesclar músicas
-        const trackMap = new Map<string, CatalogTrack>();
-        local.tracks.forEach((t) => trackMap.set(t.id, t));
-        trackRes.forEach((t) => trackMap.set(t.id, t));
-        setTracks(Array.from(trackMap.values()));
+        // Mesclar álbuns / EPs sem duplicatas (por ID e por título+artista normalizado)
+        const releaseByKey = new Map<string, CatalogAlbum>();
+        const releaseIds = new Set<string>();
+        const pushRelease = (r: CatalogAlbum) => {
+          const rKey = `${normKey(r.title)}::${normKey(r.artist?.name || '')}`;
+          if (!r.title || releaseIds.has(r.id) || (rKey !== '::' && releaseByKey.has(rKey))) {
+            return;
+          }
+          releaseIds.add(r.id);
+          releaseByKey.set(rKey, r);
+        };
+        dbLocal.albums.forEach(pushRelease);
+        albumRes.albums.forEach(pushRelease);
+        setReleases(Array.from(releaseByKey.values()));
+
+        // Mesclar músicas sem duplicatas (por ID e por título+artista normalizado)
+        const trackByKey = new Map<string, CatalogTrack>();
+        const trackIds = new Set<string>();
+        const pushTrack = (trItem: CatalogTrack) => {
+          const tKey = `${normKey(trItem.title)}::${normKey(trItem.artist?.name || '')}`;
+          if (!trItem.title || trackIds.has(trItem.id) || (tKey !== '::' && trackByKey.has(tKey))) {
+            return;
+          }
+          trackIds.add(trItem.id);
+          trackByKey.set(tKey, trItem);
+        };
+        dbLocal.tracks.forEach(pushTrack);
+        trackRes.forEach(pushTrack);
+        setTracks(Array.from(trackByKey.values()));
       } catch {
         // ignore network errors
       } finally {
@@ -210,38 +353,50 @@ export default function GlobalSearchScreen() {
       isMounted = false;
       clearTimeout(timer);
     };
-  }, [searchQuery, activeCategory]);
+  }, [searchQuery, activeCategory, initialArtists, initialReleases, initialTracks]);
 
   const filteredAlbums = releases.filter((r) => r.record_type === 'album');
   const filteredEps = releases.filter((r) => r.record_type === 'ep');
-  const filteredSingles = releases.filter((r) => r.record_type === 'single');
 
+  const isAtUserSearch = searchQuery.trim().startsWith('@');
+  const showUsers =
+    (activeCategory === 'user' || isAtUserSearch) && matchedUsers.length > 0;
   const showArtists =
-    (activeCategory === 'all' || activeCategory === 'artist') &&
+    !isAtUserSearch &&
+    (activeCategory === 'all' ||
+      activeCategory === 'artist' ||
+      activeCategory === 'genre' ||
+      activeCategory === 'label') &&
     artists.length > 0;
-  const showAlbums =
-    (activeCategory === 'all' || activeCategory === 'album') &&
-    (activeCategory === 'album' ? releases.length > 0 : filteredAlbums.length > 0);
-  const showEps =
-    (activeCategory === 'all' || activeCategory === 'ep') &&
-    filteredEps.length > 0;
-  const showSingles =
-    (activeCategory === 'all' || activeCategory === 'single') &&
-    filteredSingles.length > 0;
   const showTracks =
+    !isAtUserSearch &&
     (activeCategory === 'all' || activeCategory === 'track') &&
     tracks.length > 0;
-  const showUsers =
-    (activeCategory === 'all' || activeCategory === 'user') &&
-    users.length > 0;
+  const showAlbums =
+    !isAtUserSearch &&
+    (activeCategory === 'all' || activeCategory === 'album') &&
+    (activeCategory === 'album'
+      ? releases.length > 0
+      : filteredAlbums.length > 0);
+  const showEps =
+    !isAtUserSearch &&
+    (activeCategory === 'all' || activeCategory === 'ep') &&
+    filteredEps.length > 0;
+  const showGenres =
+    !isAtUserSearch &&
+    (activeCategory === 'all' || activeCategory === 'genre');
+  const showLabels =
+    !isAtUserSearch &&
+    (activeCategory === 'all' || activeCategory === 'label');
 
   const hasAnyResult =
+    showUsers ||
     showArtists ||
+    showTracks ||
     showAlbums ||
     showEps ||
-    showSingles ||
-    showTracks ||
-    showUsers;
+    showGenres ||
+    showLabels;
 
   const albumsToRender =
     activeCategory === 'album'
@@ -250,28 +405,79 @@ export default function GlobalSearchScreen() {
         : releases
       : filteredAlbums;
 
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const visibleGenres =
+    normalizedSearch && !selectedGenre
+      ? musicGenres.filter((g) => g.name.toLowerCase().includes(normalizedSearch))
+      : musicGenres;
+  const visibleLabels =
+    normalizedSearch && !selectedLabel
+      ? recordLabels.filter(
+          (l) =>
+            l.name.toLowerCase().includes(normalizedSearch) ||
+            l.desc.toLowerCase().includes(normalizedSearch)
+        )
+      : recordLabels;
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      const [dbArtists, dbAlbums, dbTracks] = await Promise.all([
+        getFeaturedArtistsFromSupabase(24),
+        getPopularAlbumsFromSupabase(24),
+        getTopTracksFromSupabase(20),
+      ]);
+      setInitialArtists(dbArtists);
+      setInitialReleases(dbAlbums);
+      setInitialTracks(dbTracks);
+      setArtists(dbArtists);
+      setReleases(dbAlbums);
+      setTracks(dbTracks);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  if (isInitialLoading && artists.length === 0 && releases.length === 0) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: colors.background,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
+
   return (
     <ScrollView
+      ref={artistsScrollRef}
       style={{ flex: 1, backgroundColor: colors.background }}
-      contentContainerStyle={styles.container}
+      contentContainerStyle={[
+        styles.container,
+        { paddingTop: Math.max(insets.top, 16) },
+      ]}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
+      onScroll={handleTabBarScroll}
+      scrollEventThrottle={32}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          tintColor={colors.primary}
+          colors={[colors.primary]}
+        />
+      }
     >
-      {/* Header de Busca Unificada */}
-      <View
-        style={[
-          styles.headerBox,
-          { borderBottomColor: colors.border },
-        ]}
-      >
-        <Text style={[styles.pageTitle, { color: colors.foreground }]}>
-          Buscar no Musicpostr
-        </Text>
-        <Text style={[styles.pageSubtitle, { color: colors.mutedForeground }]}>
-          Encontre artistas, músicas, usuários, álbuns, EPs e singles em todo o
-          catálogo e comunidade.
-        </Text>
-
+      {/* Título Principal da Página */}
+      <PageHeader title={t('search.title')} />
+      {/* Barra de pesquisa e Filtros no topo (Sem sessão de introdução) */}
+      <View style={styles.topFilterBar}>
         <View
           style={[
             styles.searchBox,
@@ -281,22 +487,55 @@ export default function GlobalSearchScreen() {
             },
           ]}
         >
-          <Search size={17} color={colors.mutedForeground} />
+          <Search size={18} color={colors.mutedForeground} />
           <TextInput
-            placeholder="Buscar artistas, músicas, álbuns, EPs, singles ou usuários..."
+            placeholder={t('search.placeholder')}
             placeholderTextColor={colors.mutedForeground}
             value={searchQuery}
-            onChangeText={setSearchQuery}
+            onChangeText={(text) => {
+              setSearchQuery(text);
+              if (text.trim().startsWith('@') && activeCategory !== 'user') {
+                setActiveCategory('user');
+              }
+              if (!text) {
+                setSelectedGenre(null);
+                setSelectedLabel(null);
+              }
+            }}
             style={[styles.searchInput, { color: colors.foreground }]}
           />
           {searchQuery.length > 0 && (
-            <TouchableOpacity onPress={() => setSearchQuery('')}>
-              <X size={17} color={colors.mutedForeground} />
+            <TouchableOpacity
+              onPress={() => {
+                setSearchQuery('');
+                setSelectedGenre(null);
+                setSelectedLabel(null);
+              }}
+            >
+              <X size={18} color={colors.mutedForeground} />
             </TouchableOpacity>
           )}
         </View>
 
-        {/* Abas de Categoria */}
+        {/* Indicador de carregamento logo abaixo do campo de busca */}
+        {isLoading && Boolean(searchQuery.trim()) && (
+          <View
+            style={[
+              styles.searchLoadingBar,
+              {
+                backgroundColor: colors.card,
+                borderColor: `${colors.primary}35`,
+              },
+            ]}
+          >
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={[styles.searchLoadingText, { color: colors.mutedForeground }]}>
+              {tr('Buscando resultados...')}
+            </Text>
+          </View>
+        )}
+
+        {/* Abas / Filtros de Categoria */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -304,13 +543,14 @@ export default function GlobalSearchScreen() {
         >
           {(
             [
-              { key: 'all', label: 'Tudo' },
-              { key: 'artist', label: 'Artistas' },
-              { key: 'track', label: 'Músicas' },
-              { key: 'album', label: 'Álbuns' },
+              { key: 'all', label: t('search.tab.all') },
+              { key: 'user', label: `@ ${t('search.tab.users')}` },
+              { key: 'artist', label: t('search.tab.artists') },
+              { key: 'track', label: t('album.tracks') },
+              { key: 'album', label: t('search.tab.albums') },
               { key: 'ep', label: 'EPs' },
-              { key: 'single', label: 'Singles' },
-              { key: 'user', label: 'Usuários' },
+              { key: 'genre', label: t('album.genre') },
+              { key: 'label', label: t('search.tab.labels') },
             ] as const
           ).map((cat) => {
             const active = activeCategory === cat.key;
@@ -325,6 +565,7 @@ export default function GlobalSearchScreen() {
                     borderColor: active ? colors.primary : colors.border,
                   },
                 ]}
+                activeOpacity={0.8}
               >
                 <Text
                   style={{
@@ -345,7 +586,7 @@ export default function GlobalSearchScreen() {
         <View style={styles.emptyBox}>
           <ActivityIndicator size="large" color={colors.primary} />
           <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
-            Pesquisando no catálogo e na comunidade...
+            {tr('Pesquisando no catálogo...')}
           </Text>
         </View>
       ) : !hasAnyResult ? (
@@ -358,12 +599,114 @@ export default function GlobalSearchScreen() {
               textAlign: 'center',
             }}
           >
-            {`Nenhum resultado encontrado para "${searchQuery}" nesta categoria.`}
+            {`Nenhum resultado encontrado para "${searchQuery}".`}
           </Text>
         </View>
       ) : (
         <View style={{ gap: 20 }}>
-          {/* 1. Artistas */}
+          {/* 0. Usuários (@username) */}
+          {showUsers && (
+            <View style={styles.sectionBlock}>
+              <View style={styles.sectionHeaderRow}>
+                <Users size={17} color={colors.primary} />
+                <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+                  {tr(`Usuários (${matchedUsers.length})`)}
+                </Text>
+              </View>
+              <View style={{ gap: 10 }}>
+                {matchedUsers.slice(0, visibleUsersCount).map((u) => (
+                  <TouchableOpacity
+                    key={u.id}
+                    onPress={() => router.push(`/user/${u.username}` as any)}
+                    activeOpacity={0.85}
+                    style={[
+                      styles.userSearchCard,
+                      { backgroundColor: colors.card, borderColor: colors.border },
+                    ]}
+                  >
+                    <CoverImage
+                      uri={u.avatar}
+                      style={styles.userSearchAvatar}
+                      fallbackType="artist"
+                    />
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text
+                        style={{
+                          fontSize: 14,
+                          fontWeight: '800',
+                          color: colors.foreground,
+                        }}
+                        numberOfLines={1}
+                      >
+                        {u.name}
+                      </Text>
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: '700',
+                          color: colors.primary,
+                        }}
+                        numberOfLines={1}
+                      >
+                        @{u.username}
+                      </Text>
+                      {Boolean(u.bio) && (
+                        <Text
+                          style={{ fontSize: 11.5, color: colors.mutedForeground }}
+                          numberOfLines={1}
+                        >
+                          {u.bio}
+                        </Text>
+                      )}
+                    </View>
+                    <View
+                      style={[
+                        styles.userSearchBtn,
+                        { backgroundColor: colors.secondary, borderColor: colors.border },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: '700',
+                          color: colors.foreground,
+                        }}
+                      >
+                        {tr('Ver Perfil')}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                ))}
+                {visibleUsersCount < matchedUsers.length && (
+                  <TouchableOpacity
+                    onPress={() =>
+                      setVisibleUsersCount((prev) =>
+                        Math.min(matchedUsers.length, prev + 10)
+                      )
+                    }
+                    activeOpacity={0.85}
+                    style={[
+                      styles.loadMoreUsersBtn,
+                      { backgroundColor: colors.card, borderColor: colors.border },
+                    ]}
+                  >
+                    <ChevronDown size={15} color={colors.primary} />
+                    <Text
+                      style={{
+                        fontSize: 12.5,
+                        fontWeight: '800',
+                        color: colors.primary,
+                      }}
+                    >
+                      {tr(`Ver mais usuários (+${Math.min(10, matchedUsers.length - visibleUsersCount)})`)}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            </View>
+          )}
+
+          {/* 1. Artistas em alta */}
           {showArtists && (
             <View style={styles.sectionBlock}>
               <View style={styles.sectionHeaderRow}>
@@ -371,13 +714,15 @@ export default function GlobalSearchScreen() {
                 <Text
                   style={[styles.sectionTitle, { color: colors.foreground }]}
                 >
-                  Artistas ({artists.length})
+                  {searchQuery
+                    ? `${t('search.tab.artists')} (${artists.length})`
+                    : t('search.trendingArtists')}
                 </Text>
               </View>
 
               <View style={{ gap: 8 }}>
                 {artists
-                  .slice(0, activeCategory === 'artist' ? 24 : 5)
+                  .slice(0, activeCategory === 'artist' ? 24 : 6)
                   .map((artist) => {
                     const isFollowing = followedIds.includes(artist.id);
                     return (
@@ -400,8 +745,10 @@ export default function GlobalSearchScreen() {
                         >
                           <CoverImage
                             uri={artist.imageUrl}
+                            artistName={artist.name}
                             style={[styles.thumb, { borderRadius: 999 }]}
                             fallbackType="artist"
+                            quality="low"
                           />
                           <View style={{ flex: 1 }}>
                             <Text
@@ -409,7 +756,6 @@ export default function GlobalSearchScreen() {
                                 styles.itemTitle,
                                 { color: colors.foreground },
                               ]}
-                              numberOfLines={1}
                             >
                               {artist.name}
                             </Text>
@@ -420,7 +766,7 @@ export default function GlobalSearchScreen() {
                               ]}
                               numberOfLines={1}
                             >
-                              Artista • {artist.genre || 'Catálogo'}
+                              {tr('Artista •')} {tr(artist.genre || 'Oficial')}
                             </Text>
                           </View>
                         </TouchableOpacity>
@@ -450,7 +796,7 @@ export default function GlobalSearchScreen() {
                               color: isFollowing ? '#fff' : colors.foreground,
                             }}
                           >
-                            {isFollowing ? 'Seguindo' : 'Seguir'}
+                            {isFollowing ? tr('Seguindo') : tr('Seguir')}
                           </Text>
                         </TouchableOpacity>
                       </View>
@@ -460,7 +806,7 @@ export default function GlobalSearchScreen() {
             </View>
           )}
 
-          {/* 2. Músicas */}
+          {/* 2. Musicas em alta */}
           {showTracks && (
             <View style={styles.sectionBlock}>
               <View style={styles.sectionHeaderRow}>
@@ -468,13 +814,15 @@ export default function GlobalSearchScreen() {
                 <Text
                   style={[styles.sectionTitle, { color: colors.foreground }]}
                 >
-                  Músicas ({tracks.length})
+                  {searchQuery
+                    ? tr(`Músicas (${tracks.length})`)
+                    : tr('Musicas em alta')}
                 </Text>
               </View>
 
               <View style={{ gap: 8 }}>
                 {tracks
-                  .slice(0, activeCategory === 'track' ? 24 : 5)
+                  .slice(0, activeCategory === 'track' ? 24 : 6)
                   .map((track) => (
                     <TouchableOpacity
                       key={track.id}
@@ -496,7 +844,10 @@ export default function GlobalSearchScreen() {
                     >
                       <CoverImage
                         uri={track.album?.cover_medium}
+                        albumTitle={track.album?.title || track.title}
+                        albumArtist={track.artist?.name}
                         style={styles.thumb}
+                        quality="low"
                       />
                       <View style={{ flex: 1 }}>
                         <Text
@@ -504,7 +855,6 @@ export default function GlobalSearchScreen() {
                             styles.itemTitle,
                             { color: colors.foreground },
                           ]}
-                          numberOfLines={1}
                         >
                           {track.title}
                         </Text>
@@ -513,9 +863,8 @@ export default function GlobalSearchScreen() {
                             styles.itemSubtitle,
                             { color: colors.mutedForeground },
                           ]}
-                          numberOfLines={1}
                         >
-                          Música • {track.artist?.name} • {track.album?.title}
+                          {tr('Música •')} {track.artist?.name} • {track.album?.title}
                         </Text>
                       </View>
                       <Text
@@ -525,7 +874,7 @@ export default function GlobalSearchScreen() {
                           color: colors.primary,
                         }}
                       >
-                        Ouvir →
+                        {tr('Ouvir →')}
                       </Text>
                     </TouchableOpacity>
                   ))}
@@ -541,7 +890,9 @@ export default function GlobalSearchScreen() {
                 <Text
                   style={[styles.sectionTitle, { color: colors.foreground }]}
                 >
-                  Álbuns ({albumsToRender.length})
+                  {searchQuery
+                    ? `${t('search.tab.albums')} (${albumsToRender.length})`
+                    : t('search.featuredAlbums')}
                 </Text>
               </View>
 
@@ -563,7 +914,10 @@ export default function GlobalSearchScreen() {
                     >
                       <CoverImage
                         uri={album.cover_medium || album.cover_big}
+                        albumTitle={album.title}
+                        albumArtist={album.artist?.name}
                         style={styles.thumb}
+                        quality="low"
                       />
                       <View style={{ flex: 1 }}>
                         <Text
@@ -571,7 +925,6 @@ export default function GlobalSearchScreen() {
                             styles.itemTitle,
                             { color: colors.foreground },
                           ]}
-                          numberOfLines={1}
                         >
                           {album.title}
                         </Text>
@@ -580,40 +933,27 @@ export default function GlobalSearchScreen() {
                             styles.itemSubtitle,
                             { color: colors.mutedForeground },
                           ]}
-                          numberOfLines={1}
                         >
-                          Álbum • {album.artist?.name} •{' '}
+                          {tr('Álbum •')} {album.artist?.name} •{' '}
                           {album.release_date?.substring(0, 4) || '2025'}
                         </Text>
                       </View>
-                      <View
-                        style={[
-                          styles.scoreBadge,
-                          { backgroundColor: `${colors.primary}18` },
-                        ]}
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: '700',
+                          color: colors.primary,
+                        }}
                       >
-                        <Star
-                          size={11}
-                          color={colors.primary}
-                          fill={colors.primary}
-                        />
-                        <Text
-                          style={{
-                            fontSize: 11,
-                            fontWeight: '800',
-                            color: colors.primary,
-                          }}
-                        >
-                          {album.communityRating.toFixed(1)}
-                        </Text>
-                      </View>
+                        {tr('Ver álbum →')}
+                      </Text>
                     </TouchableOpacity>
                   ))}
               </View>
             </View>
           )}
 
-          {/* 4. EPs */}
+          {/* 4. EPS em alta */}
           {showEps && (
             <View style={styles.sectionBlock}>
               <View style={styles.sectionHeaderRow}>
@@ -621,12 +961,12 @@ export default function GlobalSearchScreen() {
                 <Text
                   style={[styles.sectionTitle, { color: colors.foreground }]}
                 >
-                  EPs ({filteredEps.length})
+                  {searchQuery ? `EPs (${filteredEps.length})` : tr('EPS em alta')}
                 </Text>
               </View>
 
               <View style={{ gap: 8 }}>
-                {filteredEps.map((ep) => (
+                {filteredEps.slice(0, 6).map((ep) => (
                   <TouchableOpacity
                     key={ep.id}
                     style={[
@@ -641,12 +981,14 @@ export default function GlobalSearchScreen() {
                   >
                     <CoverImage
                       uri={ep.cover_medium || ep.cover_big}
+                      albumTitle={ep.title}
+                      albumArtist={ep.artist?.name}
                       style={styles.thumb}
+                      quality="low"
                     />
                     <View style={{ flex: 1 }}>
                       <Text
                         style={[styles.itemTitle, { color: colors.foreground }]}
-                        numberOfLines={1}
                       >
                         {ep.title}
                       </Text>
@@ -655,7 +997,6 @@ export default function GlobalSearchScreen() {
                           styles.itemSubtitle,
                           { color: colors.mutedForeground },
                         ]}
-                        numberOfLines={1}
                       >
                         EP • {ep.artist?.name}
                       </Text>
@@ -667,7 +1008,7 @@ export default function GlobalSearchScreen() {
                         color: colors.primary,
                       }}
                     >
-                      Ver EP →
+                      {tr('Ver EP →')}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -675,128 +1016,222 @@ export default function GlobalSearchScreen() {
             </View>
           )}
 
-          {/* 5. Singles */}
-          {showSingles && (
+          {/* 5. Gênero Musical (antes de Buscar por gravadora) */}
+          {showGenres && (
             <View style={styles.sectionBlock}>
               <View style={styles.sectionHeaderRow}>
-                <Radio size={17} color={colors.amber} />
+                <Layers size={17} color={colors.primary} />
                 <Text
                   style={[styles.sectionTitle, { color: colors.foreground }]}
                 >
-                  Singles ({filteredSingles.length})
+                  {tr('Gênero musical')}
                 </Text>
               </View>
 
-              <View style={{ gap: 8 }}>
-                {filteredSingles.map((single) => (
-                  <TouchableOpacity
-                    key={single.id}
-                    style={[
-                      styles.itemRowCard,
-                      {
-                        backgroundColor: colors.card,
-                        borderColor: colors.border,
-                      },
-                    ]}
-                    onPress={() => router.push(`/album/${single.id}` as any)}
-                    activeOpacity={0.85}
-                  >
-                    <CoverImage
-                      uri={single.cover_medium || single.cover_big}
-                      style={styles.thumb}
-                    />
-                    <View style={{ flex: 1 }}>
-                      <Text
-                        style={[styles.itemTitle, { color: colors.foreground }]}
-                        numberOfLines={1}
-                      >
-                        {single.title}
-                      </Text>
-                      <Text
+              {activeCategory === 'genre' ? (
+                <View style={styles.wrappedChipsGrid}>
+                  {visibleGenres.map((item) => {
+                    const isSelected = selectedGenre === item.name;
+                    return (
+                      <TouchableOpacity
+                        key={item.name}
+                        onPress={() => handleSelectGenre(item.name)}
                         style={[
-                          styles.itemSubtitle,
-                          { color: colors.mutedForeground },
+                          styles.genreChip,
+                          {
+                            backgroundColor: isSelected
+                              ? colors.primary
+                              : colors.card,
+                            borderColor: isSelected
+                              ? colors.primary
+                              : colors.border,
+                          },
                         ]}
-                        numberOfLines={1}
+                        activeOpacity={0.8}
                       >
-                        Single • {single.artist?.name}
-                      </Text>
-                    </View>
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: '700',
-                        color: colors.primary,
-                      }}
-                    >
-                      Ver Single →
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+                        <Text style={styles.genreEmoji}>{item.emoji}</Text>
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            fontWeight: '700',
+                            color: isSelected ? '#fff' : colors.foreground,
+                          }}
+                        >
+                          {item.name}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ) : (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.chipsScrollRow}
+                >
+                  {visibleGenres.map((item) => {
+                    const isSelected = selectedGenre === item.name;
+                    return (
+                      <TouchableOpacity
+                        key={item.name}
+                        onPress={() => handleSelectGenre(item.name)}
+                        style={[
+                          styles.genreChip,
+                          {
+                            backgroundColor: isSelected
+                              ? colors.primary
+                              : colors.card,
+                            borderColor: isSelected
+                              ? colors.primary
+                              : colors.border,
+                          },
+                        ]}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.genreEmoji}>{item.emoji}</Text>
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            fontWeight: '700',
+                            color: isSelected ? '#fff' : colors.foreground,
+                          }}
+                        >
+                          {item.name}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              )}
             </View>
           )}
 
-          {/* 6. Usuários */}
-          {showUsers && (
+          {/* 6. Buscar por gravadora (ao final da página) */}
+          {showLabels && (
             <View style={styles.sectionBlock}>
               <View style={styles.sectionHeaderRow}>
-                <User size={17} color="#3b82f6" />
+                <Building2 size={17} color={colors.amber} />
                 <Text
                   style={[styles.sectionTitle, { color: colors.foreground }]}
                 >
-                  Usuários ({users.length})
+                  {tr('Buscar por gravadora')}
                 </Text>
               </View>
 
-              <View style={{ gap: 8 }}>
-                {users.map((user) => (
-                  <TouchableOpacity
-                    key={user.id}
-                    style={[
-                      styles.itemRowCard,
-                      {
-                        backgroundColor: colors.card,
-                        borderColor: colors.border,
-                      },
-                    ]}
-                    onPress={() => router.push(user.route as any)}
-                    activeOpacity={0.85}
-                  >
-                    <CoverImage
-                      uri={user.avatar}
-                      style={[styles.thumb, { borderRadius: 999 }]}
-                      fallbackType="artist"
-                    />
-                    <View style={{ flex: 1 }}>
-                      <Text
-                        style={[styles.itemTitle, { color: colors.foreground }]}
-                        numberOfLines={1}
-                      >
-                        {user.name}
-                      </Text>
-                      <Text
+              {activeCategory === 'label' ? (
+                <View style={styles.labelsGrid}>
+                  {visibleLabels.map((item) => {
+                    const isSelected = selectedLabel === item.name;
+                    return (
+                      <TouchableOpacity
+                        key={item.name}
+                        onPress={() => handleSelectLabel(item.name)}
                         style={[
-                          styles.itemSubtitle,
-                          { color: colors.mutedForeground },
+                          styles.labelCard,
+                          styles.labelCardGrid,
+                          {
+                            backgroundColor: isSelected
+                              ? `${colors.primary}22`
+                              : colors.card,
+                            borderColor: isSelected
+                              ? colors.primary
+                              : colors.border,
+                          },
                         ]}
-                        numberOfLines={1}
+                        activeOpacity={0.8}
                       >
-                        @{user.username} • {user.bio}
-                      </Text>
-                    </View>
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: '700',
-                        color: colors.primary,
-                      }}
-                    >
-                      Perfil →
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+                        <View style={styles.labelHeaderRow}>
+                          <RecordLabelLogo name={item.name} size={28} />
+                          <View style={{ flex: 1, gap: 1 }}>
+                            <Text
+                              style={[
+                                styles.labelCardTitle,
+                                {
+                                  color: isSelected
+                                    ? colors.primary
+                                    : colors.foreground,
+                                },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {item.name}
+                            </Text>
+                            {Boolean(item.desc) && (
+                              <Text
+                                style={[
+                                  styles.labelCardDesc,
+                                  { color: colors.mutedForeground },
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {item.desc}
+                              </Text>
+                            )}
+                          </View>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ) : (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.chipsScrollRow}
+                >
+                  {visibleLabels.map((item) => {
+                    const isSelected = selectedLabel === item.name;
+                    return (
+                      <TouchableOpacity
+                        key={item.name}
+                        onPress={() => handleSelectLabel(item.name)}
+                        style={[
+                          styles.labelCard,
+                          {
+                            backgroundColor: isSelected
+                              ? `${colors.primary}22`
+                              : colors.card,
+                            borderColor: isSelected
+                              ? colors.primary
+                              : colors.border,
+                          },
+                        ]}
+                        activeOpacity={0.8}
+                      >
+                        <View style={styles.labelHeaderRow}>
+                          <RecordLabelLogo name={item.name} size={28} />
+                          <View style={{ gap: 1, maxWidth: 160 }}>
+                            <Text
+                              style={[
+                                styles.labelCardTitle,
+                                {
+                                  color: isSelected
+                                    ? colors.primary
+                                    : colors.foreground,
+                                },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {item.name}
+                            </Text>
+                            {Boolean(item.desc) && (
+                              <Text
+                                style={[
+                                  styles.labelCardDesc,
+                                  { color: colors.mutedForeground },
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {item.desc}
+                              </Text>
+                            )}
+                          </View>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              )}
             </View>
           )}
         </View>
@@ -809,26 +1244,25 @@ const styles = StyleSheet.create({
   container: {
     padding: 14,
     paddingBottom: 110,
+    gap: 16,
   },
-  headerBox: {
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    marginBottom: 16,
+  pageHeaderBlock: {
+    paddingVertical: 2,
+    marginBottom: -4,
   },
-  pageTitle: {
-    fontSize: 22,
+  mainPageTitle: {
+    fontSize: 28,
     fontWeight: '900',
+    letterSpacing: -0.6,
   },
-  pageSubtitle: {
-    fontSize: 12,
-    lineHeight: 17,
-    marginTop: 4,
+  topFilterBar: {
+    gap: 12,
+    marginBottom: 4,
   },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginTop: 12,
     paddingHorizontal: 12,
     height: 44,
     borderRadius: 14,
@@ -839,15 +1273,75 @@ const styles = StyleSheet.create({
     fontSize: 13,
     paddingVertical: 0,
   },
+  searchLoadingBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  searchLoadingText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
   categoriesRow: {
     gap: 8,
-    marginTop: 12,
   },
   categoryChip: {
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 999,
     borderWidth: 1,
+  },
+  chipsScrollRow: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  genreChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  genreEmoji: {
+    fontSize: 13,
+  },
+  labelCard: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 3,
+  },
+  labelCardGrid: {
+    width: '48.5%',
+  },
+  wrappedChipsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  labelsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  labelHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  labelCardTitle: {
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  labelCardDesc: {
+    fontSize: 10.5,
   },
   emptyBox: {
     paddingVertical: 60,
@@ -864,7 +1358,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   sectionTitle: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: '800',
   },
   itemRowCard: {
@@ -903,12 +1397,34 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
   },
-  scoreBadge: {
+  userSearchCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 999,
+    gap: 10,
+    padding: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  userSearchAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+  },
+  userSearchBtn: {
+    paddingHorizontal: 10,
+    height: 30,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loadMoreUsersBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: 1,
   },
 });

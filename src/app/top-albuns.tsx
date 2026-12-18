@@ -9,49 +9,65 @@ import {
   Dimensions,
 } from 'react-native';
 import { router } from 'expo-router';
+import { safeGoBack } from '@/utils/navigation';
+import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
+import { formatRating } from '@/utils/rating';
 import {
-  ArrowLeft,
-  Disc,
   Headphones,
   Search,
   X,
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
-import { MobileHeader } from '@/components/MobileHeader';
+import { useSettings } from '@/context/SettingsContext';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PageHeader } from '@/components/PageHeader';
 import { CoverImage } from '@/components/CoverImage';
 import {
   type CatalogAlbum,
-  getPopularAlbumsByInternalActivity,
   subscribeAlbumsUpdated,
 } from '@/services/musicBrainz.service';
+import {
+  getPopularAlbumsFromSupabase,
+  getGenresFromSupabase,
+} from '@/services/catalog.service';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const CARD_WIDTH = (SCREEN_WIDTH - 42) / 2;
 
-const GENRES = [
-  'Todos',
-  'Pop',
-  'Rock',
-  'Hip-Hop',
-  'Eletrônica',
-  'Indie',
-  'R&B',
-  'Samba e pagode',
-];
-
 export default function TopAlbunsScreen() {
   const { colors } = useAppTheme();
+  const { t, tr } = useSettings();
+  const insets = useSafeAreaInsets();
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedGenre, setSelectedGenre] = useState('Todos');
-  const [allAlbums, setAllAlbums] = useState<CatalogAlbum[]>(() =>
-    getPopularAlbumsByInternalActivity(30)
-  );
+  const [genres, setGenres] = useState<string[]>(['Todos']);
+  const [allAlbums, setAllAlbums] = useState<CatalogAlbum[]>([]);
+  const [visibleCount, setVisibleCount] = useState(INFINITE_PAGE_SIZE);
 
   useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const [albumsData, genresData] = await Promise.all([
+        getPopularAlbumsFromSupabase(40),
+        getGenresFromSupabase(),
+      ]);
+      if (!active) return;
+      setAllAlbums(albumsData);
+      if (genresData.length > 0) {
+        setGenres(['Todos', ...genresData.map((g) => g.name)]);
+      } else {
+        const derived = Array.from(new Set(albumsData.map((a) => a.genreName).filter(Boolean)));
+        setGenres(['Todos', ...derived]);
+      }
+    };
+    load();
     const unsubscribe = subscribeAlbumsUpdated(() => {
-      setAllAlbums(getPopularAlbumsByInternalActivity(30));
+      load();
     });
-    return unsubscribe;
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   const filteredAlbums = allAlbums.filter((album) => {
@@ -66,41 +82,30 @@ export default function TopAlbunsScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <MobileHeader />
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={styles.container}
+        contentContainerStyle={[
+          styles.container,
+          { paddingTop: Math.max(insets.top, 16) },
+        ]}
         showsVerticalScrollIndicator={false}
+        scrollEventThrottle={32}
+        onScroll={(e) => {
+          if (visibleCount < filteredAlbums.length && isNearScrollBottom(e)) {
+            setVisibleCount((prev) =>
+              Math.min(filteredAlbums.length, prev + INFINITE_PAGE_SIZE)
+            );
+          }
+        }}
       >
-        <TouchableOpacity
-          style={styles.backBtn}
-          onPress={() => router.back()}
-        >
-          <ArrowLeft size={15} color={colors.mutedForeground} />
-          <Text
-            style={{
-              fontSize: 12,
-              fontWeight: '700',
-              color: colors.mutedForeground,
-            }}
-          >
-            Voltar
-          </Text>
-        </TouchableOpacity>
+        <PageHeader
+          title={t('topAlbums.title')}
+          subtitle={t('topAlbums.subtitle')}
+          onBack={() => safeGoBack('/(tabs)/profile')}
+          backLabel={t('common.back')}
+        />
 
         <View style={styles.headerBlock}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Disc size={24} color={colors.primary} />
-            <Text style={[styles.pageTitle, { color: colors.foreground }]}>
-              Álbuns Populares do Momento
-            </Text>
-          </View>
-          <Text
-            style={[styles.pageSubtitle, { color: colors.mutedForeground }]}
-          >
-            Ranking baseado nas avaliações internas dos usuários e na quantidade
-            de ouvintes na comunidade.
-          </Text>
 
           <View
             style={[
@@ -110,7 +115,7 @@ export default function TopAlbunsScreen() {
           >
             <Search size={16} color={colors.mutedForeground} />
             <TextInput
-              placeholder="Buscar por álbum ou artista..."
+              placeholder={tr('Buscar por álbum ou artista...')}
               placeholderTextColor={colors.mutedForeground}
               value={searchTerm}
               onChangeText={setSearchTerm}
@@ -128,7 +133,7 @@ export default function TopAlbunsScreen() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{ gap: 8, marginTop: 10 }}
           >
-            {GENRES.map((genre) => {
+            {genres.map((genre) => {
               const active = selectedGenre === genre;
               return (
                 <TouchableOpacity
@@ -149,7 +154,7 @@ export default function TopAlbunsScreen() {
                       color: active ? '#fff' : colors.foreground,
                     }}
                   >
-                    {genre}
+                    {tr(genre)}
                   </Text>
                 </TouchableOpacity>
               );
@@ -158,7 +163,7 @@ export default function TopAlbunsScreen() {
         </View>
 
         <View style={styles.grid}>
-          {filteredAlbums.map((album) => (
+          {filteredAlbums.slice(0, visibleCount).map((album) => (
             <TouchableOpacity
               key={album.id}
               style={[
@@ -190,20 +195,18 @@ export default function TopAlbunsScreen() {
                       color: colors.primary,
                     }}
                   >
-                    ★ {album.communityRating.toFixed(1)}
+                    ★ {formatRating(album.communityRating)}
                   </Text>
                 </View>
               </View>
 
               <Text
                 style={[styles.albumTitle, { color: colors.foreground }]}
-                numberOfLines={1}
               >
                 {album.title}
               </Text>
               <Text
                 style={{ fontSize: 11, color: colors.mutedForeground }}
-                numberOfLines={1}
               >
                 {album.artist.name}
               </Text>
@@ -221,7 +224,7 @@ export default function TopAlbunsScreen() {
                   numberOfLines={1}
                 >
                   {album.listenersCount.toLocaleString('pt-BR')} •{' '}
-                  {album.totalReviews} aval.
+                  {album.totalReviews} {tr('aval.')}
                 </Text>
               </View>
             </TouchableOpacity>
