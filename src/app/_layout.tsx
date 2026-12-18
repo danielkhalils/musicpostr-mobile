@@ -5,6 +5,7 @@ import { AppThemeProvider, useAppTheme } from '@/context/ThemeContext';
 import { ToastProvider } from '@/context/ToastContext';
 import { AppSplashScreen } from '@/components/AppSplashOverlay';
 import { AuthTransitionOverlay } from '@/components/AuthTransitionOverlay';
+import { useNowPlayingAutoSync } from '@/hooks/use-now-playing-auto-sync';
 import { router, Stack, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -28,6 +29,8 @@ function RootNavigator() {
   const { settings } = useSettings();
   const segments = useSegments();
   const isAuthenticated = Boolean(session && user);
+
+  useNowPlayingAutoSync();
 
   useEffect(() => {
     if (isLoading) return;

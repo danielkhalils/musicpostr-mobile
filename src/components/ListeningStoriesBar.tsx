@@ -1,8 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
-  AppState,
   Easing,
   Modal,
   Pressable,
@@ -33,10 +32,12 @@ import {
   clearListeningStory,
   detectLocalNowPlaying,
   fetchHomeListeningStories,
+  LISTENING_STORIES_UPDATED_EVENT,
   openNotificationAccessSettings,
   publishListeningStory,
   type ListeningStoryItem,
 } from '@/services/listeningStory.service';
+import { AppEvents } from '@/services/storage';
 
 const SOURCE_APPS = [
   'Player Local',
@@ -61,9 +62,9 @@ function formatStoryAge(iso: string): string {
  * Barras musicais animadas simulando música tocando ao vivo.
  */
 function MusicEqualizerBars({ color }: { color: string }) {
-  const bar1 = useRef(new Animated.Value(0.35)).current;
-  const bar2 = useRef(new Animated.Value(0.85)).current;
-  const bar3 = useRef(new Animated.Value(0.5)).current;
+  const [bar1] = useState(() => new Animated.Value(0.35));
+  const [bar2] = useState(() => new Animated.Value(0.85));
+  const [bar3] = useState(() => new Animated.Value(0.5));
 
   useEffect(() => {
     const makeLoop = (val: Animated.Value, min: number, max: number, duration: number) =>
@@ -143,47 +144,12 @@ export function ListeningStoriesBar() {
     void loadStories();
   }, [loadStories]);
 
-  // Detecção automática em segundo plano quando "Ouvindo agora" (Musicpro) está ativo
-  const syncAutoDetectedTrack = useCallback(async () => {
-    if (!user?.id || !settings.isPro || !settings.showNowPlaying) return;
-    const res = await detectLocalNowPlaying();
-    if (res.trackTitle && res.artistName) {
-      const changed =
-        res.trackTitle !== settings.nowPlayingTrack ||
-        res.artistName !== settings.nowPlayingArtist;
-      if (changed) {
-        await updateSetting('nowPlayingTrack', res.trackTitle);
-        await updateSetting('nowPlayingArtist', res.artistName);
-        await publishListeningStory({
-          userId: user.id,
-          trackTitle: res.trackTitle,
-          artistName: res.artistName,
-          albumTitle: res.albumTitle,
-          sourceApp: res.sourceApp || 'Streaming',
-        });
-        await loadStories();
-      }
-    }
-  }, [
-    user?.id,
-    settings.isPro,
-    settings.showNowPlaying,
-    settings.nowPlayingTrack,
-    settings.nowPlayingArtist,
-    updateSetting,
-    loadStories,
-  ]);
-
+  // Atualiza automaticamente a barra de Music Stories sempre que uma nova faixa for detectada ou publicada
   useEffect(() => {
-    if (!settings.isPro || !settings.showNowPlaying) return;
-    void syncAutoDetectedTrack();
-    const sub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') {
-        void syncAutoDetectedTrack();
-      }
+    return AppEvents.on(LISTENING_STORIES_UPDATED_EVENT, () => {
+      void loadStories();
     });
-    return () => sub.remove();
-  }, [settings.isPro, settings.showNowPlaying, syncAutoDetectedTrack]);
+  }, [loadStories]);
 
   const ownStory = stories.find((s) => s.isOwn) || null;
   const friendStories = stories.filter((s) => !s.isOwn);
@@ -212,12 +178,28 @@ export function ListeningStoriesBar() {
         return;
       }
       if (res.trackTitle) {
+        const detectedArtist = res.artistName || 'Artista';
+        const detectedApp = res.sourceApp || 'Streaming';
         setTrackInput(res.trackTitle);
-        if (res.artistName) setArtistInput(res.artistName);
-        if (res.sourceApp) setSourceApp(res.sourceApp);
+        setArtistInput(detectedArtist);
+        setSourceApp(detectedApp);
+
+        if (user?.id) {
+          await updateSetting('nowPlayingTrack', res.trackTitle);
+          await updateSetting('nowPlayingArtist', detectedArtist);
+          await publishListeningStory({
+            userId: user.id,
+            trackTitle: res.trackTitle,
+            artistName: detectedArtist,
+            albumTitle: res.albumTitle,
+            sourceApp: detectedApp,
+          });
+          setComposerOpen(false);
+        }
+
         showDynamicToast({
-          title: tr('Música detectada'),
-          subtitle: `${res.trackTitle}${res.artistName ? ` • ${res.artistName}` : ''}`,
+          title: tr('Music Story atualizado!'),
+          subtitle: `${res.trackTitle}${detectedArtist ? ` • ${detectedArtist}` : ''}`,
           type: 'success',
         });
       } else {
@@ -253,7 +235,7 @@ export function ListeningStoriesBar() {
       });
       if (!res.success) {
         showDynamicToast({
-          title: tr('Erro ao publicar Story'),
+          title: tr('Erro ao publicar Music Story'),
           subtitle: res.error,
           type: 'error',
         });
@@ -265,7 +247,7 @@ export function ListeningStoriesBar() {
       setComposerOpen(false);
       await loadStories();
       showDynamicToast({
-        title: tr('Story publicado!'),
+        title: tr('Music Story publicado!'),
         subtitle: `${trackInput.trim()} • ${artistInput.trim()}`,
         type: 'success',
       });
@@ -282,7 +264,7 @@ export function ListeningStoriesBar() {
       setComposerOpen(false);
       await loadStories();
       showDynamicToast({
-        title: tr('Story removido'),
+        title: tr('Music Story removido'),
         type: 'info',
       });
     } finally {
@@ -366,7 +348,7 @@ export function ListeningStoriesBar() {
               style={[styles.capsuleUserName, { color: colors.foreground }]}
               numberOfLines={1}
             >
-              {ownStory ? profile?.full_name || tr('Você') : tr('Seu Story')}
+              {ownStory ? profile?.full_name || tr('Você') : tr('Seu Music Story')}
             </Text>
             <Text
               style={[styles.capsuleTrackLine, { color: colors.mutedForeground }]}
@@ -735,7 +717,7 @@ export function ListeningStoriesBar() {
                 <ActivityIndicator size="small" color="#ffffff" />
               ) : (
                 <Text style={styles.primaryBtnText}>
-                  {tr('Publicar no Story')}
+                  {tr('Publicar no Music Story')}
                 </Text>
               )}
             </TouchableOpacity>
@@ -757,7 +739,7 @@ export function ListeningStoriesBar() {
                 <Text
                   style={[styles.deleteBtnText, { color: colors.destructive }]}
                 >
-                  {tr('Remover Story atual')}
+                  {tr('Remover Music Story atual')}
                 </Text>
               </TouchableOpacity>
             )}

@@ -50,6 +50,10 @@ import {
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
+import {
+  fetchUserListeningStory,
+  type ListeningStoryItem,
+} from '@/services/listeningStory.service';
 import { AppEvents } from '@/services/storage';
 import { extractProfileExtras, extractProfilePrivacy } from '@/utils/moderation';
 import { INFINITE_PAGE_SIZE } from '@/utils/pagination';
@@ -162,6 +166,8 @@ export function ProfileView({
   const [activeCommentPostId, setActiveCommentPostId] = useState<string | null>(null);
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const [sharePostItem, setSharePostItem] = useState<FeedPostItem | null>(null);
+  const [visitedListeningStory, setVisitedListeningStory] =
+    useState<ListeningStoryItem | null>(null);
 
   const activeCommentPost = useMemo(
     () => feedPosts.find((item) => item.id === activeCommentPostId) ?? null,
@@ -271,6 +277,8 @@ export function ProfileView({
         if (dbProfile) {
           setCustomProfile(mapSupabaseProfileToView(dbProfile, syncedStats));
           setVisitedUserId(dbProfile.id);
+          const story = await fetchUserListeningStory(dbProfile.id);
+          setVisitedListeningStory(story);
           if (user?.id && dbProfile.id !== user.id) {
             const [rel, muted] = await Promise.all([
               getRelationshipStatus(user.id, dbProfile.id),
@@ -285,6 +293,7 @@ export function ProfileView({
         } else {
           setCustomProfile(null);
           setVisitedUserId(null);
+          setVisitedListeningStory(null);
           setRelationshipStatus('none');
           setIsUserMuted(false);
         }
@@ -1302,10 +1311,32 @@ export function ProfileView({
                 <PremiumBadge size="sm" label="PRO" />
               )}
             </View>
-            {!isVisiting &&
-              settings.isPro &&
-              settings.showNowPlaying &&
-              Boolean(settings.nowPlayingTrack) && (
+            {(() => {
+              const canShowOwnNowPlaying =
+                !isVisiting &&
+                settings.isPro &&
+                settings.showNowPlaying &&
+                Boolean(settings.nowPlayingTrack);
+              const isPrivateRestrictedNowPlaying =
+                isVisiting &&
+                displayProfile.profileVisibility === 'private' &&
+                relationshipStatus !== 'friends';
+              const canShowVisitedNowPlaying =
+                isVisiting &&
+                !isBlockedRelationship &&
+                !isPrivateRestrictedNowPlaying &&
+                Boolean(visitedListeningStory?.trackTitle);
+
+              if (!canShowOwnNowPlaying && !canShowVisitedNowPlaying) return null;
+
+              const nowTrack = canShowOwnNowPlaying
+                ? settings.nowPlayingTrack
+                : visitedListeningStory?.trackTitle || '';
+              const nowArtist = canShowOwnNowPlaying
+                ? settings.nowPlayingArtist
+                : visitedListeningStory?.artistName || '';
+
+              return (
                 <View
                   style={{
                     flexDirection: 'row',
@@ -1324,11 +1355,12 @@ export function ProfileView({
                     style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}
                     numberOfLines={1}
                   >
-                    {settings.nowPlayingTrack}
-                    {settings.nowPlayingArtist ? ` • ${settings.nowPlayingArtist}` : ''}
+                    {nowTrack}
+                    {nowArtist ? ` • ${nowArtist}` : ''}
                   </Text>
                 </View>
-              )}
+              );
+            })()}
             <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
               <Text style={[styles.handleText, { color: colors.primary }]}>
                 @{displayProfile.username}
