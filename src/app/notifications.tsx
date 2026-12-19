@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { showDynamicToast } from '@/context/ToastContext';
+import { showConfirmDialog } from '@/context/ConfirmModalContext';
 import {
   AtSign,
   Bell,
@@ -233,21 +234,14 @@ export default function NotificationsScreen() {
         ? tr('Deseja excluir a notificação selecionada?')
         : `${tr('Deseja excluir')} ${count} ${tr('notificações selecionadas')}?`;
 
-    if (Platform.OS === 'web') {
-      if (typeof window === 'undefined' || window.confirm(`${title}\n\n${message}`)) {
-        void executeDelete();
-      }
-      return;
-    }
-
-    Alert.alert(title, message, [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: tr('Excluir'),
-        style: 'destructive',
-        onPress: () => void executeDelete(),
-      },
-    ]);
+    showConfirmDialog({
+      title,
+      message,
+      confirmLabel: tr('Excluir'),
+      cancelLabel: t('common.cancel'),
+      destructive: true,
+      onConfirm: executeDelete,
+    });
   }, [user?.id, selectedIds, triggerHaptic, exitSelectionMode, tr, t]);
 
   const handlePressItem = async (item: AppNotificationItem) => {

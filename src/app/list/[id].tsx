@@ -27,6 +27,7 @@ import {
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
+import { showConfirmDialog } from '@/context/ConfirmModalContext';
 import { useAuth } from '@/context/AuthContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CoverImage } from '@/components/CoverImage';
@@ -367,24 +368,14 @@ export default function ListDetailScreen() {
 
   const handleDeleteList = () => {
     if (!list || !isOwner || isDeletingList) return;
-    const message = `Tem certeza que deseja excluir a lista "${list.title}"? Todos os álbuns salvos nela serão removidos desta coletânea.`;
-
-    if (Platform.OS === 'web') {
-      const confirmed = typeof window !== 'undefined' && window.confirm(message);
-      if (confirmed) {
-        executeDeleteList();
-      }
-      return;
-    }
-
-    Alert.alert('Excluir lista', message, [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Excluir',
-        style: 'destructive',
-        onPress: () => executeDeleteList(),
-      },
-    ]);
+    showConfirmDialog({
+      title: 'Excluir lista',
+      message: `Tem certeza que deseja excluir a lista "${list.title}"? Todos os álbuns salvos nela serão removidos desta coletânea.`,
+      confirmLabel: 'Excluir',
+      cancelLabel: 'Cancelar',
+      destructive: true,
+      onConfirm: () => executeDeleteList(),
+    });
   };
 
   if (isLoading && !list) {

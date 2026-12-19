@@ -11,6 +11,7 @@ import { SmoothModal } from '@/components/SmoothModal';
 import { StreamingIcon } from '@/components/StreamingIcon';
 import { useAuth } from '@/context/AuthContext';
 import { useSettings } from '@/context/SettingsContext';
+import { showConfirmDialog } from '@/context/ConfirmModalContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useToast } from '@/context/ToastContext';
 import { useActivityCardMode } from '@/hooks/use-activity-card-mode';
@@ -591,25 +592,15 @@ export default function AlbumDetailScreen() {
 
   const handleDeleteCurrentReview = () => {
     if (!currentUserReview || isDeletingReview || isSubmittingReview) return;
-    const message =
-      'Tem certeza que deseja excluir sua avaliação? Ela também será removida da timeline.';
-
-    if (Platform.OS === 'web') {
-      const confirmed = typeof window !== 'undefined' && window.confirm(message);
-      if (confirmed) {
-        executeDeleteCurrentReview();
-      }
-      return;
-    }
-
-    Alert.alert('Excluir avaliação', message, [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Excluir',
-        style: 'destructive',
-        onPress: () => executeDeleteCurrentReview(),
-      },
-    ]);
+    showConfirmDialog({
+      title: 'Excluir avaliação',
+      message:
+        'Tem certeza que deseja excluir sua avaliação? Ela também será removida da timeline.',
+      confirmLabel: 'Excluir',
+      cancelLabel: 'Cancelar',
+      destructive: true,
+      onConfirm: () => executeDeleteCurrentReview(),
+    });
   };
 
   const isFollowingArtist = useMemo(() => {
@@ -1371,8 +1362,32 @@ export default function AlbumDetailScreen() {
                       ? getScoreColor(slide.numericScore)
                       : colors.primary;
                   return (
-                  <View
+                  <TouchableOpacity
                     key={slide.key}
+                    activeOpacity={0.8}
+                    onPress={() => {
+                      if (slide.key === 'community') {
+                        router.push({
+                          pathname: '/community/[albumId]' as any,
+                          params: {
+                            albumId: album.id,
+                            title: album.title,
+                            artist: artistName,
+                            cover: coverImage || '',
+                          },
+                        });
+                      } else {
+                        router.push({
+                          pathname: '/album-reviews/[id]' as any,
+                          params: {
+                            id: album.id,
+                            title: album.title,
+                            artist: artistName,
+                            cover: coverImage || '',
+                          },
+                        });
+                      }
+                    }}
                     style={[styles.musicpostrScoreSection, { width: scorePagerWidth }]}
                   >
                     <View
@@ -1397,7 +1412,7 @@ export default function AlbumDetailScreen() {
                         {slide.sub}
                       </Text>
                     </View>
-                  </View>
+                  </TouchableOpacity>
                   );
                 })}
               </ScrollView>
@@ -1629,28 +1644,11 @@ export default function AlbumDetailScreen() {
           </View>
         </View>
 
-        {/* Sessão: Músicas do Álbum (lista deslizante em colunas equilibradas) */}
+        {/* Sessão: Músicas do Álbum (uma única coluna e card) */}
         {album.tracks &&
         album.tracks.data &&
         album.tracks.data.length > 0 ? (() => {
           const allTracks = album.tracks.data;
-          const numCols = allTracks.length <= 8 ? 1 : Math.max(2, Math.ceil(allTracks.length / 10));
-          const baseSize = Math.floor(allTracks.length / numCols);
-          const extra = allTracks.length % numCols;
-          const trackColumns: { tracks: typeof allTracks; startIndex: number }[] = [];
-          let cursor = 0;
-          for (let c = 0; c < numCols; c++) {
-            const colSize = baseSize + (c < extra ? 1 : 0);
-            trackColumns.push({
-              tracks: allTracks.slice(cursor, cursor + colSize),
-              startIndex: cursor,
-            });
-            cursor += colSize;
-          }
-          const isMultiCol = trackColumns.length > 1;
-          const colWidth = isMultiCol
-            ? Math.min(310, Math.max(255, Math.round(scorePagerWidth * 0.88)))
-            : scorePagerWidth;
 
           return (
           <View style={styles.tracksSection}>
@@ -1661,81 +1659,66 @@ export default function AlbumDetailScreen() {
               </Text>
             </View>
 
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              decelerationRate="fast"
-              snapToInterval={isMultiCol ? colWidth + 10 : undefined}
-              snapToAlignment="start"
-              contentContainerStyle={{ gap: 10, paddingRight: isMultiCol ? 12 : 0 }}
+            <View
+              style={[
+                styles.tracklistContainer,
+                {
+                  width: '100%',
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                },
+              ]}
             >
-              {trackColumns.map((col, colIdx) => (
+              {allTracks.map((track, idx) => (
                 <View
-                  key={`track-col-${colIdx}`}
+                  key={track.id}
                   style={[
-                    styles.tracklistContainer,
-                    {
-                      width: colWidth,
-                      backgroundColor: colors.card,
-                      borderColor: colors.border,
+                    styles.trackRow,
+                    idx < allTracks.length - 1 && {
+                      borderBottomWidth: 1,
+                      borderBottomColor: colors.border,
                     },
                   ]}
                 >
-                  {col.tracks.map((track, rowIdx) => {
-                    const globalIndex = col.startIndex + rowIdx;
-                    return (
-                      <View
-                        key={track.id}
-                        style={[
-                          styles.trackRow,
-                          rowIdx < col.tracks.length - 1 && {
-                            borderBottomWidth: 1,
-                            borderBottomColor: colors.border,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.trackNum,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          {globalIndex + 1}
-                        </Text>
-                        <Text
-                          style={[styles.trackName, { color: colors.foreground }]}
-                          numberOfLines={1}
-                        >
-                          {track.title}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.trackDuration,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          {formatDuration(track.duration)}
-                        </Text>
-                        <TouchableOpacity
-                          onPress={() => handleOpenTrackCredits(track)}
-                          activeOpacity={0.7}
-                          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                          accessibilityLabel={`Ver créditos de ${track.title}`}
-                          accessibilityRole="button"
-                          style={{ padding: 2 }}
-                        >
-                          <Info
-                            size={16}
-                            color={colors.mutedForeground}
-                            style={{ opacity: 0.8 }}
-                          />
-                        </TouchableOpacity>
-                      </View>
-                    );
-                  })}
+                  <Text
+                    style={[
+                      styles.trackNum,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    {idx + 1}
+                  </Text>
+                  <Text
+                    style={[styles.trackName, { color: colors.foreground }]}
+                    numberOfLines={1}
+                  >
+                    {track.title}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.trackDuration,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    {formatDuration(track.duration)}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => handleOpenTrackCredits(track)}
+                    activeOpacity={0.7}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    accessibilityLabel={`Ver créditos de ${track.title}`}
+                    accessibilityRole="button"
+                    style={{ padding: 2 }}
+                  >
+                    <Info
+                      size={16}
+                      color={colors.mutedForeground}
+                      style={{ opacity: 0.8 }}
+                    />
+                  </TouchableOpacity>
                 </View>
               ))}
-            </ScrollView>
+            </View>
             <Text
               style={{
                 fontSize: 11,
@@ -2221,168 +2204,6 @@ export default function AlbumDetailScreen() {
             </View>
             );
           })()}
-        </View>
-
-        {/* Avaliações dos Amigos */}
-        <View
-          style={[
-            styles.sectionCard,
-            { backgroundColor: colors.card, borderColor: colors.border },
-          ]}
-        >
-          <View style={styles.sectionHeadingLine}>
-            <Users size={18} color={colors.primary} />
-            <Text
-              style={[
-                styles.sectionTitle,
-                { color: colors.foreground, marginBottom: 0 },
-              ]}
-            >
-              {tr(`Avaliações (${friendReviews.length})`)}
-            </Text>
-          </View>
-
-          <Text
-            style={{
-              fontSize: 12,
-              color: colors.mutedForeground,
-              marginTop: 4,
-              marginBottom: 12,
-            }}
-          >
-            {tr('Avaliações dos seus amigos sobre este álbum. Toque no perfil para se conectar.')}
-          </Text>
-
-          {displayedReviews.length === 0 ? (
-            <View
-              style={{
-                alignItems: 'center',
-                paddingVertical: 24,
-                gap: 8,
-              }}
-            >
-              <Text
-                style={{
-                  color: colors.mutedForeground,
-                  fontSize: 13,
-                  textAlign: 'center',
-                }}
-              >
-                {tr('Nenhum dos seus amigos avaliou este álbum ainda.')}
-              </Text>
-            </View>
-          ) : (
-            <View
-              style={
-                cardMode === 'social'
-                  ? { gap: 0, marginHorizontal: -16 }
-                  : { gap: 12 }
-              }
-            >
-              {displayedReviews.map((rev, index, list) => {
-                const authorTag = rev.username || rev.user;
-                const authorAvatar = rev.avatar || getFallbackImageUrl(rev.user);
-                const reviewId = String(rev.id);
-                const postItem: FeedPostItem = {
-                  id: reviewId,
-                  userId: rev.userId,
-                  activityType: 'review',
-                  friendName: rev.user,
-                  friendUsername: authorTag,
-                  friendAvatar: authorAvatar,
-                  albumTitle: album.title,
-                  artistName,
-                  albumCover: hdCoverImage || coverImage || '',
-                  albumId: album.id,
-                  rating: rev.rating,
-                  comment: rev.comment,
-                  favoriteTrack: rev.favoriteTrack,
-                  timeAgo: rev.date || 'Recente',
-                  likesCount: rev.likes || 0,
-                  isLiked: Boolean(rev.likedByMe),
-                  comments: [],
-                };
-
-                return (
-                  <Fragment key={reviewId}>
-                    <FeedPostCard
-                      item={postItem}
-                      cardMode={cardMode}
-                      variant={cardMode === 'social' ? 'flat' : 'card'}
-                      commentsCount={rev.commentsCount ?? 0}
-                      onPressAuthor={() => {
-                        if (authorTag) {
-                          router.push(`/user/${authorTag}` as any);
-                        }
-                      }}
-                      onPressTarget={() => {
-                        if (authorTag) {
-                          router.push(`/user/${authorTag}` as any);
-                        }
-                      }}
-                      onToggleLike={() => handleToggleReviewLike(reviewId)}
-                      onPressComment={() => {
-                        router.push({
-                          pathname: '/album-reviews/[id]' as any,
-                          params: {
-                            id: album.id,
-                            title: album.title,
-                            artist: artistName,
-                            cover: coverImage || '',
-                          },
-                        });
-                      }}
-                    />
-                    {cardMode === 'social' && index < list.length - 1 && (
-                      <View
-                        style={{
-                          height: StyleSheet.hairlineWidth,
-                          width: '100%',
-                          backgroundColor: colors.border,
-                        }}
-                      />
-                    )}
-                  </Fragment>
-                );
-              })}
-            </View>
-          )}
-
-          {/* Botão Ver mais avaliações dos amigos (abre página dedicada com todas as avaliações dos amigos) */}
-          <TouchableOpacity
-            onPress={() => {
-              router.push({
-                pathname: '/album-reviews/[id]' as any,
-                params: {
-                  id: album.id,
-                  title: album.title,
-                  artist: artistName,
-                  cover: coverImage || '',
-                },
-              });
-            }}
-            style={[
-              styles.moreReviewsBtn,
-              {
-                backgroundColor: colors.secondary,
-                borderColor: colors.border,
-                marginTop: 14,
-              },
-            ]}
-            activeOpacity={0.8}
-          >
-            <Users size={14} color={colors.primary} />
-            <Text
-              style={{
-                fontSize: 12.5,
-                fontWeight: '700',
-                color: colors.foreground,
-              }}
-            >
-              {tr('Ver mais avaliações dos seus amigos')}
-            </Text>
-            <ArrowRight size={14} color={colors.primary} />
-          </TouchableOpacity>
         </View>
       </ScrollView>
 
@@ -3302,16 +3123,26 @@ export default function AlbumDetailScreen() {
             <View style={styles.sheetModalDragIndicator} />
 
             <View style={styles.sheetModalHeader}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.sheetModalTitle, { color: colors.foreground }]}>
-                  {tr('Opções do Álbum')}
-                </Text>
-                <Text
-                  style={{ fontSize: 12, color: colors.mutedForeground, marginTop: 2 }}
-                  numberOfLines={1}
-                >
-                  {album.title} • {artistName}
-                </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11, flex: 1 }}>
+                <CoverImage
+                  uri={coverImage}
+                  albumTitle={album.title}
+                  albumArtist={artistName}
+                  style={{ width: 42, height: 42, borderRadius: 10 }}
+                  fallbackType="album"
+                  quality="thumb"
+                />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.sheetModalTitle, { color: colors.foreground }]}>
+                    {tr('Opções do Álbum')}
+                  </Text>
+                  <Text
+                    style={{ fontSize: 12, color: colors.mutedForeground, marginTop: 1 }}
+                    numberOfLines={1}
+                  >
+                    {album.title} • {artistName}
+                  </Text>
+                </View>
               </View>
               <TouchableOpacity
                 onPress={() => setIsOptionsMenuOpen(false)}
@@ -3324,8 +3155,8 @@ export default function AlbumDetailScreen() {
 
             <View
               style={{
-                marginTop: 6,
-                borderRadius: 16,
+                marginTop: 8,
+                borderRadius: 18,
                 borderWidth: 1,
                 borderColor: colors.border,
                 backgroundColor: colors.background,
@@ -3339,7 +3170,7 @@ export default function AlbumDetailScreen() {
                   {
                     backgroundColor: 'transparent',
                     borderRadius: 0,
-                    borderBottomWidth: 1,
+                    borderBottomWidth: StyleSheet.hairlineWidth,
                     borderBottomColor: colors.border,
                     paddingVertical: 13,
                     paddingHorizontal: 14,
@@ -3357,15 +3188,31 @@ export default function AlbumDetailScreen() {
                     },
                   });
                 }}
-                activeOpacity={0.7}
+                activeOpacity={0.72}
               >
-                <View style={[styles.menuOptionIconWrap, { width: 34, height: 34, borderRadius: 10, backgroundColor: 'rgba(168, 85, 247, 0.14)' }]}>
-                  <Users size={17} color="#a855f7" />
+                <LinearGradient
+                  colors={['#a855f7', '#7c3aed']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={{
+                    width: 38,
+                    height: 38,
+                    borderRadius: 12,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Users size={18} color="#ffffff" strokeWidth={2.2} />
+                </LinearGradient>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.menuOptionTitle, { fontSize: 14, fontWeight: '700', color: colors.foreground }]}>
+                    {tr('Comunidade do álbum')}
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: colors.mutedForeground, marginTop: 1 }} numberOfLines={1}>
+                    {tr('Discussões e membros')}
+                  </Text>
                 </View>
-                <Text style={[styles.menuOptionTitle, { flex: 1, fontSize: 14, fontWeight: '600', color: colors.foreground }]}>
-                  {tr('Comunidade do álbum')}
-                </Text>
-                <ChevronRight size={15} color={colors.mutedForeground} style={{ opacity: 0.65 }} />
+                <ChevronRight size={16} color={colors.mutedForeground} style={{ opacity: 0.65 }} />
               </TouchableOpacity>
 
               {/* Compartilhar Álbum */}
@@ -3375,22 +3222,38 @@ export default function AlbumDetailScreen() {
                   {
                     backgroundColor: 'transparent',
                     borderRadius: 0,
-                    borderBottomWidth: 1,
+                    borderBottomWidth: StyleSheet.hairlineWidth,
                     borderBottomColor: colors.border,
                     paddingVertical: 13,
                     paddingHorizontal: 14,
                   },
                 ]}
                 onPress={handleShareAlbum}
-                activeOpacity={0.7}
+                activeOpacity={0.72}
               >
-                <View style={[styles.menuOptionIconWrap, { width: 34, height: 34, borderRadius: 10, backgroundColor: 'rgba(14, 165, 233, 0.14)' }]}>
-                  <Share2 size={17} color="#0ea5e9" />
+                <LinearGradient
+                  colors={['#38bdf8', '#0284c7']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={{
+                    width: 38,
+                    height: 38,
+                    borderRadius: 12,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Share2 size={18} color="#ffffff" strokeWidth={2.2} />
+                </LinearGradient>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.menuOptionTitle, { fontSize: 14, fontWeight: '700', color: colors.foreground }]}>
+                    {tr('Compartilhar álbum')}
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: colors.mutedForeground, marginTop: 1 }} numberOfLines={1}>
+                    {tr('Enviar recomendação para amigos')}
+                  </Text>
                 </View>
-                <Text style={[styles.menuOptionTitle, { flex: 1, fontSize: 14, fontWeight: '600', color: colors.foreground }]}>
-                  {tr('Compartilhar álbum')}
-                </Text>
-                <ChevronRight size={15} color={colors.mutedForeground} style={{ opacity: 0.65 }} />
+                <ChevronRight size={16} color={colors.mutedForeground} style={{ opacity: 0.65 }} />
               </TouchableOpacity>
 
               {/* Seguir / Deixar de Seguir Artista */}
@@ -3400,41 +3263,45 @@ export default function AlbumDetailScreen() {
                   {
                     backgroundColor: 'transparent',
                     borderRadius: 0,
-                    borderBottomWidth: Boolean(artistId) ? 1 : 0,
+                    borderBottomWidth: Boolean(artistId) ? StyleSheet.hairlineWidth : 0,
                     borderBottomColor: colors.border,
                     paddingVertical: 13,
                     paddingHorizontal: 14,
                   },
                 ]}
                 onPress={handleToggleFollowArtist}
-                activeOpacity={0.7}
+                activeOpacity={0.72}
               >
-                <View
-                  style={[
-                    styles.menuOptionIconWrap,
-                    {
-                      width: 34,
-                      height: 34,
-                      borderRadius: 10,
-                      backgroundColor: isFollowingArtist
-                        ? 'rgba(16, 185, 129, 0.14)'
-                        : 'rgba(99, 102, 241, 0.14)',
-                    },
-                  ]}
+                <LinearGradient
+                  colors={isFollowingArtist ? ['#34d399', '#059669'] : ['#818cf8', '#4f46e5']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={{
+                    width: 38,
+                    height: 38,
+                    borderRadius: 12,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
                 >
                   {isFollowingArtist ? (
-                    <UserCheck size={17} color="#10b981" />
+                    <UserCheck size={18} color="#ffffff" strokeWidth={2.2} />
                   ) : (
-                    <UserPlus size={17} color="#6366f1" />
+                    <UserPlus size={18} color="#ffffff" strokeWidth={2.2} />
                   )}
+                </LinearGradient>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.menuOptionTitle, { fontSize: 14, fontWeight: '700', color: colors.foreground }]} numberOfLines={1}>
+                    {isFollowingArtist ? tr(`Seguindo ${artistName}`) : tr(`Seguir ${artistName}`)}
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: colors.mutedForeground, marginTop: 1 }} numberOfLines={1}>
+                    {isFollowingArtist ? tr('Toque para deixar de seguir') : tr('Acompanhar novidades do artista')}
+                  </Text>
                 </View>
-                <Text style={[styles.menuOptionTitle, { flex: 1, fontSize: 14, fontWeight: '600', color: colors.foreground }]} numberOfLines={1}>
-                  {isFollowingArtist ? tr(`Seguindo ${artistName}`) : tr(`Seguir ${artistName}`)}
-                </Text>
-                <ChevronRight size={15} color={colors.mutedForeground} style={{ opacity: 0.65 }} />
+                <ChevronRight size={16} color={colors.mutedForeground} style={{ opacity: 0.65 }} />
               </TouchableOpacity>
 
-              {/* Ir para o Artista */}
+              {/* Ir para o Artista com miniatura da foto de perfil do artista */}
               {Boolean(artistId) && (
                 <TouchableOpacity
                   style={[
@@ -3450,15 +3317,35 @@ export default function AlbumDetailScreen() {
                     setIsOptionsMenuOpen(false);
                     router.push(`/artist/${artistId}` as any);
                   }}
-                  activeOpacity={0.7}
+                  activeOpacity={0.72}
                 >
-                  <View style={[styles.menuOptionIconWrap, { width: 34, height: 34, borderRadius: 10, backgroundColor: 'rgba(245, 158, 11, 0.14)' }]}>
-                    <ExternalLink size={17} color="#f59e0b" />
+                  <View
+                    style={{
+                      width: 38,
+                      height: 38,
+                      borderRadius: 19,
+                      borderWidth: 1.5,
+                      borderColor: `${colors.primary}65`,
+                      overflow: 'hidden',
+                      backgroundColor: colors.secondary,
+                    }}
+                  >
+                    <CoverImage
+                      artistName={artistName}
+                      style={{ width: '100%', height: '100%', borderRadius: 19 }}
+                      fallbackType="artist"
+                      quality="thumb"
+                    />
                   </View>
-                  <Text style={[styles.menuOptionTitle, { flex: 1, fontSize: 14, fontWeight: '600', color: colors.foreground }]} numberOfLines={1}>
-                    {tr('Ir para o artista')}
-                  </Text>
-                  <ChevronRight size={15} color={colors.mutedForeground} style={{ opacity: 0.65 }} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={[styles.menuOptionTitle, { fontSize: 14, fontWeight: '700', color: colors.foreground }]} numberOfLines={1}>
+                      {tr('Ir para o artista')}
+                    </Text>
+                    <Text style={{ fontSize: 11.5, color: colors.mutedForeground, marginTop: 1 }} numberOfLines={1}>
+                      {artistName}
+                    </Text>
+                  </View>
+                  <ChevronRight size={16} color={colors.mutedForeground} style={{ opacity: 0.65 }} />
                 </TouchableOpacity>
               )}
             </View>

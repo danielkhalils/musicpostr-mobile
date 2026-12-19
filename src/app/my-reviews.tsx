@@ -14,6 +14,7 @@ import { INFINITE_PAGE_SIZE } from '@/utils/pagination';
 import { Music } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
+import { showConfirmDialog } from '@/context/ConfirmModalContext';
 import { useAuth } from '@/context/AuthContext';
 import { showDynamicToast } from '@/context/ToastContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -98,22 +99,14 @@ export default function MyReviewsScreen() {
         ? `Tem certeza que deseja excluir sua avaliação de "${albumTitle}"? Ela também será removida da timeline.`
         : 'Tem certeza que deseja excluir esta avaliação? Ela também será removida da timeline.';
 
-      if (Platform.OS === 'web') {
-        const confirmed = typeof window !== 'undefined' && window.confirm(message);
-        if (confirmed) {
-          executeDelete(id);
-        }
-        return;
-      }
-
-      Alert.alert('Excluir avaliação', message, [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Excluir',
-          style: 'destructive',
-          onPress: () => executeDelete(id),
-        },
-      ]);
+      showConfirmDialog({
+        title: 'Excluir avaliação',
+        message,
+        confirmLabel: 'Excluir',
+        cancelLabel: 'Cancelar',
+        destructive: true,
+        onConfirm: () => executeDelete(id),
+      });
     },
     [deletingReviewId, executeDelete]
   );

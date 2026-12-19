@@ -15,6 +15,7 @@ import {
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
+import { Image as ExpoImage } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
   ArrowLeft,
@@ -30,9 +31,11 @@ import {
   X,
 } from 'lucide-react-native';
 import { CoverImage } from '@/components/CoverImage';
+import { optimizeCoverUrl } from '@/services/coverArt.service';
 import { TranslatableUserText } from '@/components/TranslatableUserText';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
+import { showConfirmDialog } from '@/context/ConfirmModalContext';
 import { showDynamicToast } from '@/context/ToastContext';
 import { useAuth } from '@/context/AuthContext';
 import { safeGoBack } from '@/utils/navigation';
@@ -294,21 +297,14 @@ export default function AlbumCommunityScreen() {
 
   const handleDelete = useCallback(
     (commentId: string) => {
-      const msg = 'Tem certeza que deseja excluir este comentário?';
-      if (Platform.OS === 'web') {
-        if (typeof window !== 'undefined' && window.confirm(msg)) {
-          executeDelete(commentId);
-        }
-        return;
-      }
-      Alert.alert('Excluir comentário', msg, [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Excluir',
-          style: 'destructive',
-          onPress: () => executeDelete(commentId),
-        },
-      ]);
+      showConfirmDialog({
+        title: 'Excluir comentário',
+        message: 'Tem certeza que deseja excluir este comentário?',
+        confirmLabel: 'Excluir',
+        cancelLabel: 'Cancelar',
+        destructive: true,
+        onConfirm: () => executeDelete(commentId),
+      });
     },
     [executeDelete]
   );
@@ -543,12 +539,16 @@ export default function AlbumCommunityScreen() {
           style={[
             isReply ? styles.replyCard : styles.commentCard,
             {
-              backgroundColor: isReply
-                ? isDark
-                  ? 'rgba(255,255,255,0.03)'
-                  : colors.secondary
-                : colors.card,
-              borderColor: colors.border,
+              backgroundColor: isDark
+                ? isReply
+                  ? 'rgba(255, 255, 255, 0.05)'
+                  : 'rgba(15, 15, 20, 0.42)'
+                : isReply
+                  ? 'rgba(255, 255, 255, 0.52)'
+                  : 'rgba(255, 255, 255, 0.68)',
+              borderColor: isDark
+                ? 'rgba(255, 255, 255, 0.12)'
+                : 'rgba(9, 9, 11, 0.10)',
             },
           ]}
         >
@@ -703,31 +703,8 @@ export default function AlbumCommunityScreen() {
 
   const compactHeroHeader = (
     <View>
-      {/* Hero Compacto com Capa de Fundo Desfocada (estilo tela de avaliação, porém mais compacto) */}
+      {/* Hero Compacto (usa o fundo ambiente contínuo da tela inteira, sem linha de corte) */}
       <View style={styles.compactHeroWrapper}>
-        <View style={StyleSheet.absoluteFill}>
-          <CoverImage
-            uri={coverUri}
-            style={{ width: '100%', height: '100%' }}
-            quality="low"
-          />
-          {Platform.OS === 'ios' || Platform.OS === 'android' ? (
-            <BlurView
-              intensity={isDark ? 60 : 45}
-              tint={isDark ? 'dark' : 'light'}
-              style={StyleSheet.absoluteFill}
-            />
-          ) : null}
-          <LinearGradient
-            colors={[
-              isDark ? 'rgba(9, 9, 11, 0.45)' : 'rgba(255, 255, 255, 0.35)',
-              isDark ? 'rgba(9, 9, 11, 0.78)' : 'rgba(255, 255, 255, 0.76)',
-              colors.background,
-            ]}
-            locations={[0, 0.62, 1]}
-            style={StyleSheet.absoluteFill}
-          />
-        </View>
 
         <View
           style={[
@@ -754,8 +731,12 @@ export default function AlbumCommunityScreen() {
               style={[
                 styles.communityBadge,
                 {
-                  backgroundColor: `${colors.primary}22`,
-                  borderColor: `${colors.primary}45`,
+                  backgroundColor: isDark
+                    ? 'rgba(15, 15, 20, 0.44)'
+                    : 'rgba(255, 255, 255, 0.72)',
+                  borderColor: isDark
+                    ? 'rgba(255, 255, 255, 0.14)'
+                    : 'rgba(9, 9, 11, 0.10)',
                 },
               ]}
             >
@@ -766,13 +747,35 @@ export default function AlbumCommunityScreen() {
             </View>
 
             <Text
-              style={[styles.compactAlbumTitle, { color: colors.foreground }]}
+              style={[
+                styles.compactAlbumTitle,
+                {
+                  color: colors.foreground,
+                  textShadowColor: isDark
+                    ? 'rgba(0, 0, 0, 0.65)'
+                    : 'rgba(255, 255, 255, 0.85)',
+                  textShadowOffset: { width: 0, height: 1 },
+                  textShadowRadius: 6,
+                },
+              ]}
             >
               {album?.title || String(paramTitle || 'Álbum')}
             </Text>
 
             <Text
-              style={[styles.compactAlbumArtist, { color: colors.mutedForeground }]}
+              style={[
+                styles.compactAlbumArtist,
+                {
+                  color: isDark
+                    ? 'rgba(250, 250, 250, 0.86)'
+                    : 'rgba(9, 9, 11, 0.78)',
+                  textShadowColor: isDark
+                    ? 'rgba(0, 0, 0, 0.55)'
+                    : 'rgba(255, 255, 255, 0.8)',
+                  textShadowOffset: { width: 0, height: 1 },
+                  textShadowRadius: 4,
+                },
+              ]}
             >
               {album?.artist?.name || String(paramArtist || 'Artista')}
               {releaseYear ? ` • ${releaseYear}` : ''}
@@ -783,7 +786,14 @@ export default function AlbumCommunityScreen() {
               <View
                 style={[
                   styles.compactStatPill,
-                  { backgroundColor: colors.card, borderColor: colors.border },
+                  {
+                    backgroundColor: isDark
+                      ? 'rgba(15, 15, 20, 0.48)'
+                      : 'rgba(255, 255, 255, 0.72)',
+                    borderColor: isDark
+                      ? 'rgba(255, 255, 255, 0.14)'
+                      : 'rgba(9, 9, 11, 0.10)',
+                  },
                 ]}
               >
                 <MessageSquare size={11} color={colors.primary} />
@@ -795,7 +805,14 @@ export default function AlbumCommunityScreen() {
               <View
                 style={[
                   styles.compactStatPill,
-                  { backgroundColor: colors.card, borderColor: colors.border },
+                  {
+                    backgroundColor: isDark
+                      ? 'rgba(15, 15, 20, 0.48)'
+                      : 'rgba(255, 255, 255, 0.72)',
+                    borderColor: isDark
+                      ? 'rgba(255, 255, 255, 0.14)'
+                      : 'rgba(9, 9, 11, 0.10)',
+                  },
                 ]}
               >
                 <Users size={11} color={colors.primary} />
@@ -817,8 +834,12 @@ export default function AlbumCommunityScreen() {
               styles.membershipBtn,
               isMember
                 ? {
-                    backgroundColor: `${colors.emerald}18`,
-                    borderColor: `${colors.emerald}55`,
+                    backgroundColor: isDark
+                      ? 'rgba(16, 185, 129, 0.16)'
+                      : 'rgba(255, 255, 255, 0.72)',
+                    borderColor: isDark
+                      ? 'rgba(16, 185, 129, 0.45)'
+                      : 'rgba(5, 150, 105, 0.42)',
                   }
                 : {
                     backgroundColor: colors.primary,
@@ -830,17 +851,17 @@ export default function AlbumCommunityScreen() {
             {isTogglingMember ? (
               <ActivityIndicator
                 size="small"
-                color={isMember ? colors.emerald : '#fff'}
+                color={isMember ? (isDark ? colors.emerald : '#047857') : '#fff'}
               />
             ) : isMember ? (
-              <UserCheck size={14} color={colors.emerald} />
+              <UserCheck size={14} color={isDark ? colors.emerald : '#047857'} />
             ) : (
               <UserPlus size={14} color="#fff" />
             )}
             <Text
               style={[
                 styles.membershipBtnText,
-                { color: isMember ? colors.emerald : '#fff' },
+                { color: isMember ? (isDark ? colors.emerald : '#047857') : '#fff' },
               ]}
             >
               {isMember ? tr('Membro da comunidade') : tr('Tornar-se membro')}
@@ -860,7 +881,14 @@ export default function AlbumCommunityScreen() {
         }}
         style={[
           styles.communityScoreCard,
-          { backgroundColor: colors.card, borderColor: colors.border },
+          {
+            backgroundColor: isDark
+              ? 'rgba(15, 15, 20, 0.44)'
+              : 'rgba(255, 255, 255, 0.72)',
+            borderColor: isDark
+              ? 'rgba(255, 255, 255, 0.12)'
+              : 'rgba(9, 9, 11, 0.10)',
+          },
         ]}
       >
         <View
@@ -913,7 +941,14 @@ export default function AlbumCommunityScreen() {
         <View
           style={[
             styles.sortPillsWrap,
-            { backgroundColor: colors.secondary, borderColor: colors.border },
+            {
+              backgroundColor: isDark
+                ? 'rgba(15, 15, 20, 0.44)'
+                : 'rgba(255, 255, 255, 0.60)',
+              borderColor: isDark
+                ? 'rgba(255, 255, 255, 0.12)'
+                : 'rgba(9, 9, 11, 0.10)',
+            },
           ]}
         >
           {(['recent', 'active'] as const).map((mode) => {
@@ -928,7 +963,11 @@ export default function AlbumCommunityScreen() {
                 activeOpacity={0.8}
                 style={[
                   styles.sortPill,
-                  active && { backgroundColor: colors.card },
+                  active && {
+                    backgroundColor: isDark
+                      ? 'rgba(255, 255, 255, 0.14)'
+                      : 'rgba(255, 255, 255, 0.92)',
+                  },
                 ]}
               >
                 <Text
@@ -948,34 +987,109 @@ export default function AlbumCommunityScreen() {
     </View>
   );
 
+  const ambientCoverUri = coverUri
+    ? optimizeCoverUrl(coverUri, '250') || coverUri
+    : undefined;
+
   return (
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor: colors.background }}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       keyboardVerticalOffset={0}
     >
+      {/* Fundo ambiente contínuo com a cor principal do álbum em toda a tela */}
+      {Boolean(ambientCoverUri) && (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            overflow: 'hidden',
+          }}
+        >
+          <ExpoImage
+            source={{ uri: ambientCoverUri }}
+            style={{
+              width: '100%',
+              height: '100%',
+              opacity: isDark ? 0.72 : 0.8,
+              transform: [{ scale: 1.35 }],
+            }}
+            contentFit="cover"
+            blurRadius={Platform.OS === 'android' ? 42 : 78}
+            cachePolicy="memory-disk"
+            allowDownscaling
+          />
+          <LinearGradient
+            colors={
+              isDark
+                ? ['rgba(9,9,11,0.22)', 'rgba(9,9,11,0.48)', 'rgba(9,9,11,0.68)']
+                : ['rgba(255,255,255,0.22)', 'rgba(255,255,255,0.42)', 'rgba(255,255,255,0.58)']
+            }
+            locations={[0, 0.45, 1]}
+            style={{
+              position: 'absolute',
+              top: 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+            }}
+          />
+        </View>
+      )}
+
       {/* Barra Superior Flutuante */}
       <View
         style={[styles.floatingHeaderBar, { top: Math.max(insets.top, 10) }]}
         pointerEvents="box-none"
       >
         <TouchableOpacity
-          style={styles.backCircleBtn}
+          style={[
+            styles.backCircleBtn,
+            {
+              backgroundColor: isDark
+                ? 'rgba(15, 15, 20, 0.56)'
+                : 'rgba(255, 255, 255, 0.80)',
+              borderColor: isDark
+                ? 'rgba(255, 255, 255, 0.16)'
+                : 'rgba(9, 9, 11, 0.12)',
+            },
+          ]}
           onPress={() => safeGoBack('/(tabs)/reviews')}
           activeOpacity={0.85}
           accessibilityLabel="Voltar"
         >
-          <ArrowLeft size={18} color="#fff" />
+          <ArrowLeft size={18} color={isDark ? '#fff' : colors.foreground} />
         </TouchableOpacity>
 
         {Boolean(album?.id || albumId) && (
           <TouchableOpacity
-            style={styles.openAlbumPillBtn}
+            style={[
+              styles.openAlbumPillBtn,
+              {
+                backgroundColor: isDark
+                  ? 'rgba(15, 15, 20, 0.56)'
+                  : 'rgba(255, 255, 255, 0.80)',
+                borderColor: isDark
+                  ? 'rgba(255, 255, 255, 0.16)'
+                  : 'rgba(9, 9, 11, 0.12)',
+              },
+            ]}
             onPress={() => router.push(`/album/${album?.id || albumId}` as any)}
             activeOpacity={0.85}
           >
-            <Disc size={13} color="#fff" />
-            <Text style={styles.openAlbumPillText}>{tr('Ver álbum')}</Text>
+            <Disc size={13} color={isDark ? '#fff' : colors.foreground} />
+            <Text
+              style={[
+                styles.openAlbumPillText,
+                { color: isDark ? '#fff' : colors.foreground },
+              ]}
+            >
+              {tr('Ver álbum')}
+            </Text>
           </TouchableOpacity>
         )}
       </View>
@@ -1041,12 +1155,11 @@ export default function AlbumCommunityScreen() {
 
       {/* Barra Fixa de Novo Comentário */}
       <View
+        pointerEvents="box-none"
         style={[
           styles.composerOuter,
           {
-            backgroundColor: colors.card,
-            borderTopColor: colors.border,
-            paddingBottom: Math.max(insets.bottom, 10),
+            paddingBottom: Math.max(insets.bottom, 12),
           },
         ]}
       >
@@ -1130,9 +1243,12 @@ export default function AlbumCommunityScreen() {
             style={[
               styles.composerInput,
               {
-                backgroundColor: colors.secondary,
+                backgroundColor: isDark
+                  ? 'rgba(24, 24, 27, 0.92)'
+                  : 'rgba(255, 255, 255, 0.94)',
                 borderColor: colors.border,
                 color: colors.foreground,
+                shadowOpacity: isDark ? 0.35 : 0.12,
               },
             ]}
           />
@@ -1145,7 +1261,12 @@ export default function AlbumCommunityScreen() {
               {
                 backgroundColor: draftText.trim()
                   ? colors.primary
-                  : colors.secondary,
+                  : isDark
+                    ? 'rgba(24, 24, 27, 0.92)'
+                    : 'rgba(255, 255, 255, 0.94)',
+                borderWidth: draftText.trim() ? 0 : 1,
+                borderColor: colors.border,
+                shadowOpacity: isDark ? 0.35 : 0.12,
                 opacity: isSubmitting ? 0.65 : 1,
               },
             ]}
@@ -1459,9 +1580,9 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   composerOuter: {
-    borderTopWidth: 1,
-    paddingHorizontal: 12,
-    paddingTop: 10,
+    backgroundColor: 'transparent',
+    paddingHorizontal: 14,
+    paddingTop: 6,
     gap: 8,
   },
   mentionDropdown: {
@@ -1498,19 +1619,27 @@ const styles = StyleSheet.create({
   },
   composerInput: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 42,
     maxHeight: 100,
-    borderRadius: 20,
+    borderRadius: 22,
     borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
+    paddingHorizontal: 15,
+    paddingVertical: 10,
     fontSize: 13.5,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 10,
+    elevation: 6,
   },
   sendBtn: {
-    width: 40,
-    height: 40,
+    width: 42,
+    height: 42,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 10,
+    elevation: 6,
   },
 });

@@ -3309,19 +3309,50 @@ export async function getAlbumCommunitiesFromSupabase(
       };
     });
 
-    return summaries
-      .sort((a, b) => {
-        if (b.commentsCount !== a.commentsCount) {
-          return b.commentsCount - a.commentsCount;
-        }
-        if (b.membersCount !== a.membersCount) {
-          return b.membersCount - a.membersCount;
-        }
-        return String(b.lastActivityAt || '').localeCompare(
-          String(a.lastActivityAt || '')
-        );
-      })
-      .slice(0, limit);
+    const sorted = summaries.sort((a, b) => {
+      if (b.commentsCount !== a.commentsCount) {
+        return b.commentsCount - a.commentsCount;
+      }
+      if (b.membersCount !== a.membersCount) {
+        return b.membersCount - a.membersCount;
+      }
+      return String(b.lastActivityAt || '').localeCompare(
+        String(a.lastActivityAt || '')
+      );
+    });
+
+    // Deduplica comunidades repetidas (mesmo albumId ou mesmo título base + artista)
+    // preservando sempre a comunidade com maior atividade (comentários/membros)
+    const normKey = (str: string) =>
+      String(str || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s*\([^)]*(?:deluxe|remaster|edition|version|explicit|clean|bonus|expanded|anniversary|complete|standard|special)[^)]*\)/gi, '')
+        .replace(/\s*\[[^\]]*\]/g, '')
+        .replace(/[^a-z0-9]+/gi, '')
+        .toLowerCase()
+        .trim();
+
+    const seenAlbumIds = new Set<string>();
+    const dedupedBySemantic = new Map<string, AlbumCommunitySummary>();
+
+    for (const item of sorted) {
+      if (seenAlbumIds.has(item.albumId)) continue;
+      seenAlbumIds.add(item.albumId);
+
+      const titleKey = normKey(item.title);
+      const artistKey = normKey(item.artistName);
+      const semanticKey = titleKey ? `${titleKey}::${artistKey}` : item.albumId;
+
+      const existing = dedupedBySemantic.get(semanticKey);
+      if (!existing) {
+        dedupedBySemantic.set(semanticKey, item);
+      } else if (!existing.cover && item.cover) {
+        dedupedBySemantic.set(semanticKey, { ...existing, cover: item.cover });
+      }
+    }
+
+    return Array.from(dedupedBySemantic.values()).slice(0, limit);
   } catch {
     return [];
   }

@@ -359,9 +359,7 @@ export async function fetchUserNotifications(
                   `A ${actorName} le gustó tu publicación sobre ${postInfo?.albumTitle || 'un álbum'}.`
                 ),
                 createdAt: row.created_at || new Date().toISOString(),
-                route: postInfo?.albumId
-                  ? `/album/${postInfo.albumId}?postId=${row.post_id}`
-                  : `/(tabs)?postId=${row.post_id}`,
+                route: `/post/${row.post_id}`,
                 avatarUrl: actor?.avatar,
                 avatarShape: 'circle',
                 thumbnailUrl: postInfo?.albumCover,
@@ -409,9 +407,7 @@ export async function fetchUserNotifications(
                       `Nuevo comentario en ${postInfo?.albumTitle || 'tu publicación'}.`
                     ),
                 createdAt: row.created_at || new Date().toISOString(),
-                route: postInfo?.albumId
-                  ? `/album/${postInfo.albumId}?postId=${row.post_id}&openComments=1`
-                  : `/(tabs)?postId=${row.post_id}&openComments=1`,
+                route: `/post/${row.post_id}`,
                 avatarUrl: row.avatar || undefined,
                 avatarShape: 'circle',
                 thumbnailUrl: postInfo?.albumCover,

@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { safeGoBack } from '@/utils/navigation';
 import { showDynamicToast } from '@/context/ToastContext';
+import { showConfirmDialog } from '@/context/ConfirmModalContext';
 import {
   Heart,
   Camera,
@@ -568,23 +569,14 @@ export function ProfileView({
 
   const handleDeleteComment = (postId: string, commentId: string) => {
     if (deletingCommentId) return;
-    const message = 'Tem certeza que deseja excluir este comentário?';
-    if (Platform.OS === 'web') {
-      const confirmed = typeof window !== 'undefined' && window.confirm(message);
-      if (confirmed) {
-        executeDeleteComment(postId, commentId);
-      }
-      return;
-    }
-
-    Alert.alert('Excluir comentário', message, [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Excluir',
-        style: 'destructive',
-        onPress: () => executeDeleteComment(postId, commentId),
-      },
-    ]);
+    showConfirmDialog({
+      title: 'Excluir comentário',
+      message: 'Tem certeza que deseja excluir este comentário?',
+      confirmLabel: 'Excluir',
+      cancelLabel: 'Cancelar',
+      destructive: true,
+      onConfirm: () => executeDeleteComment(postId, commentId),
+    });
   };
 
   const executeDeleteReview = useCallback(
@@ -628,15 +620,14 @@ export function ProfileView({
     confirmLabel: string,
     onConfirm: () => void
   ) => {
-    if (Platform.OS === 'web') {
-      const confirmed = typeof window !== 'undefined' && window.confirm(message);
-      if (confirmed) onConfirm();
-      return;
-    }
-    Alert.alert(title, message, [
-      { text: 'Cancelar', style: 'cancel' },
-      { text: confirmLabel, style: 'destructive', onPress: onConfirm },
-    ]);
+    showConfirmDialog({
+      title,
+      message,
+      confirmLabel,
+      cancelLabel: 'Cancelar',
+      destructive: true,
+      onConfirm,
+    });
   };
 
   const handleFriendPrimaryAction = async () => {
@@ -869,22 +860,14 @@ export function ProfileView({
         ? `Tem certeza que deseja excluir sua avaliação de "${albumTitle}"? Ela também será removida da timeline.`
         : 'Tem certeza que deseja excluir esta avaliação? Ela também será removida da timeline.';
 
-      if (Platform.OS === 'web') {
-        const confirmed = typeof window !== 'undefined' && window.confirm(message);
-        if (confirmed) {
-          executeDeleteReview(id, albumId);
-        }
-        return;
-      }
-
-      Alert.alert('Excluir avaliação', message, [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Excluir',
-          style: 'destructive',
-          onPress: () => executeDeleteReview(id, albumId),
-        },
-      ]);
+      showConfirmDialog({
+        title: 'Excluir avaliação',
+        message,
+        confirmLabel: 'Excluir',
+        cancelLabel: 'Cancelar',
+        destructive: true,
+        onConfirm: () => executeDeleteReview(id, albumId),
+      });
     },
     [isVisiting, deletingReviewId, executeDeleteReview]
   );
@@ -1311,56 +1294,6 @@ export function ProfileView({
                 <PremiumBadge size="sm" label="PRO" />
               )}
             </View>
-            {(() => {
-              const canShowOwnNowPlaying =
-                !isVisiting &&
-                settings.isPro &&
-                settings.showNowPlaying &&
-                Boolean(settings.nowPlayingTrack);
-              const isPrivateRestrictedNowPlaying =
-                isVisiting &&
-                displayProfile.profileVisibility === 'private' &&
-                relationshipStatus !== 'friends';
-              const canShowVisitedNowPlaying =
-                isVisiting &&
-                !isBlockedRelationship &&
-                !isPrivateRestrictedNowPlaying &&
-                Boolean(visitedListeningStory?.trackTitle);
-
-              if (!canShowOwnNowPlaying && !canShowVisitedNowPlaying) return null;
-
-              const nowTrack = canShowOwnNowPlaying
-                ? settings.nowPlayingTrack
-                : visitedListeningStory?.trackTitle || '';
-              const nowArtist = canShowOwnNowPlaying
-                ? settings.nowPlayingArtist
-                : visitedListeningStory?.artistName || '';
-
-              return (
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 5,
-                    alignSelf: 'flex-start',
-                    marginTop: 3,
-                    paddingHorizontal: 8,
-                    paddingVertical: 3,
-                    borderRadius: 999,
-                    backgroundColor: `${colors.primary}1A`,
-                  }}
-                >
-                  <Headphones size={11} color={colors.primary} />
-                  <Text
-                    style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}
-                    numberOfLines={1}
-                  >
-                    {nowTrack}
-                    {nowArtist ? ` • ${nowArtist}` : ''}
-                  </Text>
-                </View>
-              );
-            })()}
             <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
               <Text style={[styles.handleText, { color: colors.primary }]}>
                 @{displayProfile.username}

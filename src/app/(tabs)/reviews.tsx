@@ -26,6 +26,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import {
   Award,
   ChevronDown,
+  ChevronRight,
   Clock,
   Flame,
   MessageSquare,
@@ -739,9 +740,21 @@ export default function CommunityReviewsScreen() {
       <View style={styles.albumFilterSection}>
         <View style={styles.sectionHeaderRow}>
           <Users size={16} color={colors.primary} />
-          <Text style={[styles.sectionHeading, { color: colors.foreground }]}>
+          <Text style={[styles.sectionHeading, { color: colors.foreground, flex: 1 }]}>
             {tr('Comunidades dos álbuns')}
           </Text>
+          {uniqueAlbumCommunities.length > 0 && (
+            <TouchableOpacity
+              onPress={() => router.push('/communities' as any)}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}
+              activeOpacity={0.75}
+            >
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.primary }}>
+                {tr('Ver todas')}
+              </Text>
+              <ChevronRight size={14} color={colors.primary} />
+            </TouchableOpacity>
+          )}
           {Boolean(selectedAlbumId) && (
             <TouchableOpacity
               onPress={() => setSelectedAlbumId(null)}
@@ -771,7 +784,7 @@ export default function CommunityReviewsScreen() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.circleCommunitiesRow}
           >
-            {uniqueAlbumCommunities.map((alb) => (
+            {uniqueAlbumCommunities.slice(0, 8).map((alb) => (
               <TouchableOpacity
                 key={alb.albumId}
                 onPress={() =>

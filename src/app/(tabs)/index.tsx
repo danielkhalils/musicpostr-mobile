@@ -8,6 +8,7 @@ import { useTabBarScroll } from '@/hooks/use-tab-bar-scroll';
 import { useHeaderVisibility } from '@/context/HeaderVisibilityContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
+import { showConfirmDialog } from '@/context/ConfirmModalContext';
 import { showDynamicToast } from '@/context/ToastContext';
 import { getProfileByUsername } from '@/services/profile.service';
 import { extractProfilePrivacy } from '@/utils/moderation';
@@ -368,23 +369,14 @@ export default function HomeScreen() {
 
   const handleDeleteComment = (postId: string, commentId: string) => {
     if (deletingCommentId) return;
-    const message = 'Tem certeza que deseja excluir este comentário?';
-    if (Platform.OS === 'web') {
-      const confirmed = typeof window !== 'undefined' && window.confirm(message);
-      if (confirmed) {
-        executeDeleteComment(postId, commentId);
-      }
-      return;
-    }
-
-    Alert.alert('Excluir comentário', message, [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Excluir',
-        style: 'destructive',
-        onPress: () => executeDeleteComment(postId, commentId),
-      },
-    ]);
+    showConfirmDialog({
+      title: 'Excluir comentário',
+      message: 'Tem certeza que deseja excluir este comentário?',
+      confirmLabel: 'Excluir',
+      cancelLabel: 'Cancelar',
+      destructive: true,
+      onConfirm: () => executeDeleteComment(postId, commentId),
+    });
   };
 
   const renderFeedItem = useCallback(

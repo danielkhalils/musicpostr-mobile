@@ -26,6 +26,7 @@ import { showDynamicToast } from '@/context/ToastContext';
 import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
+import { showConfirmDialog } from '@/context/ConfirmModalContext';
 import { useAuth } from '@/context/AuthContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PageHeader } from '@/components/PageHeader';
@@ -139,16 +140,14 @@ export default function FriendsScreen() {
     confirmText: string,
     onConfirm: () => void
   ) => {
-    if (Platform.OS === 'web') {
-      if (typeof window !== 'undefined' && window.confirm(message)) {
-        onConfirm();
-      }
-      return;
-    }
-    Alert.alert(title, message, [
-      { text: 'Cancelar', style: 'cancel' },
-      { text: confirmText, style: 'destructive', onPress: onConfirm },
-    ]);
+    showConfirmDialog({
+      title,
+      message,
+      confirmLabel: confirmText,
+      cancelLabel: 'Cancelar',
+      destructive: true,
+      onConfirm,
+    });
   };
 
   const handleToggleMuteFriend = async (friend: FriendProfileRecord) => {

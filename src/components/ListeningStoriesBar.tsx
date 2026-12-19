@@ -101,7 +101,7 @@ function MusicEqualizerBars({ color }: { color: string }) {
 export function ListeningStoriesBar() {
   const { colors } = useAppTheme();
   const { user, profile } = useAuth();
-  const { tr, triggerHaptic } = useSettings();
+  const { settings, tr, triggerHaptic } = useSettings();
 
   const [stories, setStories] = useState<ListeningStoryItem[]>([]);
   const [viewerStory, setViewerStory] = useState<ListeningStoryItem | null>(null);
@@ -126,7 +126,26 @@ export function ListeningStoriesBar() {
     });
   }, [loadStories]);
 
-  const ownStory = stories.find((s) => s.isOwn) || null;
+  const ownStoryFromDb = stories.find((s) => s.isOwn) || null;
+  const ownStory: ListeningStoryItem | null =
+    ownStoryFromDb ||
+    (settings.isPro && settings.showNowPlaying && settings.nowPlayingTrack?.trim()
+      ? {
+          id: `local_own_${user?.id || 'me'}`,
+          userId: user?.id || '',
+          username: profile?.username || 'user',
+          displayName: profile?.full_name || profile?.username || tr('Você'),
+          avatarUrl: profile?.avatar_url || undefined,
+          isPro: true,
+          trackTitle: settings.nowPlayingTrack.trim(),
+          artistName: settings.nowPlayingArtist?.trim() || tr('Artista'),
+          sourceApp: 'Streaming',
+          isPlaying: true,
+          updatedAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+          isOwn: true,
+        }
+      : null);
   const friendStories = stories.filter((s) => !s.isOwn);
 
   if (!user) return null;
