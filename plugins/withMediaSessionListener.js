@@ -31,18 +31,28 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.WritableMap
+import com.facebook.react.modules.core.DeviceEventManagerModule
 
 class MusicpostrMediaSessionModule(
     private val reactContext: ReactApplicationContext
 ) : ReactContextBaseJavaModule(reactContext) {
 
     override fun getName(): String = "MusicpostrMediaSession"
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var isMonitoring = false
+    private var activeSessionsListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
+    private val controllerCallbacks = mutableMapOf<MediaController, MediaController.Callback>()
+    private var lastEmittedSignature: String? = null
 
     private fun isNotificationListenerEnabled(): Boolean {
         val enabledListeners = Settings.Secure.getString(
@@ -70,6 +80,187 @@ class MusicpostrMediaSessionModule(
     private fun resolveAllowedStreamingApp(packageName: String?): String? {
         if (packageName.isNullOrBlank()) return null
         return allowedStreamingApps[packageName]
+    }
+
+    private fun buildTrackMapFromControllers(controllers: List<MediaController>): WritableMap? {
+        // Filtra exclusivamente sessões de apps de streaming de música autorizados
+        val streamingControllers = controllers.filter { c ->
+            resolveAllowedStreamingApp(c.packageName) != null && c.metadata != null
+        }
+
+        val activeController =
+            streamingControllers.firstOrNull { c ->
+                c.playbackState?.state == PlaybackState.STATE_PLAYING
+            } ?: streamingControllers.firstOrNull()
+
+        val meta = activeController?.metadata
+        val sourceAppName = resolveAllowedStreamingApp(activeController?.packageName)
+        if (activeController == null || meta == null || sourceAppName == null) {
+            return null
+        }
+
+        val title = meta.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            ?: ""
+        val artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+            ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+            ?: ""
+        val album = meta.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: ""
+
+        if (title.isBlank()) {
+            return null
+        }
+
+        val isPlaying = activeController.playbackState?.state == PlaybackState.STATE_PLAYING
+        return Arguments.createMap().apply {
+            putBoolean("needsPermission", false)
+            putString("trackTitle", title.trim())
+            putString("artistName", artist.trim())
+            putString("albumTitle", album.trim())
+            putString("sourceApp", sourceAppName)
+            putBoolean("isPlaying", isPlaying)
+        }
+    }
+
+    private fun emitCurrentTrackIfChanged(controllers: List<MediaController>) {
+        if (!reactContext.hasActiveReactInstance()) return
+        val trackMap = buildTrackMapFromControllers(controllers) ?: return
+        val signature = listOf(
+            trackMap.getString("trackTitle") ?: "",
+            trackMap.getString("artistName") ?: "",
+            trackMap.getString("sourceApp") ?: "",
+            trackMap.getBoolean("isPlaying").toString()
+        ).joinToString("|")
+
+        if (signature == lastEmittedSignature) return
+        lastEmittedSignature = signature
+
+        try {
+            reactContext
+                .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                .emit("MusicpostrNowPlayingChanged", trackMap)
+        } catch (_: Exception) {
+            // ignore if JS bridge is not ready
+        }
+    }
+
+    private fun unregisterControllerCallbacks() {
+        for ((controller, cb) in controllerCallbacks) {
+            try {
+                controller.unregisterCallback(cb)
+            } catch (_: Exception) {
+                // ignore
+            }
+        }
+        controllerCallbacks.clear()
+    }
+
+    private fun attachCallbacksToControllers(controllers: List<MediaController>) {
+        unregisterControllerCallbacks()
+        val streamingControllers = controllers.filter { c ->
+            resolveAllowedStreamingApp(c.packageName) != null
+        }
+        for (controller in streamingControllers) {
+            val cb = object : MediaController.Callback() {
+                override fun onMetadataChanged(metadata: MediaMetadata?) {
+                    emitCurrentTrackIfChanged(streamingControllers)
+                }
+
+                override fun onPlaybackStateChanged(state: PlaybackState?) {
+                    emitCurrentTrackIfChanged(streamingControllers)
+                }
+            }
+            try {
+                controller.registerCallback(cb, mainHandler)
+                controllerCallbacks[controller] = cb
+            } catch (_: Exception) {
+                // ignore
+            }
+        }
+        emitCurrentTrackIfChanged(streamingControllers)
+    }
+
+    @ReactMethod
+    fun addListener(eventName: String) {
+        // Necessário para NativeEventEmitter no React Native
+    }
+
+    @ReactMethod
+    fun removeListeners(count: Int) {
+        // Necessário para NativeEventEmitter no React Native
+    }
+
+    @ReactMethod
+    fun startListening(promise: Promise) {
+        if (!isNotificationListenerEnabled()) {
+            promise.resolve(false)
+            return
+        }
+        mainHandler.post {
+            try {
+                val manager = reactContext.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+                if (manager == null) {
+                    promise.resolve(false)
+                    return@post
+                }
+                val componentName = ComponentName(reactContext, MediaNotificationListenerService::class.java)
+
+                if (!isMonitoring) {
+                    val listener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
+                        attachCallbacksToControllers(controllers ?: emptyList())
+                    }
+                    manager.addOnActiveSessionsChangedListener(listener, componentName, mainHandler)
+                    activeSessionsListener = listener
+                    isMonitoring = true
+                }
+
+                lastEmittedSignature = null
+                val currentControllers = manager.getActiveSessions(componentName) ?: emptyList()
+                attachCallbacksToControllers(currentControllers)
+                promise.resolve(true)
+            } catch (_: SecurityException) {
+                promise.resolve(false)
+            } catch (e: Exception) {
+                promise.reject("START_LISTENING_ERROR", e.message, e)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun stopListening(promise: Promise) {
+        mainHandler.post {
+            try {
+                val manager = reactContext.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+                activeSessionsListener?.let { listener ->
+                    manager?.removeOnActiveSessionsChangedListener(listener)
+                }
+                activeSessionsListener = null
+                isMonitoring = false
+                lastEmittedSignature = null
+                unregisterControllerCallbacks()
+                promise.resolve(true)
+            } catch (_: Exception) {
+                promise.resolve(false)
+            }
+        }
+    }
+
+    override fun invalidate() {
+        mainHandler.post {
+            try {
+                val manager = reactContext.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+                activeSessionsListener?.let { listener ->
+                    manager?.removeOnActiveSessionsChangedListener(listener)
+                }
+                activeSessionsListener = null
+                isMonitoring = false
+                unregisterControllerCallbacks()
+            } catch (_: Exception) {
+                // ignore
+            }
+        }
+        super.invalidate()
     }
 
     @ReactMethod
@@ -110,46 +301,7 @@ class MusicpostrMediaSessionModule(
             val componentName = ComponentName(reactContext, MediaNotificationListenerService::class.java)
             val controllers: List<MediaController> = manager.getActiveSessions(componentName) ?: emptyList()
 
-            // Filtra exclusivamente sessões de apps de streaming de música autorizados
-            val streamingControllers = controllers.filter { c ->
-                resolveAllowedStreamingApp(c.packageName) != null && c.metadata != null
-            }
-
-            val activeController =
-                streamingControllers.firstOrNull { c ->
-                    c.playbackState?.state == PlaybackState.STATE_PLAYING
-                } ?: streamingControllers.firstOrNull()
-
-            val meta = activeController?.metadata
-            val sourceAppName = resolveAllowedStreamingApp(activeController?.packageName)
-            if (activeController == null || meta == null || sourceAppName == null) {
-                promise.resolve(null)
-                return
-            }
-
-            val title = meta.getString(MediaMetadata.METADATA_KEY_TITLE)
-                ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
-                ?: ""
-            val artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
-                ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
-                ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
-                ?: ""
-            val album = meta.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: ""
-
-            if (title.isBlank()) {
-                promise.resolve(null)
-                return
-            }
-
-            val isPlaying = activeController.playbackState?.state == PlaybackState.STATE_PLAYING
-            val result = Arguments.createMap().apply {
-                putBoolean("needsPermission", false)
-                putString("trackTitle", title.trim())
-                putString("artistName", artist.trim())
-                putString("albumTitle", album.trim())
-                putString("sourceApp", sourceAppName)
-                putBoolean("isPlaying", isPlaying)
-            }
+            val result = buildTrackMapFromControllers(controllers)
             promise.resolve(result)
         } catch (e: SecurityException) {
             val map = Arguments.createMap().apply {

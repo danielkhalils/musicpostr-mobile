@@ -34,6 +34,7 @@ export interface FeedPostCardProps {
   item: FeedPostItem;
   cardMode: ActivityCardMode;
   variant?: 'card' | 'flat';
+  translucent?: boolean;
   isCommentsOpen?: boolean;
   commentsCount?: number;
   canShare?: boolean;
@@ -59,6 +60,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
   item,
   cardMode,
   variant = 'card',
+  translucent = false,
   isCommentsOpen = false,
   commentsCount,
   canShare = false,
@@ -203,8 +205,16 @@ export const FeedPostCard = React.memo(function FeedPostCard({
       style={[
         isFlat ? styles.postFlat : styles.postCard,
         !isFlat && {
-          backgroundColor: colors.card,
-          borderColor: colors.border,
+          backgroundColor: translucent
+            ? isDark
+              ? 'rgba(15, 15, 20, 0.46)'
+              : 'rgba(255, 255, 255, 0.72)'
+            : colors.card,
+          borderColor: translucent
+            ? isDark
+              ? 'rgba(255, 255, 255, 0.12)'
+              : 'rgba(9, 9, 11, 0.10)'
+            : colors.border,
           shadowOpacity: isDark ? 0.35 : 0.06,
         },
       ]}

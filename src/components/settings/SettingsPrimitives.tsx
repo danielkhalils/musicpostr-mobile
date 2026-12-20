@@ -8,6 +8,7 @@ import {
   StyleSheet,
   type KeyboardTypeOptions,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { ArrowLeft, ChevronRight, Check, ExternalLink } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
@@ -57,6 +58,7 @@ export function SettingsSubHeader({
   subtitle,
   icon,
   iconBg,
+  iconGradient,
   onBack,
   backLabel = 'Todas as Configurações',
 }: {
@@ -64,6 +66,7 @@ export function SettingsSubHeader({
   subtitle?: string;
   icon?: React.ReactNode;
   iconBg?: string;
+  iconGradient?: [string, string];
   onBack: () => void;
   backLabel?: string;
 }) {
@@ -79,7 +82,16 @@ export function SettingsSubHeader({
       </TouchableOpacity>
       <View style={styles.subHeaderTitleRow}>
         {icon ? (
-          iconBg ? (
+          iconGradient ? (
+            <LinearGradient
+              colors={iconGradient}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.iconBadge}
+            >
+              {icon}
+            </LinearGradient>
+          ) : iconBg ? (
             <View style={[styles.iconBadge, { backgroundColor: iconBg }]}>{icon}</View>
           ) : (
             icon
@@ -101,6 +113,7 @@ export function SettingsSubHeader({
 export function SettingsMenuRow({
   icon,
   iconBg,
+  iconGradient,
   title,
   subtitle,
   badge,
@@ -110,6 +123,7 @@ export function SettingsMenuRow({
 }: {
   icon: React.ReactNode;
   iconBg?: string;
+  iconGradient?: [string, string];
   title: string;
   subtitle?: string;
   badge?: string;
@@ -128,17 +142,28 @@ export function SettingsMenuRow({
         showDivider && { borderBottomWidth: 1, borderBottomColor: colors.border },
       ]}
     >
-      <View
-        style={[
-          styles.iconBadge,
-          {
-            backgroundColor:
-              iconBg || (destructive ? `${colors.destructive}18` : `${colors.primary}18`),
-          },
-        ]}
-      >
-        {icon}
-      </View>
+      {iconGradient ? (
+        <LinearGradient
+          colors={iconGradient}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.iconBadge}
+        >
+          {icon}
+        </LinearGradient>
+      ) : (
+        <View
+          style={[
+            styles.iconBadge,
+            {
+              backgroundColor:
+                iconBg || (destructive ? `${colors.destructive}18` : `${colors.primary}18`),
+            },
+          ]}
+        >
+          {icon}
+        </View>
+      )}
       <View style={{ flex: 1, gap: 2 }}>
         <Text
           style={[

@@ -26,6 +26,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import {
   Award,
   ChevronDown,
+  ChevronRight,
   Clock,
   Flame,
   MessageSquare,
@@ -739,9 +740,21 @@ export default function CommunityReviewsScreen() {
       <View style={styles.albumFilterSection}>
         <View style={styles.sectionHeaderRow}>
           <Users size={16} color={colors.primary} />
-          <Text style={[styles.sectionHeading, { color: colors.foreground }]}>
+          <Text style={[styles.sectionHeading, { color: colors.foreground, flex: 1 }]}>
             {tr('Comunidades dos álbuns')}
           </Text>
+          {uniqueAlbumCommunities.length > 0 && (
+            <TouchableOpacity
+              onPress={() => router.push('/communities' as any)}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}
+              activeOpacity={0.75}
+            >
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.primary }}>
+                {tr('Ver todas')}
+              </Text>
+              <ChevronRight size={14} color={colors.primary} />
+            </TouchableOpacity>
+          )}
           {Boolean(selectedAlbumId) && (
             <TouchableOpacity
               onPress={() => setSelectedAlbumId(null)}
@@ -771,7 +784,7 @@ export default function CommunityReviewsScreen() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.circleCommunitiesRow}
           >
-            {uniqueAlbumCommunities.map((alb) => (
+            {uniqueAlbumCommunities.slice(0, 8).map((alb) => (
               <TouchableOpacity
                 key={alb.albumId}
                 onPress={() =>
@@ -797,7 +810,7 @@ export default function CommunityReviewsScreen() {
                   <CoverImage
                     uri={alb.cover}
                     style={styles.circleCommunityCover}
-                    quality="low"
+                    quality="thumb"
                     albumTitle={alb.title}
                     albumArtist={alb.artistName}
                   />
@@ -934,14 +947,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 12,
-    height: 44,
-    borderRadius: 14,
+    paddingHorizontal: 14,
+    height: 46,
+    borderRadius: 16,
     borderWidth: 1,
   },
   searchInput: {
     flex: 1,
-    fontSize: 13,
+    fontSize: 13.5,
     paddingVertical: 0,
   },
   searchLoadingBar: {
@@ -950,7 +963,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 9,
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: 1,
     marginTop: -8,
   },
@@ -965,72 +978,77 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingHorizontal: 15,
+    paddingVertical: 9,
     borderRadius: 999,
     borderWidth: 1,
   },
   filterChipText: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '700',
   },
   albumFilterSection: {
     gap: 10,
   },
   albumSearchResultsSection: {
-    gap: 8,
+    gap: 10,
   },
   emptyCommunitiesHint: {
-    borderRadius: 14,
+    borderRadius: 18,
     borderWidth: 1,
-    paddingVertical: 14,
-    paddingHorizontal: 14,
+    paddingVertical: 16,
+    paddingHorizontal: 16,
     alignItems: 'center',
   },
   searchAlbumCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    padding: 10,
-    borderRadius: 14,
+    gap: 12,
+    padding: 12,
+    borderRadius: 18,
     borderWidth: 1,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    elevation: 2,
   },
   searchAlbumCover: {
-    width: 48,
-    height: 48,
-    borderRadius: 10,
+    width: 52,
+    height: 52,
+    borderRadius: 12,
   },
   searchAlbumActionBtn: {
     maxWidth: 132,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     paddingVertical: 7,
-    borderRadius: 10,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   circleCommunitiesRow: {
     gap: 14,
-    paddingVertical: 2,
+    paddingVertical: 4,
   },
   circleCommunityItem: {
-    width: 78,
+    width: 82,
     alignItems: 'center',
     gap: 6,
   },
   circleCommunityRing: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
+    width: 76,
+    height: 76,
+    borderRadius: 38,
     borderWidth: 2,
     padding: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
   circleCommunityCover: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: 68,
+    height: 68,
+    borderRadius: 34,
   },
   circleCommunityTitle: {
     fontSize: 11.5,

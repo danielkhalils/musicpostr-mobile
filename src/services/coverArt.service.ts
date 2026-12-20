@@ -304,19 +304,20 @@ export function optimizeCoverUrl(
     return url.replace(/\/(front|back)(?:-(1200|500|250))?\b/, `/$1-${caaSize}`);
   }
   if (url.includes('dzcdn.net') || url.includes('e-cdns-images.dzcdn.net')) {
+    // O CDN do Deezer aceita apenas tamanhos oficiais pré-gerados com qualidade 80/85/90
     const dim = isThumb
-      ? '100x100'
+      ? '56x56'
       : targetSize === '1200'
         ? '1000x1000'
         : targetSize === '500'
           ? '500x500'
           : '250x250';
-    const jpgQuality = isThumb ? '65' : targetSize === '1200' ? '90' : targetSize === '500' ? '85' : '80';
+    const jpgQuality = targetSize === '1200' ? '90' : targetSize === '500' ? '85' : '80';
     return url.replace(/\/\d+x\d+-\d+-\d+-\d+-\d+\.jpg/i, `/${dim}-000000-${jpgQuality}-0-0.jpg`);
   }
   if (url.includes('mzstatic.com')) {
     const dim = isThumb
-      ? '100x100bb-60'
+      ? '100x100bb'
       : targetSize === '1200'
         ? '1000x1000bb'
         : targetSize === '500'
@@ -326,10 +327,14 @@ export function optimizeCoverUrl(
   }
   if (url.includes('images.unsplash.com')) {
     const width = isThumb ? '120' : targetSize === '1200' ? '1200' : targetSize === '500' ? '600' : '300';
-    const quality = isThumb ? '55' : targetSize === '1200' ? '85' : '75';
+    const quality = isThumb ? '60' : targetSize === '1200' ? '85' : '75';
     return url
       .replace(/([?&])q=\d+/, `$1q=${quality}`)
       .replace(/([?&])w=\d+/, `$1w=${width}`);
+  }
+  if (url.includes('upload.wikimedia.org/wikipedia/commons/thumb/')) {
+    const px = isThumb ? '120' : targetSize === '1200' ? '800' : targetSize === '500' ? '400' : '250';
+    return url.replace(/\/\d+px-/, `/${px}px-`);
   }
   if (isThumb && url.includes('i.scdn.co/image/ab67616d0000b273')) {
     return url.replace('ab67616d0000b273', 'ab67616d00004851');

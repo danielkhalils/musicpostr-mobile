@@ -12,7 +12,8 @@ import {
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { safeGoBack } from '@/utils/navigation';
 import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
-import { Disc, ListMusic, Plus, X } from 'lucide-react-native';
+import { Disc, ListMusic, Plus, Sparkles, X } from 'lucide-react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
 import { showDynamicToast } from '@/context/ToastContext';
@@ -43,7 +44,7 @@ function ListCoverCollage({
   isDefault?: boolean;
   albumCountLabel: string;
 }) {
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const { tr } = useSettings();
   const listAlbums = albums || [];
 
@@ -114,7 +115,7 @@ function ListCoverCollage({
 export default function ListsScreen() {
   const { username } = useLocalSearchParams<{ username?: string }>();
   const isVisiting = Boolean(username);
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const { settings, t, tr } = useSettings();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
@@ -216,8 +217,45 @@ export default function ListsScreen() {
     }
   };
 
+  const glassCardBg = isDark
+    ? 'rgba(15, 15, 20, 0.44)'
+    : 'rgba(255, 255, 255, 0.72)';
+  const glassCardBorder = isDark
+    ? 'rgba(255, 255, 255, 0.12)'
+    : 'rgba(9, 9, 11, 0.10)';
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
+      {/* Fundo ambiente contínuo com o gradiente roxo + esmeralda em toda a tela */}
+      <LinearGradient
+        colors={
+          isDark
+            ? [
+                'rgba(139, 92, 246, 0.26)',
+                'rgba(16, 185, 129, 0.16)',
+                'rgba(9, 9, 11, 0.88)',
+                colors.background,
+              ]
+            : [
+                'rgba(124, 58, 237, 0.18)',
+                'rgba(16, 185, 129, 0.12)',
+                'rgba(255, 255, 255, 0.72)',
+                colors.background,
+              ]
+        }
+        locations={[0, 0.35, 0.75, 1]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+        }}
+      />
+
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={[
@@ -255,28 +293,56 @@ export default function ListsScreen() {
           }
         />
 
-        {/* Barra de resumo */}
+        {/* Hero Banner de resumo */}
         {!isLoading && lists.length > 0 && (
           <View
             style={[
-              styles.summaryBar,
-              { backgroundColor: colors.card, borderColor: colors.border },
+              styles.heroBanner,
+              {
+                backgroundColor: glassCardBg,
+                borderColor: isDark
+                  ? 'rgba(139, 92, 246, 0.34)'
+                  : 'rgba(124, 58, 237, 0.26)',
+              },
             ]}
           >
-            <View style={styles.summaryItem}>
-              <ListMusic size={14} color={colors.primary} />
-              <Text style={[styles.summaryText, { color: colors.foreground }]}>
-                {lists.length} {lists.length === 1 ? tr('Lista').toLowerCase() : t('profile.lists').toLowerCase()}
+            <View
+              style={[
+                styles.heroIconWrap,
+                {
+                  backgroundColor: `${colors.primary}22`,
+                  borderColor: `${colors.primary}45`,
+                },
+              ]}
+            >
+              <ListMusic size={16} color={colors.primary} />
+            </View>
+            <View style={{ flex: 1, gap: 1 }}>
+              <Text style={[styles.heroCount, { color: colors.foreground }]} numberOfLines={1}>
+                {lists.length}{' '}
+                {lists.length === 1
+                  ? tr('lista criada')
+                  : tr('listas criadas')}
+              </Text>
+              <Text style={[styles.heroSub, { color: colors.mutedForeground }]} numberOfLines={1}>
+                {totalAlbumsCount}{' '}
+                {totalAlbumsCount === 1
+                  ? tr('álbum salvo')
+                  : tr('álbuns salvos')}
               </Text>
             </View>
             <View
-              style={[styles.summaryDivider, { backgroundColor: colors.border }]}
-            />
-            <View style={styles.summaryItem}>
-              <Disc size={14} color={colors.emerald} />
-              <Text style={[styles.summaryText, { color: colors.foreground }]}>
-                {totalAlbumsCount}{' '}
-                {totalAlbumsCount === 1 ? tr('álbum salvo') : tr('álbuns salvos')}
+              style={[
+                styles.heroCountPill,
+                {
+                  backgroundColor: `${colors.emerald}1C`,
+                  borderColor: `${colors.emerald}40`,
+                },
+              ]}
+            >
+              <Disc size={12} color={colors.emerald} />
+              <Text style={{ fontSize: 12, fontWeight: '800', color: colors.emerald }}>
+                {totalAlbumsCount}
               </Text>
             </View>
           </View>
@@ -290,7 +356,7 @@ export default function ListsScreen() {
           <View
             style={[
               styles.emptyStateBox,
-              { backgroundColor: colors.card, borderColor: colors.border },
+              { backgroundColor: glassCardBg, borderColor: glassCardBorder },
             ]}
           >
             <View
@@ -335,8 +401,9 @@ export default function ListsScreen() {
                     styles.squareCard,
                     {
                       width: CARD_WIDTH,
-                      backgroundColor: colors.card,
-                      borderColor: colors.border,
+                      backgroundColor: glassCardBg,
+                      borderColor: glassCardBorder,
+                      shadowOpacity: isDark ? 0.3 : 0.08,
                     },
                   ]}
                   onPress={() => router.push(`/list/${list.id}` as any)}
@@ -386,21 +453,63 @@ export default function ListsScreen() {
         <View
           style={[
             styles.modalCard,
-            { backgroundColor: colors.card, borderColor: colors.border },
+            {
+              backgroundColor: colors.card,
+              borderColor: isDark
+                ? 'rgba(139, 92, 246, 0.32)'
+                : 'rgba(124, 58, 237, 0.22)',
+              overflow: 'hidden',
+            },
           ]}
         >
+            <LinearGradient
+              colors={
+                isDark
+                  ? ['rgba(139, 92, 246, 0.20)', 'rgba(16, 185, 129, 0.08)', 'transparent']
+                  : ['rgba(124, 58, 237, 0.12)', 'rgba(16, 185, 129, 0.06)', 'transparent']
+              }
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                height: 110,
+              }}
+            />
             <View style={styles.modalHeader}>
-              <Text
-                style={{
-                  fontSize: 16,
-                  fontWeight: '800',
-                  color: colors.foreground,
-                }}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                <View
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 11,
+                    backgroundColor: `${colors.primary}20`,
+                    borderWidth: 1,
+                    borderColor: `${colors.primary}40`,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <ListMusic size={17} color={colors.primary} />
+                </View>
+                <Text
+                  style={{
+                    fontSize: 16,
+                    fontWeight: '900',
+                    color: colors.foreground,
+                  }}
+                >
+                  {tr('Criar Nova Lista')}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setIsModalOpen(false)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                {tr('Criar Nova Lista')}
-              </Text>
-              <TouchableOpacity onPress={() => setIsModalOpen(false)}>
-                <X size={20} color={colors.mutedForeground} />
+                <X size={18} color={colors.mutedForeground} />
               </TouchableOpacity>
             </View>
 
@@ -470,6 +579,41 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     height: 36,
     borderRadius: 12,
+  },
+  heroBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  heroIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroCount: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    letterSpacing: -0.15,
+  },
+  heroSub: {
+    fontSize: 11,
+    lineHeight: 14,
+  },
+  heroCountPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
   },
   summaryBar: {
     flexDirection: 'row',

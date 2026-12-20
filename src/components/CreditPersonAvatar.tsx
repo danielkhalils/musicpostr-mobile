@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useAppTheme } from '@/context/ThemeContext';
+import { optimizeCoverUrl } from '@/services/coverArt.service';
 import {
   getCachedPersonPhoto,
   resolvePersonOfficialPhoto,
@@ -55,9 +56,10 @@ export const CreditPersonAvatar = React.memo(function CreditPersonAvatar({
   }, [name, initialPhotoUrl]);
 
   if (photoUrl && !failed) {
+    const optimizedUri = optimizeCoverUrl(photoUrl, 'thumb') || photoUrl;
     return (
       <Image
-        source={{ uri: photoUrl }}
+        source={{ uri: optimizedUri }}
         style={{
           width: size,
           height: size,
@@ -66,8 +68,9 @@ export const CreditPersonAvatar = React.memo(function CreditPersonAvatar({
         }}
         contentFit="cover"
         cachePolicy="memory-disk"
+        priority="low"
         allowDownscaling
-        transition={80}
+        transition={0}
         onError={() => setFailed(true)}
       />
     );

@@ -8,6 +8,7 @@ import { useTabBarScroll } from '@/hooks/use-tab-bar-scroll';
 import { useHeaderVisibility } from '@/context/HeaderVisibilityContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
+import { showConfirmDialog } from '@/context/ConfirmModalContext';
 import { showDynamicToast } from '@/context/ToastContext';
 import { getProfileByUsername } from '@/services/profile.service';
 import { extractProfilePrivacy } from '@/utils/moderation';
@@ -29,6 +30,7 @@ import {
 import { AppEvents } from '@/services/storage';
 import { router, useFocusEffect } from 'expo-router';
 import { Disc, Sparkles, Star, X } from 'lucide-react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -367,23 +369,14 @@ export default function HomeScreen() {
 
   const handleDeleteComment = (postId: string, commentId: string) => {
     if (deletingCommentId) return;
-    const message = 'Tem certeza que deseja excluir este comentário?';
-    if (Platform.OS === 'web') {
-      const confirmed = typeof window !== 'undefined' && window.confirm(message);
-      if (confirmed) {
-        executeDeleteComment(postId, commentId);
-      }
-      return;
-    }
-
-    Alert.alert('Excluir comentário', message, [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Excluir',
-        style: 'destructive',
-        onPress: () => executeDeleteComment(postId, commentId),
-      },
-    ]);
+    showConfirmDialog({
+      title: 'Excluir comentário',
+      message: 'Tem certeza que deseja excluir este comentário?',
+      confirmLabel: 'Excluir',
+      cancelLabel: 'Cancelar',
+      destructive: true,
+      onConfirm: () => executeDeleteComment(postId, commentId),
+    });
   };
 
   const renderFeedItem = useCallback(
@@ -507,17 +500,14 @@ export default function HomeScreen() {
               ]}
             >
               <View style={styles.headerRow}>
-                <View
-                  style={[
-                    styles.iconBox,
-                    {
-                      backgroundColor: `${colors.primary}18`,
-                      borderColor: `${colors.primary}35`,
-                    },
-                  ]}
+                <LinearGradient
+                  colors={['#8b5cf6', '#ec4899']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.iconBox}
                 >
-                  <Sparkles size={22} color={colors.primary} />
-                </View>
+                  <Sparkles size={20} color="#ffffff" />
+                </LinearGradient>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.pageTitle, { color: colors.foreground }]}>
                     {t('home.welcomeTitle')}
@@ -643,10 +633,15 @@ const styles = StyleSheet.create({
     paddingBottom: 110,
   },
   headerBox: {
-    padding: 14,
-    borderRadius: 18,
+    padding: 16,
+    borderRadius: 20,
     borderWidth: 1,
     marginBottom: 14,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    elevation: 2,
   },
   headerBoxSocial: {
     marginHorizontal: 14,

@@ -4,7 +4,7 @@ import { supabase } from './supabase';
 import { AppEvents } from './storage';
 import { loadExtendedSettings } from './settings.service';
 import { getSecurityNotifications } from './security.service';
-import type { UserProfileData } from './profile.service';
+import { isProfileProActive, type UserProfileData } from './profile.service';
 
 export type AppNotificationCategory = 'social' | 'music' | 'security' | 'system';
 
@@ -21,7 +21,11 @@ export type AppNotificationType =
   | 'release'
   | 'award'
   | 'followed_list'
-  | 'weekly_digest';
+  | 'weekly_digest'
+  | 'friend_review'
+  | 'friend_listening'
+  | 'idol_trending'
+  | 'pro_vip';
 
 export interface AppNotificationItem {
   id: string;
@@ -225,6 +229,7 @@ export async function fetchUserNotifications(
 
   const communityEnabled = profile?.community_notif ?? true;
   const releasesEnabled = profile?.releases_notif ?? false;
+  const isProUser = Boolean(ext.isPro || isProfileProActive(profile));
   const usernameLower = (profile?.username || '').trim().toLowerCase();
   const myAvatarUrl = profile?.avatar_url || undefined;
   const lang = ext.language || 'pt-BR';
@@ -359,9 +364,7 @@ export async function fetchUserNotifications(
                   `A ${actorName} le gustó tu publicación sobre ${postInfo?.albumTitle || 'un álbum'}.`
                 ),
                 createdAt: row.created_at || new Date().toISOString(),
-                route: postInfo?.albumId
-                  ? `/album/${postInfo.albumId}?postId=${row.post_id}`
-                  : `/(tabs)?postId=${row.post_id}`,
+                route: `/post/${row.post_id}`,
                 avatarUrl: actor?.avatar,
                 avatarShape: 'circle',
                 thumbnailUrl: postInfo?.albumCover,
@@ -409,9 +412,7 @@ export async function fetchUserNotifications(
                       `Nuevo comentario en ${postInfo?.albumTitle || 'tu publicación'}.`
                     ),
                 createdAt: row.created_at || new Date().toISOString(),
-                route: postInfo?.albumId
-                  ? `/album/${postInfo.albumId}?postId=${row.post_id}&openComments=1`
-                  : `/(tabs)?postId=${row.post_id}&openComments=1`,
+                route: `/post/${row.post_id}`,
                 avatarUrl: row.avatar || undefined,
                 avatarShape: 'circle',
                 thumbnailUrl: postInfo?.albumCover,
@@ -754,13 +755,13 @@ export async function fetchUserNotifications(
           });
         }
 
-        // 4b. Indicações a premiações (no Musicpro com superfanAwardsNotif ativo, recebe todas as indicações dos superfãs)
+        // 4b. Indicações e vitórias em premiações de artistas seguidos e superfãs
         const superfanArtistIdSet = new Set<string>(
           ((superfanRes.data || []) as any[])
             .map((r) => (r?.artist_id ? String(r.artist_id) : ''))
             .filter(Boolean)
         );
-        const includeAllSuperfanAwards = Boolean(ext.isPro && ext.superfanAwardsNotif);
+        const includeAllProAwards = Boolean(isProUser && ext.superfanAwardsNotif);
         const followedAlbumIds = artistAlbums.map((a) => String(a.id)).filter(Boolean);
         if (followedAlbumIds.length > 0) {
           let awardsQuery = supabase
@@ -768,9 +769,9 @@ export async function fetchUserNotifications(
             .select('id, album_id, ceremony_name, award_name, category, year, is_winner, created_at')
             .in('album_id', followedAlbumIds)
             .order('created_at', { ascending: false })
-            .limit(includeAllSuperfanAwards ? 40 : 15);
+            .limit(includeAllProAwards ? 40 : 15);
 
-          if (!includeAllSuperfanAwards) {
+          if (!includeAllProAwards) {
             awardsQuery = awardsQuery.eq('year', currentYear);
           }
 
@@ -782,8 +783,8 @@ export async function fetchUserNotifications(
               alb?.artist_id && superfanArtistIdSet.has(String(alb.artist_id))
             );
             const createdIso = String(aw.created_at || '');
-            // Usuários gratuitos recebem apenas do mês corrente; Musicpro recebe todas as indicações de superfãs
-            if (!(includeAllSuperfanAwards && isSuperfanAlbum)) {
+            // Usuários gratuitos recebem apenas do mês corrente; Musicpro recebe indicações e vitórias de todos os ídolos e superfãs
+            if (!includeAllProAwards) {
               if (String(aw.year || '') !== currentYear) continue;
               if (createdIso && !createdIso.startsWith(currentMonthPrefix)) {
                 continue;
@@ -793,7 +794,12 @@ export async function fetchUserNotifications(
             const artName = alb?.artist_name || 'Artista';
             const statusText = aw.is_winner
               ? pickLang('venceu o', 'won at', 'ganó en')
-              : pickLang('indicado(a) ao', 'nominated at', 'nominado(a) en');
+              : pickLang('foi indicado(a) ao', 'was nominated at', 'fue nominado(a) en');
+            const awardContextLabel = isSuperfanAlbum
+              ? pickLang('Superfã • Premiação', 'Superfan • Award', 'Superfan • Premiación')
+              : aw.is_winner
+                ? pickLang('Vencedor • Premiação', 'Winner • Award', 'Ganador • Premiación')
+                : pickLang('Indicação • Premiação', 'Nomination • Award', 'Nominación • Premiación');
             items.push({
               id: `award_${aw.id}`,
               type: 'award',
@@ -812,7 +818,7 @@ export async function fetchUserNotifications(
               thumbnailUrl: alb?.cover_medium || alb?.cover_big || undefined,
               thumbnailAlbumTitle: alb?.title,
               thumbnailAlbumArtist: artName,
-              contextLabel: pickLang('Premiação', 'Award', 'Premiación'),
+              contextLabel: awardContextLabel,
               dedupeKey: `award:${aw.album_id}:${normalizeNotifKeyPart(ceremony)}:${normalizeNotifKeyPart(aw.category)}:${aw.year || ''}`,
             });
           }
@@ -873,6 +879,302 @@ export async function fetchUserNotifications(
             contextLabel: 'Ranking',
           });
         }
+          } catch {
+            // ignore
+          }
+        })()
+      );
+    }
+
+    // 6. Notificações Exclusivas Musicpro (Amigos, Ídolos, Superfãs, Listas e Music Story)
+    if (isProUser) {
+      // 6a. Status VIP Musicpro (abre modal de confirmação de leitura)
+      items.push({
+        id: `pro_vip_active_${userId}`,
+        type: 'pro_vip',
+        category: 'system',
+        title: pickLang(
+          'Alertas VIP Musicpro ativos',
+          'Musicpro VIP alerts active',
+          'Alertas VIP Musicpro activas'
+        ),
+        body: pickLang(
+          'Você recebe alertas prioritários sobre avaliações dos seus amigos, Music Stories, novas listas, prêmios dos seus Superfãs e álbuns em alta dos seus ídolos.',
+          'You receive priority alerts for friends reviews, Music Stories, new lists, Superfan awards, and trending albums from your idols.',
+          'Recibes alertas prioritarias de reseñas de amigos, Music Stories, nuevas listas, premios de Superfans y álbumes en tendencia de tus ídolos.'
+        ),
+        createdAt: profile?.pro_started_at || profile?.created_at || new Date().toISOString(),
+        isDefault: true,
+        contextLabel: 'Musicpro VIP',
+        dedupeKey: `pro_vip:${userId}`,
+      });
+
+      topLevelTasks.push(
+        (async () => {
+          try {
+            // Carrega amigos aceitos + ídolos seguidos e superfãs
+            const [friendsRes, followedRes, superfanRes] = await Promise.all([
+              supabase
+                .from('friendships')
+                .select('user_id, friend_id')
+                .or(`user_id.eq.${userId},friend_id.eq.${userId}`)
+                .eq('status', 'accepted')
+                .limit(50),
+              supabase
+                .from('user_followed_artists')
+                .select('artist_id')
+                .eq('user_id', userId)
+                .limit(40),
+              supabase
+                .from('user_superfan_artists')
+                .select('artist_id')
+                .eq('user_id', userId)
+                .limit(40),
+            ]);
+
+            const friendIds = Array.from(
+              new Set(
+                ((friendsRes.data || []) as any[])
+                  .map((r) => (r.user_id === userId ? r.friend_id : r.user_id))
+                  .filter(Boolean)
+                  .map(String)
+              )
+            );
+            const idolArtistIds = Array.from(
+              new Set([
+                ...((followedRes.data || []) as any[]).map((r) => String(r.artist_id || '')),
+                ...((superfanRes.data || []) as any[]).map((r) => String(r.artist_id || '')),
+              ].filter(Boolean))
+            );
+            const superfanIdSet = new Set<string>(
+              ((superfanRes.data || []) as any[])
+                .map((r) => String(r.artist_id || ''))
+                .filter(Boolean)
+            );
+
+            // Busca perfis dos amigos para enriquecer alertas
+            const friendProfileMap = new Map<
+              string,
+              { name: string; username: string; avatar?: string }
+            >();
+            if (friendIds.length > 0) {
+              const { data: fProfiles } = await supabase
+                .from('profiles')
+                .select('id, full_name, username, avatar_url')
+                .in('id', friendIds);
+              for (const fp of (fProfiles || []) as any[]) {
+                friendProfileMap.set(String(fp.id), {
+                  name: fp.full_name || `@${fp.username}`,
+                  username: fp.username || 'user',
+                  avatar: fp.avatar_url || undefined,
+                });
+              }
+            }
+
+            const proSubTasks: Promise<void>[] = [];
+
+            // 6b. Avaliações recentes de amigos (destacando álbuns de ídolos ou notas altas)
+            if (friendIds.length > 0) {
+              proSubTasks.push(
+                (async () => {
+                  const { data: friendPosts } = await supabase
+                    .from('feed_posts')
+                    .select(
+                      'id, user_id, friend_name, friend_username, friend_avatar, album_id, album_title, artist_id, artist_name, album_cover, rating, comment, created_at'
+                    )
+                    .in('user_id', friendIds)
+                    .eq('activity_type', 'review')
+                    .order('created_at', { ascending: false })
+                    .limit(10);
+
+                  const idolSet = new Set(idolArtistIds);
+                  for (const post of (friendPosts || []) as any[]) {
+                    const isIdolAlbum = Boolean(
+                      post.artist_id && idolSet.has(String(post.artist_id))
+                    );
+                    const ratingNum = Number(post.rating || 0);
+                    if (!isIdolAlbum && ratingNum < 8) continue;
+
+                    const fInfo = friendProfileMap.get(String(post.user_id));
+                    const fName = fInfo?.name || post.friend_name || 'Amigo';
+                    const isSuperfanAlbum = Boolean(
+                      post.artist_id && superfanIdSet.has(String(post.artist_id))
+                    );
+
+                    items.push({
+                      id: `pro_friend_review_${post.id}`,
+                      type: 'friend_review',
+                      category: 'social',
+                      title: isSuperfanAlbum
+                        ? pickLang(
+                            `${fName} avaliou seu Superfã ${post.artist_name}`,
+                            `${fName} reviewed your Superfan ${post.artist_name}`,
+                            `${fName} calificó a tu Superfan ${post.artist_name}`
+                          )
+                        : pickLang(
+                            `${fName} avaliou "${post.album_title}" (${ratingNum.toFixed(1)}★)`,
+                            `${fName} rated "${post.album_title}" (${ratingNum.toFixed(1)}★)`,
+                            `${fName} calificó "${post.album_title}" (${ratingNum.toFixed(1)}★)`
+                          ),
+                      body: post.comment
+                        ? `"${String(post.comment).trim().slice(0, 90)}"`
+                        : pickLang(
+                            `Nota ${ratingNum.toFixed(1)}/10 para ${post.album_title} de ${post.artist_name}.`,
+                            `Rated ${ratingNum.toFixed(1)}/10 for ${post.album_title} by ${post.artist_name}.`,
+                            `Nota ${ratingNum.toFixed(1)}/10 para ${post.album_title} de ${post.artist_name}.`
+                          ),
+                      createdAt: post.created_at || new Date().toISOString(),
+                      route: `/post/${post.id}`,
+                      avatarUrl: fInfo?.avatar || post.friend_avatar || undefined,
+                      avatarShape: 'circle',
+                      thumbnailUrl: post.album_cover || undefined,
+                      thumbnailAlbumTitle: post.album_title,
+                      thumbnailAlbumArtist: post.artist_name,
+                      contextLabel: isSuperfanAlbum
+                        ? pickLang('Superfã • Amigo', 'Superfan • Friend', 'Superfan • Amigo')
+                        : pickLang('Review de Amigo', 'Friend Review', 'Reseña de Amigo'),
+                      dedupeKey: `friend_review:${post.id}`,
+                    });
+                  }
+                })()
+              );
+
+              // 6c. Music Story ativo de amigos (o que os amigos estão ouvindo agora)
+              proSubTasks.push(
+                (async () => {
+                  const nowIso = new Date().toISOString();
+                  const { data: activeStories } = await supabase
+                    .from('user_listening_stories')
+                    .select('id, user_id, track_title, artist_name, album_cover, source_app, updated_at')
+                    .in('user_id', friendIds)
+                    .gt('expires_at', nowIso)
+                    .order('updated_at', { ascending: false })
+                    .limit(5);
+
+                  for (const st of (activeStories || []) as any[]) {
+                    const fInfo = friendProfileMap.get(String(st.user_id));
+                    if (!fInfo) continue;
+                    items.push({
+                      id: `pro_friend_story_${st.id}`,
+                      type: 'friend_listening',
+                      category: 'social',
+                      title: pickLang(
+                        `${fInfo.name} está ouvindo agora`,
+                        `${fInfo.name} is listening now`,
+                        `${fInfo.name} está escuchando ahora`
+                      ),
+                      body: `${st.track_title} • ${st.artist_name} (${st.source_app || 'Streaming'})`,
+                      createdAt: st.updated_at || nowIso,
+                      route: '/(tabs)',
+                      avatarUrl: fInfo.avatar,
+                      avatarShape: 'circle',
+                      thumbnailUrl: st.album_cover || undefined,
+                      thumbnailAlbumTitle: st.track_title,
+                      thumbnailAlbumArtist: st.artist_name,
+                      contextLabel: 'Music Story',
+                      dedupeKey: `friend_listening:${st.user_id}:${normalizeNotifKeyPart(st.track_title)}`,
+                    });
+                  }
+                })()
+              );
+
+              // 6d. Novas listas criadas pelos amigos
+              if (ext.notifFollowedLists) {
+                proSubTasks.push(
+                  (async () => {
+                    const { data: friendLists } = await supabase
+                      .from('user_lists')
+                      .select('id, user_id, title, description, items_count, created_at')
+                      .in('user_id', friendIds)
+                      .eq('is_default', false)
+                      .order('created_at', { ascending: false })
+                      .limit(5);
+
+                    for (const lst of (friendLists || []) as any[]) {
+                      const fInfo = friendProfileMap.get(String(lst.user_id));
+                      if (!fInfo) continue;
+                      items.push({
+                        id: `pro_friend_list_${lst.id}`,
+                        type: 'followed_list',
+                        category: 'social',
+                        title: pickLang(
+                          `${fInfo.name} criou a lista "${lst.title}"`,
+                          `${fInfo.name} created the list "${lst.title}"`,
+                          `${fInfo.name} creó la lista "${lst.title}"`
+                        ),
+                        body: lst.description
+                          ? String(lst.description).trim().slice(0, 90)
+                          : pickLang(
+                              `Confira os ${lst.items_count || 0} álbuns selecionados nessa lista.`,
+                              `Check out the ${lst.items_count || 0} albums in this list.`,
+                              `Mira los ${lst.items_count || 0} álbumes en esta lista.`
+                            ),
+                        createdAt: lst.created_at || new Date().toISOString(),
+                        route: `/list/${lst.id}`,
+                        avatarUrl: fInfo.avatar,
+                        avatarShape: 'circle',
+                        contextLabel: pickLang('Lista de Amigo', 'Friend List', 'Lista de Amigo'),
+                        dedupeKey: `followed_list:${lst.id}`,
+                      });
+                    }
+                  })()
+                );
+              }
+            }
+
+            // 6e. Álbuns em alta dos seus Ídolos e Superfãs na comunidade
+            if (idolArtistIds.length > 0) {
+              proSubTasks.push(
+                (async () => {
+                  const { data: hotIdolAlbums } = await supabase
+                    .from('albums')
+                    .select('id, title, artist_id, artist_name, cover_medium, cover_big, community_rating, total_reviews, updated_at')
+                    .in('artist_id', idolArtistIds)
+                    .gte('total_reviews', 2)
+                    .gte('community_rating', 8)
+                    .order('community_rating', { ascending: false })
+                    .limit(5);
+
+                  for (const alb of (hotIdolAlbums || []) as any[]) {
+                    const isSf = superfanIdSet.has(String(alb.artist_id));
+                    items.push({
+                      id: `pro_idol_trending_${alb.id}`,
+                      type: 'idol_trending',
+                      category: 'music',
+                      title: isSf
+                        ? pickLang(
+                            `Seu Superfã ${alb.artist_name} está em alta!`,
+                            `Your Superfan ${alb.artist_name} is trending!`,
+                            `¡Tu Superfan ${alb.artist_name} está en tendencia!`
+                          )
+                        : pickLang(
+                            `${alb.artist_name} em destaque na comunidade`,
+                            `${alb.artist_name} trending in the community`,
+                            `${alb.artist_name} destacado en la comunidad`
+                          ),
+                      body: pickLang(
+                        `"${alb.title}" alcançou média ${Number(alb.community_rating).toFixed(1)}★ com ${alb.total_reviews} avaliações.`,
+                        `"${alb.title}" reached ${Number(alb.community_rating).toFixed(1)}★ across ${alb.total_reviews} reviews.`,
+                        `"${alb.title}" alcanzó ${Number(alb.community_rating).toFixed(1)}★ con ${alb.total_reviews} reseñas.`
+                      ),
+                      createdAt: alb.updated_at || new Date().toISOString(),
+                      route: `/album/${alb.id}`,
+                      avatarShape: 'circle',
+                      artistNameForImage: alb.artist_name,
+                      thumbnailUrl: alb.cover_medium || alb.cover_big || undefined,
+                      thumbnailAlbumTitle: alb.title,
+                      thumbnailAlbumArtist: alb.artist_name,
+                      contextLabel: isSf
+                        ? pickLang('Superfã em Alta', 'Trending Superfan', 'Superfan en Tendencia')
+                        : pickLang('Ídolo em Alta', 'Trending Idol', 'Ídolo en Tendencia'),
+                      dedupeKey: `idol_trending:${alb.id}`,
+                    });
+                  }
+                })()
+              );
+            }
+
+            await Promise.all(proSubTasks);
           } catch {
             // ignore
           }

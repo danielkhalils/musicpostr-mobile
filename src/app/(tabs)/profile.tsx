@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { safeGoBack } from '@/utils/navigation';
 import { showDynamicToast } from '@/context/ToastContext';
+import { showConfirmDialog } from '@/context/ConfirmModalContext';
 import {
   Heart,
   Camera,
@@ -50,6 +51,10 @@ import {
 } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';
+import {
+  fetchUserListeningStory,
+  type ListeningStoryItem,
+} from '@/services/listeningStory.service';
 import { AppEvents } from '@/services/storage';
 import { extractProfileExtras, extractProfilePrivacy } from '@/utils/moderation';
 import { INFINITE_PAGE_SIZE } from '@/utils/pagination';
@@ -162,6 +167,8 @@ export function ProfileView({
   const [activeCommentPostId, setActiveCommentPostId] = useState<string | null>(null);
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const [sharePostItem, setSharePostItem] = useState<FeedPostItem | null>(null);
+  const [visitedListeningStory, setVisitedListeningStory] =
+    useState<ListeningStoryItem | null>(null);
 
   const activeCommentPost = useMemo(
     () => feedPosts.find((item) => item.id === activeCommentPostId) ?? null,
@@ -271,6 +278,8 @@ export function ProfileView({
         if (dbProfile) {
           setCustomProfile(mapSupabaseProfileToView(dbProfile, syncedStats));
           setVisitedUserId(dbProfile.id);
+          const story = await fetchUserListeningStory(dbProfile.id);
+          setVisitedListeningStory(story);
           if (user?.id && dbProfile.id !== user.id) {
             const [rel, muted] = await Promise.all([
               getRelationshipStatus(user.id, dbProfile.id),
@@ -285,6 +294,7 @@ export function ProfileView({
         } else {
           setCustomProfile(null);
           setVisitedUserId(null);
+          setVisitedListeningStory(null);
           setRelationshipStatus('none');
           setIsUserMuted(false);
         }
@@ -559,23 +569,14 @@ export function ProfileView({
 
   const handleDeleteComment = (postId: string, commentId: string) => {
     if (deletingCommentId) return;
-    const message = 'Tem certeza que deseja excluir este comentário?';
-    if (Platform.OS === 'web') {
-      const confirmed = typeof window !== 'undefined' && window.confirm(message);
-      if (confirmed) {
-        executeDeleteComment(postId, commentId);
-      }
-      return;
-    }
-
-    Alert.alert('Excluir comentário', message, [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Excluir',
-        style: 'destructive',
-        onPress: () => executeDeleteComment(postId, commentId),
-      },
-    ]);
+    showConfirmDialog({
+      title: 'Excluir comentário',
+      message: 'Tem certeza que deseja excluir este comentário?',
+      confirmLabel: 'Excluir',
+      cancelLabel: 'Cancelar',
+      destructive: true,
+      onConfirm: () => executeDeleteComment(postId, commentId),
+    });
   };
 
   const executeDeleteReview = useCallback(
@@ -619,15 +620,14 @@ export function ProfileView({
     confirmLabel: string,
     onConfirm: () => void
   ) => {
-    if (Platform.OS === 'web') {
-      const confirmed = typeof window !== 'undefined' && window.confirm(message);
-      if (confirmed) onConfirm();
-      return;
-    }
-    Alert.alert(title, message, [
-      { text: 'Cancelar', style: 'cancel' },
-      { text: confirmLabel, style: 'destructive', onPress: onConfirm },
-    ]);
+    showConfirmDialog({
+      title,
+      message,
+      confirmLabel,
+      cancelLabel: 'Cancelar',
+      destructive: true,
+      onConfirm,
+    });
   };
 
   const handleFriendPrimaryAction = async () => {
@@ -860,22 +860,14 @@ export function ProfileView({
         ? `Tem certeza que deseja excluir sua avaliação de "${albumTitle}"? Ela também será removida da timeline.`
         : 'Tem certeza que deseja excluir esta avaliação? Ela também será removida da timeline.';
 
-      if (Platform.OS === 'web') {
-        const confirmed = typeof window !== 'undefined' && window.confirm(message);
-        if (confirmed) {
-          executeDeleteReview(id, albumId);
-        }
-        return;
-      }
-
-      Alert.alert('Excluir avaliação', message, [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Excluir',
-          style: 'destructive',
-          onPress: () => executeDeleteReview(id, albumId),
-        },
-      ]);
+      showConfirmDialog({
+        title: 'Excluir avaliação',
+        message,
+        confirmLabel: 'Excluir',
+        cancelLabel: 'Cancelar',
+        destructive: true,
+        onConfirm: () => executeDeleteReview(id, albumId),
+      });
     },
     [isVisiting, deletingReviewId, executeDeleteReview]
   );
@@ -1302,33 +1294,6 @@ export function ProfileView({
                 <PremiumBadge size="sm" label="PRO" />
               )}
             </View>
-            {!isVisiting &&
-              settings.isPro &&
-              settings.showNowPlaying &&
-              Boolean(settings.nowPlayingTrack) && (
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 5,
-                    alignSelf: 'flex-start',
-                    marginTop: 3,
-                    paddingHorizontal: 8,
-                    paddingVertical: 3,
-                    borderRadius: 999,
-                    backgroundColor: `${colors.primary}1A`,
-                  }}
-                >
-                  <Headphones size={11} color={colors.primary} />
-                  <Text
-                    style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}
-                    numberOfLines={1}
-                  >
-                    {settings.nowPlayingTrack}
-                    {settings.nowPlayingArtist ? ` • ${settings.nowPlayingArtist}` : ''}
-                  </Text>
-                </View>
-              )}
             <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
               <Text style={[styles.handleText, { color: colors.primary }]}>
                 @{displayProfile.username}
@@ -2419,18 +2384,23 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   mainCard: {
-    marginTop: -22,
+    marginTop: -24,
     marginHorizontal: 14,
-    borderRadius: 20,
+    borderRadius: 22,
     borderWidth: 1,
-    padding: 12,
-    gap: 8,
+    padding: 15,
+    gap: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    elevation: 4,
   },
   avatarHeaderRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    gap: 10,
-    marginTop: -32,
+    gap: 12,
+    marginTop: -38,
   },
   avatarWrapper: {
     position: 'relative',
@@ -2438,55 +2408,56 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   avatarImg: {
-    width: 64,
-    height: 64,
+    width: 72,
+    height: 72,
     borderRadius: 999,
   },
   cameraBadge: {
     position: 'absolute',
     bottom: 0,
     right: 0,
-    width: 22,
-    height: 22,
+    width: 24,
+    height: 24,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
   identityRightCol: {
     flex: 1,
-    paddingBottom: 2,
+    paddingBottom: 3,
   },
   userName: {
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: '900',
+    letterSpacing: -0.3,
   },
   handleText: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '700',
-    marginTop: 0,
+    marginTop: 1,
   },
   bioText: {
-    fontSize: 12,
-    lineHeight: 17,
-    opacity: 0.9,
+    fontSize: 12.5,
+    lineHeight: 18.5,
+    opacity: 0.92,
   },
   socialsRow: {
     gap: 8,
-    paddingTop: 0,
+    paddingTop: 2,
   },
   socialCircleBtn: {
-    width: 34,
-    height: 34,
+    width: 36,
+    height: 36,
     borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   unifiedStatsCard: {
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
     marginTop: 4,
   },
   unifiedStatsScroll: {

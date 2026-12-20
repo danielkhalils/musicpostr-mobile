@@ -14,7 +14,7 @@ import {
 import { Image } from 'expo-image';
 import { Disc } from 'lucide-react-native';
 import { type ReactNode, memo, useEffect, useState } from 'react';
-import { ImageStyle, StyleProp, View, ViewStyle } from 'react-native';
+import { ImageStyle, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
 
 const MUSICPOSTR_STAR_ICON = require('../../assets/icon_transparent_256x256.png');
 
@@ -79,9 +79,20 @@ export const CoverImage = memo(function CoverImage({
     };
   }, [artistName]);
 
-  // Respeita o limite de tamanho do slot (miniaturas com quality="low" nunca baixam 1200px)
+  // Auto-detecta miniaturas (<= 96px) para forçar a menor resolução possível ("thumb"),
+  // economizando dados e acelerando o carregamento de toda a aplicação
+  const flatStyle = StyleSheet.flatten(style) as ImageStyle | undefined;
+  const numericW = typeof flatStyle?.width === 'number' ? flatStyle.width : undefined;
+  const numericH = typeof flatStyle?.height === 'number' ? flatStyle.height : undefined;
+  const maxDim =
+    numericW !== undefined && numericH !== undefined
+      ? Math.max(numericW, numericH)
+      : (numericW ?? numericH);
+  const isAutoThumb = quality !== 'high' && maxDim !== undefined && maxDim <= 64;
+
+  // Respeita o limite de tamanho do slot (miniaturas nunca baixam 1200px)
   const effectiveQuality =
-    quality === 'thumb'
+    quality === 'thumb' || isAutoThumb
       ? 'thumb'
       : settings.imageQuality === 'data_saver'
         ? 'low'
@@ -96,7 +107,7 @@ export const CoverImage = memo(function CoverImage({
           : '250';
 
   const primaryUri = artistName
-    ? artistPhoto || null
+    ? (artistPhoto ? optimizeCoverUrl(artistPhoto, targetSize) || artistPhoto : null)
     : optimizeCoverUrl(uri, targetSize);
 
   const primaryIsPlaceholder = !artistName && isFallbackPlaceholderUrl(primaryUri);
@@ -203,8 +214,9 @@ export const CoverImage = memo(function CoverImage({
       contentFit={contentFit}
       cachePolicy="memory-disk"
       allowDownscaling
+      priority={effectiveQuality === 'thumb' ? 'low' : 'normal'}
       recyclingKey={activeUri}
-      transition={settings.reduceMotion ? 0 : 80}
+      transition={settings.reduceMotion || effectiveQuality === 'thumb' ? 0 : 80}
       placeholder={{ blurhash: 'L15#?{of00ay00ay00ay00ay00ay' }}
       onError={() => {
         if (stage === 'primary' && !artistName && fallbackType !== 'artist') {
