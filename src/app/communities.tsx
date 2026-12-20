@@ -168,7 +168,7 @@ export default function AllCommunitiesScreen() {
               <CoverImage
                 uri={alb.cover}
                 style={styles.circleCommunityCover}
-                quality="low"
+                quality="thumb"
                 albumTitle={alb.title}
                 albumArtist={alb.artistName}
               />

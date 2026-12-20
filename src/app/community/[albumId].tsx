@@ -988,7 +988,7 @@ export default function AlbumCommunityScreen() {
   );
 
   const ambientCoverUri = coverUri
-    ? optimizeCoverUrl(coverUri, '250') || coverUri
+    ? optimizeCoverUrl(coverUri, 'thumb') || coverUri
     : undefined;
 
   return (

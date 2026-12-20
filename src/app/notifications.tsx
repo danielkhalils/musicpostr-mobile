@@ -25,13 +25,17 @@ import {
   Check,
   CheckCheck,
   CheckSquare,
+  Crown,
   Disc,
+  Flame,
+  Headphones,
   Heart,
   ListMusic,
   MessageCircle,
   Settings,
   ShieldAlert,
   Sparkles,
+  Star,
   Trash2,
   Trophy,
   UserPlus,
@@ -366,6 +370,34 @@ export default function NotificationsScreen() {
           largeIcon: <Trophy size={18} color={colors.amber} />,
           color: colors.amber,
           softBg: `${colors.amber}1A`,
+        };
+      case 'friend_review':
+        return {
+          icon: <Star size={11} color="#fff" fill="#fff" />,
+          largeIcon: <Star size={18} color="#f59e0b" fill="#f59e0b" />,
+          color: '#f59e0b',
+          softBg: 'rgba(245, 158, 11, 0.16)',
+        };
+      case 'friend_listening':
+        return {
+          icon: <Headphones size={11} color="#fff" />,
+          largeIcon: <Headphones size={18} color="#10b981" />,
+          color: '#10b981',
+          softBg: 'rgba(16, 185, 129, 0.16)',
+        };
+      case 'idol_trending':
+        return {
+          icon: <Flame size={11} color="#fff" />,
+          largeIcon: <Flame size={18} color="#f97316" />,
+          color: '#f97316',
+          softBg: 'rgba(249, 115, 22, 0.16)',
+        };
+      case 'pro_vip':
+        return {
+          icon: <Crown size={11} color="#18181b" fill="#18181b" />,
+          largeIcon: <Crown size={18} color="#f59e0b" fill="#f59e0b" />,
+          color: '#f59e0b',
+          softBg: 'rgba(251, 191, 36, 0.20)',
         };
       case 'security_login':
       case 'security_2fa':

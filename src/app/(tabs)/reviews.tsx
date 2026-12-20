@@ -810,7 +810,7 @@ export default function CommunityReviewsScreen() {
                   <CoverImage
                     uri={alb.cover}
                     style={styles.circleCommunityCover}
-                    quality="low"
+                    quality="thumb"
                     albumTitle={alb.title}
                     albumArtist={alb.artistName}
                   />

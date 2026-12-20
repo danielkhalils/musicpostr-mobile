@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { LinearGradient } from 'expo-linear-gradient';
 import { safeGoBack } from '@/utils/navigation';
 import { showDynamicToast } from '@/context/ToastContext';
 import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
@@ -60,7 +61,7 @@ interface ListAlbumEntry {
 
 export default function ListDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const { t, tr } = useSettings();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
@@ -393,8 +394,45 @@ export default function ListDetailScreen() {
     );
   }
 
+  const glassCardBg = isDark
+    ? 'rgba(15, 15, 20, 0.44)'
+    : 'rgba(255, 255, 255, 0.72)';
+  const glassCardBorder = isDark
+    ? 'rgba(255, 255, 255, 0.12)'
+    : 'rgba(9, 9, 11, 0.10)';
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
+      {/* Fundo ambiente contínuo com gradiente roxo + esmeralda */}
+      <LinearGradient
+        colors={
+          isDark
+            ? [
+                'rgba(139, 92, 246, 0.24)',
+                'rgba(16, 185, 129, 0.16)',
+                'rgba(9, 9, 11, 0.88)',
+                colors.background,
+              ]
+            : [
+                'rgba(124, 58, 237, 0.16)',
+                'rgba(16, 185, 129, 0.12)',
+                'rgba(255, 255, 255, 0.72)',
+                colors.background,
+              ]
+        }
+        locations={[0, 0.35, 0.75, 1]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+        }}
+      />
+
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={[
@@ -430,13 +468,18 @@ export default function ListDetailScreen() {
           }
         />
 
-        {/* Cabeçalho da Lista */}
+        {/* Cabeçalho da Lista (minimalista, compacto e translúcido) */}
         <View
           style={[
             styles.listHeaderBox,
             {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
+              backgroundColor: glassCardBg,
+              borderColor: isDark
+                ? 'rgba(139, 92, 246, 0.30)'
+                : 'rgba(124, 58, 237, 0.22)',
+              padding: 12,
+              borderRadius: 16,
+              gap: 8,
             },
           ]}
         >
@@ -445,17 +488,20 @@ export default function ListDetailScreen() {
               style={[
                 styles.iconWrap,
                 {
+                  width: 36,
+                  height: 36,
+                  borderRadius: 11,
                   backgroundColor: isDefaultList
-                    ? `${colors.primary}18`
-                    : `${colors.emerald}18`,
+                    ? `${colors.primary}20`
+                    : `${colors.emerald}20`,
                   borderColor: isDefaultList
-                    ? `${colors.primary}35`
-                    : `${colors.emerald}35`,
+                    ? `${colors.primary}40`
+                    : `${colors.emerald}40`,
                 },
               ]}
             >
               <ListMusic
-                size={24}
+                size={17}
                 color={isDefaultList ? colors.primary : colors.emerald}
               />
             </View>
@@ -629,8 +675,8 @@ export default function ListDetailScreen() {
                 style={[
                   styles.albumRowCard,
                   {
-                    backgroundColor: colors.card,
-                    borderColor: colors.border,
+                    backgroundColor: glassCardBg,
+                    borderColor: glassCardBorder,
                   },
                 ]}
                 onPress={() => router.push(`/album/${alb.id}` as any)}
@@ -642,7 +688,7 @@ export default function ListDetailScreen() {
                   albumArtist={alb.artist}
                   style={styles.albumRowCover}
                   fallbackType="album"
-                  quality="medium"
+                  quality="thumb"
                 />
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text

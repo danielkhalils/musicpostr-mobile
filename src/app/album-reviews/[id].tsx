@@ -268,7 +268,7 @@ export default function AlbumFriendReviewsScreen() {
   );
 
   const ambientCoverUri = albumCover
-    ? optimizeCoverUrl(albumCover, '250') || albumCover
+    ? optimizeCoverUrl(albumCover, 'thumb') || albumCover
     : undefined;
 
   const friendsScoreColor =

@@ -5,15 +5,18 @@ import {
   Platform,
   View,
   Text,
+  TextInput,
   ScrollView,
   TouchableOpacity,
   StyleSheet,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   Ban,
   Check,
   MoreVertical,
+  Search,
   User,
   UserMinus,
   Users,
@@ -53,12 +56,13 @@ import {
 export default function FriendsScreen() {
   const { username } = useLocalSearchParams<{ username?: string }>();
   const isVisiting = Boolean(username);
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const { t, tr } = useSettings();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
 
   const [friends, setFriends] = useState<FriendProfileRecord[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
   const [pendingRequests, setPendingRequests] = useState<FriendRequestRecord[]>([]);
   const [mutedUsernames, setMutedUsernames] = useState<Set<string>>(new Set());
   const [selectedFriend, setSelectedFriend] = useState<FriendProfileRecord | null>(null);
@@ -212,8 +216,45 @@ export default function FriendsScreen() {
     );
   };
 
+  const glassCardBg = isDark
+    ? 'rgba(15, 15, 20, 0.44)'
+    : 'rgba(255, 255, 255, 0.72)';
+  const glassCardBorder = isDark
+    ? 'rgba(255, 255, 255, 0.12)'
+    : 'rgba(9, 9, 11, 0.10)';
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
+      {/* Fundo ambiente contínuo com o gradiente esmeralda + roxo em toda a tela */}
+      <LinearGradient
+        colors={
+          isDark
+            ? [
+                'rgba(16, 185, 129, 0.24)',
+                'rgba(139, 92, 246, 0.18)',
+                'rgba(9, 9, 11, 0.88)',
+                colors.background,
+              ]
+            : [
+                'rgba(16, 185, 129, 0.18)',
+                'rgba(124, 58, 237, 0.12)',
+                'rgba(255, 255, 255, 0.72)',
+                colors.background,
+              ]
+        }
+        locations={[0, 0.35, 0.75, 1]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+        }}
+      />
+
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={[
@@ -235,6 +276,79 @@ export default function FriendsScreen() {
           backLabel={t('settings.backToProfile')}
         />
 
+        {/* Hero Banner Resumo */}
+        <View
+          style={[
+            styles.heroBanner,
+            {
+              backgroundColor: glassCardBg,
+              borderColor: isDark
+                ? 'rgba(16, 185, 129, 0.32)'
+                : 'rgba(16, 185, 129, 0.28)',
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.heroIconWrap,
+              {
+                backgroundColor: `${colors.emerald}22`,
+                borderColor: `${colors.emerald}45`,
+              },
+            ]}
+          >
+            <Users size={16} color={colors.emerald} />
+          </View>
+          <View style={{ flex: 1, gap: 1 }}>
+            <Text style={[styles.heroCount, { color: colors.foreground }]} numberOfLines={1}>
+              {friends.length}{' '}
+              {friends.length === 1 ? tr('amigo conectado') : tr('amigos conectados')}
+            </Text>
+            <Text style={[styles.heroSub, { color: colors.mutedForeground }]} numberOfLines={1}>
+              {tr('Sua rede musical no Musicpostr')}
+            </Text>
+          </View>
+          {!isVisiting && pendingRequests.length > 0 && (
+            <View
+              style={[
+                styles.heroPendingPill,
+                {
+                  backgroundColor: `${colors.primary}20`,
+                  borderColor: `${colors.primary}45`,
+                },
+              ]}
+            >
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.primary }}>
+                +{pendingRequests.length}
+              </Text>
+            </View>
+          )}
+        </View>
+
+        {/* Barra de busca rápida */}
+        {friends.length > 0 && (
+          <View
+            style={[
+              styles.searchBar,
+              { backgroundColor: glassCardBg, borderColor: glassCardBorder },
+            ]}
+          >
+            <Search size={15} color={colors.mutedForeground} />
+            <TextInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder={tr('Buscar amigo por nome ou @username...')}
+              placeholderTextColor={colors.mutedForeground}
+              style={[styles.searchInput, { color: colors.foreground }]}
+            />
+            {Boolean(searchQuery) && (
+              <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8}>
+                <X size={15} color={colors.mutedForeground} />
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
         {!isVisiting && pendingRequests.length > 0 && (
           <View style={{ gap: 10 }}>
             <Text
@@ -254,7 +368,7 @@ export default function FriendsScreen() {
                   style={[
                     styles.friendCard,
                     {
-                      backgroundColor: colors.card,
+                      backgroundColor: glassCardBg,
                       borderColor: `${colors.primary}45`,
                     },
                   ]}
@@ -332,7 +446,7 @@ export default function FriendsScreen() {
             <View
               style={[
                 styles.emptyBox,
-                { backgroundColor: colors.card, borderColor: colors.border },
+                { backgroundColor: glassCardBg, borderColor: glassCardBorder },
               ]}
             >
               <Users size={34} color={colors.mutedForeground} />
@@ -359,12 +473,22 @@ export default function FriendsScreen() {
               </Text>
             </View>
           ) : (
-            friends.slice(0, visibleCount).map((friend) => (
+            friends
+              .filter((f) => {
+                const q = searchQuery.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  f.name.toLowerCase().includes(q) ||
+                  f.username.toLowerCase().includes(q)
+                );
+              })
+              .slice(0, visibleCount)
+              .map((friend) => (
             <View
               key={friend.id}
               style={[
                 styles.friendCard,
-                { backgroundColor: colors.card, borderColor: colors.border },
+                { backgroundColor: glassCardBg, borderColor: glassCardBorder },
               ]}
             >
               <CoverImage
@@ -598,6 +722,52 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  heroBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  heroIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroCount: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    letterSpacing: -0.15,
+  },
+  heroSub: {
+    fontSize: 11,
+    lineHeight: 14,
+  },
+  heroPendingPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13,
+    padding: 0,
   },
   emptyBox: {
     borderRadius: 16,

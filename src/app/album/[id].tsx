@@ -1159,7 +1159,7 @@ export default function AlbumDetailScreen() {
   ];
 
   const ambientCoverUri = coverImage
-    ? optimizeCoverUrl(coverImage, '250') || coverImage
+    ? optimizeCoverUrl(coverImage, 'thumb') || coverImage
     : undefined;
 
   return (
@@ -3522,12 +3522,13 @@ export default function AlbumDetailScreen() {
                     <Text
                       style={{
                         fontSize: 13,
-                        lineHeight: 19,
+                        lineHeight: 20,
                         color: colors.foreground,
+                        textAlign: 'justify',
                         marginTop: 4,
                       }}
                     >
-                      {translatedTrackDescription}
+                      {translatedTrackDescription.trim()}
                     </Text>
                   </View>
                 )}
