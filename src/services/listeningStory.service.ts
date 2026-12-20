@@ -1,7 +1,10 @@
-import { NativeModules, Platform } from 'react-native';
+import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import { supabase } from './supabase';
 import { getUserFriends } from './profile.service';
 import { optimizeCoverUrl } from './coverArt.service';
+import { AppEvents } from './storage';
+
+export const LISTENING_STORIES_UPDATED_EVENT = 'musicpostr:listening-stories-updated';
 
 export interface ListeningStoryItem {
   id: string;
@@ -28,7 +31,44 @@ export interface LocalNowPlayingResult {
   artistName?: string;
   albumTitle?: string;
   sourceApp?: string;
+  isPlaying?: boolean;
   reason?: string;
+}
+
+/**
+ * Inicia o listener nativo em tempo real (Android MediaSessionManager) para detectar
+ * trocas de música automaticamente. Retorna uma função de cleanup.
+ */
+export function startNativeNowPlayingListener(
+  onTrackChanged: (track: LocalNowPlayingResult) => void
+): () => void {
+  if (Platform.OS !== 'android') return () => {};
+  const nativeModule = (NativeModules as any)?.MusicpostrMediaSession;
+  if (!nativeModule || typeof nativeModule.startListening !== 'function') {
+    return () => {};
+  }
+
+  const emitter = new NativeEventEmitter(nativeModule);
+  const sub = emitter.addListener('MusicpostrNowPlayingChanged', (res: any) => {
+    if (!res || !res.trackTitle) return;
+    onTrackChanged({
+      supported: true,
+      trackTitle: String(res.trackTitle).trim(),
+      artistName: String(res.artistName || '').trim(),
+      albumTitle: res.albumTitle ? String(res.albumTitle).trim() : undefined,
+      sourceApp: res.sourceApp ? String(res.sourceApp).trim() : 'Streaming',
+      isPlaying: Boolean(res.isPlaying ?? true),
+    });
+  });
+
+  Promise.resolve(nativeModule.startListening()).catch(() => {});
+
+  return () => {
+    sub.remove();
+    if (typeof nativeModule.stopListening === 'function') {
+      Promise.resolve(nativeModule.stopListening()).catch(() => {});
+    }
+  };
 }
 
 export async function openNotificationAccessSettings(): Promise<boolean> {
@@ -72,6 +112,7 @@ export async function detectLocalNowPlaying(): Promise<LocalNowPlayingResult> {
           artistName: String(res.artistName || '').trim(),
           albumTitle: res.albumTitle ? String(res.albumTitle).trim() : undefined,
           sourceApp: res.sourceApp ? String(res.sourceApp).trim() : 'Player Local',
+          isPlaying: Boolean(res.isPlaying ?? true),
         };
       }
       return {
@@ -87,14 +128,14 @@ export async function detectLocalNowPlaying(): Promise<LocalNowPlayingResult> {
     return {
       supported: false,
       reason:
-        'O iOS bloqueia a leitura automática de outros apps de música por privacidade. Informe a faixa abaixo para compartilhar no seu Story.',
+        'O iOS bloqueia a leitura automática de outros apps de música por privacidade. Informe a faixa abaixo para compartilhar no seu Music Story.',
     };
   }
 
   return {
     supported: false,
     reason:
-      'A captura automática de áudio local requer um build nativo Android com Acesso às Notificações. Você pode publicar seu Story manualmente abaixo.',
+      'A captura automática de áudio local requer um build nativo Android com Acesso às Notificações. Você pode publicar seu Music Story manualmente abaixo.',
   };
 }
 
@@ -272,6 +313,7 @@ export async function publishListeningStory(params: {
   if (error) {
     return { success: false, error: error.message };
   }
+  AppEvents.emit(LISTENING_STORIES_UPDATED_EVENT);
   return { success: true };
 }
 
@@ -281,5 +323,47 @@ export async function clearListeningStory(userId: string): Promise<boolean> {
     .from('user_listening_stories')
     .delete()
     .eq('user_id', userId);
+  if (!error) {
+    AppEvents.emit(LISTENING_STORIES_UPDATED_EVENT);
+  }
   return !error;
+}
+
+/**
+ * Busca o Music Story ativo (não expirado) de um usuário específico para exibição no perfil.
+ */
+export async function fetchUserListeningStory(
+  targetUserId?: string | null
+): Promise<ListeningStoryItem | null> {
+  if (!targetUserId) return null;
+  try {
+    const nowIso = new Date().toISOString();
+    const { data, error } = await supabase
+      .from('user_listening_stories')
+      .select(
+        'id, user_id, track_title, artist_name, album_title, album_cover, source_app, is_playing, updated_at, expires_at'
+      )
+      .eq('user_id', targetUserId)
+      .gt('expires_at', nowIso)
+      .maybeSingle();
+
+    if (error || !data) return null;
+
+    return {
+      id: String(data.id),
+      userId: String(data.user_id),
+      username: '',
+      displayName: '',
+      trackTitle: String(data.track_title || ''),
+      artistName: String(data.artist_name || ''),
+      albumTitle: data.album_title ? String(data.album_title) : undefined,
+      albumCover: data.album_cover ? String(data.album_cover) : undefined,
+      sourceApp: String(data.source_app || 'Streaming'),
+      isPlaying: Boolean(data.is_playing ?? true),
+      updatedAt: String(data.updated_at || nowIso),
+      expiresAt: String(data.expires_at || nowIso),
+    };
+  } catch {
+    return null;
+  }
 }

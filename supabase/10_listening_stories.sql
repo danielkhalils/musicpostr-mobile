@@ -27,7 +27,27 @@ CREATE POLICY "Authenticated users can view active stories"
   ON public.user_listening_stories
   FOR SELECT
   TO authenticated
-  USING (expires_at > now());
+  USING (
+    expires_at > now()
+    AND (
+      auth.uid() = user_id
+      OR EXISTS (
+        SELECT 1
+        FROM public.profiles p
+        WHERE p.id = user_listening_stories.user_id
+          AND COALESCE(p.profile_visibility, 'public') <> 'private'
+      )
+      OR EXISTS (
+        SELECT 1
+        FROM public.friendships f
+        WHERE f.status = 'accepted'
+          AND (
+            (f.user_id = auth.uid() AND f.friend_id = user_listening_stories.user_id)
+            OR (f.friend_id = auth.uid() AND f.user_id = user_listening_stories.user_id)
+          )
+      )
+    )
+  );
 
 DROP POLICY IF EXISTS "Users can upsert own story" ON public.user_listening_stories;
 CREATE POLICY "Users can upsert own story"
