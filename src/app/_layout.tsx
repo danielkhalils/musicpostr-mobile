@@ -7,6 +7,10 @@ import { ConfirmModalProvider } from '@/context/ConfirmModalContext';
 import { AppSplashScreen } from '@/components/AppSplashOverlay';
 import { AuthTransitionOverlay } from '@/components/AuthTransitionOverlay';
 import { useNowPlayingAutoSync } from '@/hooks/use-now-playing-auto-sync';
+import {
+  isGooglePlayBillingSupported,
+  restoreMusicproSubscription,
+} from '@/services/billing.service';
 import { router, Stack, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -26,12 +30,30 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 
 function RootNavigator() {
   const { colors, isDark } = useAppTheme();
-  const { isLoading, session, user } = useAuth();
-  const { settings } = useSettings();
+  const { isLoading, session, user, refreshProfile } = useAuth();
+  const { settings, updateSetting } = useSettings();
   const segments = useSegments();
   const isAuthenticated = Boolean(session && user);
 
   useNowPlayingAutoSync();
+
+  // Sincroniza silenciosamente a assinatura mensal da Google Play Store ao iniciar em build nativo Android
+  useEffect(() => {
+    if (!isAuthenticated || !user?.id || !isGooglePlayBillingSupported()) return;
+    let alive = true;
+    restoreMusicproSubscription(user.id)
+      .then(async (res) => {
+        if (!alive || !res.supported || res.error) return;
+        if (Boolean(settings.isPro) !== res.active) {
+          await updateSetting('isPro', res.active);
+          await refreshProfile();
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [isAuthenticated, user?.id]);
 
   useEffect(() => {
     if (isLoading) return;

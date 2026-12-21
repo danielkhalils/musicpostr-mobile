@@ -171,8 +171,8 @@ function withAlternateAppIcons(config) {
             'android:name': aliasName,
             'android:enabled': 'false',
             'android:exported': 'true',
-            'android:icon': `@drawable/${v.drawable}`,
-            'android:roundIcon': `@drawable/${v.drawable}`,
+            'android:icon': `@mipmap/${v.drawable}`,
+            'android:roundIcon': `@mipmap/${v.drawable}`,
             'android:targetActivity': '.MainActivity',
           },
           'intent-filter': [
@@ -195,13 +195,39 @@ function withAlternateAppIcons(config) {
       const platformRoot = mod.modRequest.platformProjectRoot;
 
       const drawableDir = path.join(platformRoot, 'app', 'src', 'main', 'res', 'drawable');
+      const mipmapAnydpiDir = path.join(platformRoot, 'app', 'src', 'main', 'res', 'mipmap-anydpi-v26');
+      const mipmapXxhdpiDir = path.join(platformRoot, 'app', 'src', 'main', 'res', 'mipmap-xxhdpi');
       fs.mkdirSync(drawableDir, { recursive: true });
+      fs.mkdirSync(mipmapAnydpiDir, { recursive: true });
+      fs.mkdirSync(mipmapXxhdpiDir, { recursive: true });
 
       for (const v of ICON_VARIANTS) {
         const src = path.join(projectRoot, 'assets', 'app-icons', v.file);
-        const dest = path.join(drawableDir, `${v.drawable}.png`);
         if (fs.existsSync(src)) {
-          fs.copyFileSync(src, dest);
+          // 1. Copia PNG em alta resolução para drawable e mipmap-xxhdpi (fallback Android < 8)
+          fs.copyFileSync(src, path.join(drawableDir, `${v.drawable}_img.png`));
+          fs.copyFileSync(src, path.join(mipmapXxhdpiDir, `${v.drawable}.png`));
+
+          // 2. Cria inset drawable (16.67% = mapeia exatamente os 72dp visíveis dentro do canvas 108dp do Adaptive Icon,
+          // garantindo que o ícone alternativo ocupe 100% do tamanho igual ao ícone padrão sem encolher)
+          const insetXml = `<?xml version="1.0" encoding="utf-8"?>
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/${v.drawable}_img"
+    android:insetLeft="16.67%"
+    android:insetTop="16.67%"
+    android:insetRight="16.67%"
+    android:insetBottom="16.67%" />
+`;
+          fs.writeFileSync(path.join(drawableDir, `${v.drawable}_fg.xml`), insetXml, 'utf8');
+
+          // 3. Cria Adaptive Icon real em mipmap-anydpi-v26 (preenche 100% da máscara do launcher sem borda branca)
+          const adaptiveXml = `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/${v.drawable}_img" />
+    <foreground android:drawable="@drawable/${v.drawable}_fg" />
+</adaptive-icon>
+`;
+          fs.writeFileSync(path.join(mipmapAnydpiDir, `${v.drawable}.xml`), adaptiveXml, 'utf8');
         }
       }
 

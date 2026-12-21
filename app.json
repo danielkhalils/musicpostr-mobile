@@ -71,7 +71,8 @@
       "expo-image",
       "expo-sqlite",
       "./plugins/withMediaSessionListener",
-      "./plugins/withAlternateAppIcons"
+      "./plugins/withAlternateAppIcons",
+      "./plugins/withGooglePlayBilling"
     ],
     "experiments": {
       "typedRoutes": true,
