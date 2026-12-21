@@ -2512,6 +2512,20 @@ export default function SettingsScreen() {
         />
       </SettingsSectionCard>
 
+      <SettingsSectionCard title={tr("Controle de atividade")}>
+        <SettingsChoiceGroup
+          label={tr("Status de atividade exibido no seu perfil")}
+          layout="pills"
+          value={ext.activityStatus || "online"}
+          onChange={(v) => updateExt("activityStatus", v)}
+          options={[
+            { value: "online", label: tr("Online") },
+            { value: "away", label: tr("Ausente") },
+            { value: "offline", label: tr("Offline") },
+          ]}
+        />
+      </SettingsSectionCard>
+
       <SettingsSectionCard title={t("settings.privacy.interactions")}>
         <SettingsChoiceGroup
           label={t("settings.privacy.whoCanComment")}
@@ -2563,20 +2577,6 @@ export default function SettingsScreen() {
           subtitle={t("settings.privacy.listeningActivitySub")}
           value={ext.showListeningActivity}
           onValueChange={(v) => updateExt("showListeningActivity", v)}
-          showDivider
-        />
-        <SettingsToggleRow
-          title={t("settings.privacy.discoverable")}
-          subtitle={t("settings.privacy.discoverableSub")}
-          value={ext.discoverableByContact}
-          onValueChange={(v) => updateExt("discoverableByContact", v)}
-          showDivider
-        />
-        <SettingsToggleRow
-          title={t("settings.privacy.indexing")}
-          subtitle={t("settings.privacy.indexingSub")}
-          value={ext.allowSearchEngineIndexing}
-          onValueChange={(v) => updateExt("allowSearchEngineIndexing", v)}
         />
       </SettingsSectionCard>
 

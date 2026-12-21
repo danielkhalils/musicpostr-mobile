@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -16,12 +16,14 @@ import {
   ChevronDown,
   ChevronUp,
   Crown,
+  ExternalLink,
   Headphones,
   Layers,
   Lock,
   Music,
   Palette,
   Radio,
+  RefreshCw,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -32,8 +34,15 @@ import { useAppTheme } from '@/context/ThemeContext';
 import { useAuth } from '@/context/AuthContext';
 import { useSettings } from '@/context/SettingsContext';
 import { showDynamicToast } from '@/context/ToastContext';
-import { isProfileProActive, updateUserProStatus } from '@/services/profile.service';
+import { isProfileProActive } from '@/services/profile.service';
 import { applyNativeAppIcon } from '@/services/appIcon.service';
+import {
+  fetchMusicproSubscriptionOffer,
+  MUSICPRO_FALLBACK_PRICE,
+  openPlayStoreSubscriptionManagement,
+  restoreMusicproSubscription,
+  subscribeMusicproMonthly,
+} from '@/services/billing.service';
 import {
   clearListeningStory,
   detectLocalNowPlaying,
@@ -42,17 +51,10 @@ import {
 } from '@/services/listeningStory.service';
 import {
   APP_ACCENT_COLORS,
-  type ActivityStatusOption,
   type AppAccentColorOption,
   type AppIconVariantOption,
 } from '@/services/settings.service';
 import { safeGoBack } from '@/utils/navigation';
-
-const ACTIVITY_OPTIONS: { key: ActivityStatusOption; label: string; color: string }[] = [
-  { key: 'online', label: 'Online', color: '#10b981' },
-  { key: 'away', label: 'Ausente', color: '#f59e0b' },
-  { key: 'offline', label: 'Offline', color: '#71717a' },
-];
 
 const APP_ICON_OPTIONS: {
   key: AppIconVariantOption;
@@ -91,28 +93,105 @@ export default function MusicproScreen() {
   const [detectingTrack, setDetectingTrack] = useState(false);
   const [applyingIconKey, setApplyingIconKey] = useState<AppIconVariantOption | null>(null);
   const [showMusicStoryGuide, setShowMusicStoryGuide] = useState(false);
+  const [monthlyPriceLabel, setMonthlyPriceLabel] = useState(MUSICPRO_FALLBACK_PRICE);
+  const [subscribing, setSubscribing] = useState(false);
+  const [restoring, setRestoring] = useState(false);
 
-  const handleTogglePro = async () => {
-    triggerHaptic(20);
-    const next = !isPro;
-    await updateSetting('isPro', next);
-    if (user?.id) {
-      await updateUserProStatus(user.id, next);
-      await refreshProfile();
-    }
-    if (!next) {
-      setAccentColor('purple');
-      await updateSetting('appAccentColor', 'purple');
-      await updateSetting('appIconVariant', 'classic');
-      await applyNativeAppIcon('classic');
-    }
-    showDynamicToast({
-      title: next ? tr('Bem-vindo ao Musicpro!') : tr('Assinatura Musicpro pausada'),
-      subtitle: next
-        ? tr('Todos os recursos exclusivos foram desbloqueados.')
-        : tr('Você voltou ao plano gratuito.'),
-      type: next ? 'premium' : 'info',
+  useEffect(() => {
+    let alive = true;
+    fetchMusicproSubscriptionOffer().then((offer) => {
+      if (alive && offer.formattedPrice) {
+        setMonthlyPriceLabel(offer.formattedPrice);
+      }
     });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const handleSubscribePro = async () => {
+    if (!user?.id || subscribing) return;
+    triggerHaptic(20);
+    setSubscribing(true);
+    try {
+      const res = await subscribeMusicproMonthly(user.id);
+      if (res.canceled) return;
+      if (res.success) {
+        await updateSetting('isPro', true);
+        await refreshProfile();
+        showDynamicToast({
+          title: tr('Bem-vindo ao Musicpro!'),
+          subtitle: tr('Sua assinatura mensal na Google Play está ativa.'),
+          type: 'premium',
+        });
+      } else if (res.pending) {
+        showDynamicToast({
+          title: tr('Pagamento pendente'),
+          subtitle: res.error || tr('Aguardando confirmação da Google Play Store.'),
+          type: 'info',
+          durationMs: 4200,
+        });
+      } else {
+        showDynamicToast({
+          title: tr('Não foi possível assinar'),
+          subtitle: res.error || tr('Tente novamente pela Google Play Store.'),
+          type: 'error',
+          durationMs: 4200,
+        });
+      }
+    } finally {
+      setSubscribing(false);
+    }
+  };
+
+  const handleRestoreSubscription = async () => {
+    if (!user?.id || restoring) return;
+    triggerHaptic(10);
+    setRestoring(true);
+    try {
+      const res = await restoreMusicproSubscription(user.id);
+      if (!res.supported) {
+        showDynamicToast({
+          title: tr('Restauração indisponível aqui'),
+          subtitle: tr('Instale o aplicativo pela Google Play Store para sincronizar assinaturas.'),
+          type: 'info',
+          durationMs: 3600,
+        });
+        return;
+      }
+      if (res.error) {
+        showDynamicToast({
+          title: tr('Erro ao verificar assinatura'),
+          subtitle: res.error,
+          type: 'error',
+        });
+        return;
+      }
+      await updateSetting('isPro', res.active);
+      await refreshProfile();
+      if (!res.active) {
+        setAccentColor('purple');
+        await updateSetting('appAccentColor', 'purple');
+        await updateSetting('appIconVariant', 'classic');
+        await applyNativeAppIcon('classic');
+      }
+      showDynamicToast({
+        title: res.active
+          ? tr('Assinatura Musicpro restaurada!')
+          : tr('Nenhuma assinatura ativa encontrada'),
+        subtitle: res.active
+          ? tr('Todos os recursos exclusivos estão liberados.')
+          : tr('Verifique a conta conectada na Google Play Store.'),
+        type: res.active ? 'premium' : 'info',
+      });
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleManageSubscription = async () => {
+    triggerHaptic(10);
+    await openPlayStoreSubscriptionManagement();
   };
 
   const requireProGuard = () => {
@@ -136,12 +215,6 @@ export default function MusicproScreen() {
       subtitle: APP_ACCENT_COLORS[key].label,
       type: 'premium',
     });
-  };
-
-  const handleSelectActivity = async (key: ActivityStatusOption) => {
-    if (!requireProGuard()) return;
-    triggerHaptic(10);
-    await updateSetting('activityStatus', key);
   };
 
   const handleSelectIcon = async (key: AppIconVariantOption) => {
@@ -199,6 +272,8 @@ export default function MusicproScreen() {
             trackTitle: res.trackTitle,
             artistName: res.artistName || 'Artista',
             albumTitle: res.albumTitle,
+            albumCover: res.artworkUrl,
+            durationSec: res.durationSec,
             sourceApp: res.sourceApp || 'Streaming',
           });
         }
@@ -293,35 +368,83 @@ export default function MusicproScreen() {
           </Text>
           <Text style={[styles.heroSub, { color: isDark ? '#d4d4d8' : '#92400e' }]}>
             {tr(
-              'Personalize cores, ícone, atividade em tempo real e desbloqueie limites ilimitados de superfãs e listas.'
+              'Personalize cores, 20 ícones exclusivos, Music Story 24h em tempo real e desbloqueie limites ilimitados de superfãs e listas.'
             )}
           </Text>
 
-          <TouchableOpacity
-            onPress={handleTogglePro}
-            activeOpacity={0.85}
-            style={[
-              styles.ctaBtn,
-              {
-                backgroundColor: isPro ? 'rgba(251, 191, 36, 0.18)' : '#fbbf24',
-                borderColor: 'rgba(251, 191, 36, 0.6)',
-              },
-            ]}
-          >
-            <Crown
-              size={16}
-              color={isPro ? '#fbbf24' : '#18181b'}
-              fill={isPro ? '#fbbf24' : '#18181b'}
-            />
-            <Text
+          <View style={styles.priceRow}>
+            <Text style={[styles.priceValue, { color: isDark ? '#fde68a' : '#78350f' }]}>
+              {monthlyPriceLabel}
+            </Text>
+            <Text style={[styles.pricePeriod, { color: isDark ? '#d4d4d8' : '#92400e' }]}>
+              /{tr('mês')} • {tr('Google Play')}
+            </Text>
+          </View>
+
+          {isPro ? (
+            <TouchableOpacity
+              onPress={() => void handleManageSubscription()}
+              activeOpacity={0.85}
               style={[
-                styles.ctaBtnText,
-                { color: isPro ? '#fde68a' : '#18181b' },
+                styles.ctaBtn,
+                {
+                  backgroundColor: 'rgba(251, 191, 36, 0.18)',
+                  borderColor: 'rgba(251, 191, 36, 0.6)',
+                },
               ]}
             >
-              {isPro ? tr('Gerenciar / Desativar Musicpro') : tr('Ativar Musicpro')}
+              <ExternalLink size={15} color="#fbbf24" />
+              <Text style={[styles.ctaBtnText, { color: isDark ? '#fde68a' : '#78350f' }]}>
+                {tr('Gerenciar assinatura na Google Play')}
+              </Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              onPress={() => void handleSubscribePro()}
+              disabled={subscribing}
+              activeOpacity={0.85}
+              style={[
+                styles.ctaBtn,
+                {
+                  backgroundColor: '#fbbf24',
+                  borderColor: 'rgba(251, 191, 36, 0.8)',
+                  opacity: subscribing ? 0.72 : 1,
+                },
+              ]}
+            >
+              {subscribing ? (
+                <ActivityIndicator size="small" color="#18181b" />
+              ) : (
+                <Crown size={16} color="#18181b" fill="#18181b" />
+              )}
+              <Text style={[styles.ctaBtnText, { color: '#18181b' }]}>
+                {subscribing
+                  ? tr('Abrindo Google Play...')
+                  : `${tr('Assinar Musicpro')} • ${monthlyPriceLabel}/${tr('mês')}`}
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          <View style={styles.billingFooterRow}>
+            <Text style={[styles.billingNote, { color: isDark ? '#a1a1aa' : '#92400e' }]}>
+              {tr('Renovação mensal automática. Cancele quando quiser pela Google Play.')}
             </Text>
-          </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => void handleRestoreSubscription()}
+              disabled={restoring}
+              activeOpacity={0.75}
+              style={styles.restoreBtn}
+            >
+              {restoring ? (
+                <ActivityIndicator size="small" color={isDark ? '#fde68a' : '#78350f'} />
+              ) : (
+                <RefreshCw size={12} color={isDark ? '#fde68a' : '#78350f'} />
+              )}
+              <Text style={[styles.restoreBtnText, { color: isDark ? '#fde68a' : '#78350f' }]}>
+                {isPro ? tr('Atualizar status') : tr('Restaurar assinatura')}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </LinearGradient>
 
         {/* Benefícios de Limite Ilimitado */}
@@ -468,61 +591,7 @@ export default function MusicproScreen() {
           </View>
         </View>
 
-        {/* 2. Controle de atividade */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: colors.card, borderColor: colors.border, opacity: isPro ? 1 : 0.72 },
-          ]}
-        >
-          <View style={styles.sectionHeader}>
-            <LinearGradient
-              colors={['#10b981', '#0ea5e9']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.iconBadge}
-            >
-              <Radio size={16} color="#ffffff" />
-            </LinearGradient>
-            <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-              {tr('Controle de atividade')}
-            </Text>
-            {!isPro && <Lock size={14} color={colors.mutedForeground} />}
-          </View>
-
-          <View style={styles.activityRow}>
-            {ACTIVITY_OPTIONS.map((opt) => {
-              const active = (settings.activityStatus || 'online') === opt.key;
-              return (
-                <TouchableOpacity
-                  key={opt.key}
-                  onPress={() => void handleSelectActivity(opt.key)}
-                  activeOpacity={0.8}
-                  style={[
-                    styles.activityPill,
-                    {
-                      backgroundColor: active ? `${opt.color}1F` : colors.secondary,
-                      borderColor: active ? opt.color : colors.border,
-                    },
-                  ]}
-                >
-                  <View style={[styles.statusDot, { backgroundColor: opt.color }]} />
-                  <Text
-                    style={{
-                      fontSize: 12.5,
-                      fontWeight: active ? '800' : '600',
-                      color: active ? opt.color : colors.foreground,
-                    }}
-                  >
-                    {tr(opt.label)}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-
-        {/* 3. Music Story (detecção automática em tempo real) */}
+        {/* 2. Music Story (detecção automática em tempo real) */}
         <View
           style={[
             styles.card,
@@ -896,6 +965,42 @@ const styles = StyleSheet.create({
   ctaBtnText: {
     fontSize: 13.5,
     fontWeight: '800',
+  },
+  priceRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 4,
+    marginTop: 2,
+  },
+  priceValue: {
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: -0.4,
+  },
+  pricePeriod: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  billingFooterRow: {
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 2,
+  },
+  billingNote: {
+    fontSize: 11,
+    textAlign: 'center',
+    lineHeight: 15,
+  },
+  restoreBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+  },
+  restoreBtnText: {
+    fontSize: 11.5,
+    fontWeight: '700',
   },
   card: {
     borderRadius: 18,

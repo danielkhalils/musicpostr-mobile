@@ -108,6 +108,8 @@ export function useNowPlayingAutoSync() {
           trackTitle,
           artistName,
           albumTitle: res.albumTitle,
+          albumCover: res.artworkUrl,
+          durationSec: res.durationSec,
           sourceApp: res.sourceApp || 'Streaming',
         });
       } catch {

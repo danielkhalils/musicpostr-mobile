@@ -99,25 +99,49 @@ class MusicpostrMediaSessionModule(
             return null
         }
 
-        val title = meta.getString(MediaMetadata.METADATA_KEY_TITLE)
+        val rawTitle = meta.getString(MediaMetadata.METADATA_KEY_TITLE)
             ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
             ?: ""
-        val artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
+        val rawArtist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
             ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
             ?: ""
-        val album = meta.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: ""
+        val album = (meta.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: "").trim()
 
-        if (title.isBlank()) {
+        // Remove sufixo " - Topic" que o YouTube Music adiciona em alguns canais de artistas
+        val cleanArtist = rawArtist.trim().replace(Regex("\\s+-\\s+Topic$", RegexOption.IGNORE_CASE), "").trim()
+        val cleanTitle = rawTitle.trim()
+
+        if (cleanTitle.isBlank()) {
             return null
         }
+
+        // Captura URL remota oficial da capa e duração diretamente da MediaSession quando o player fornece
+        val rawArtUri = meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+            ?: meta.getString(MediaMetadata.METADATA_KEY_ART_URI)
+            ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
+            ?: ""
+        val artworkUrl = if (rawArtUri.startsWith("http://") || rawArtUri.startsWith("https://")) {
+            rawArtUri.trim()
+        } else {
+            ""
+        }
+
+        val durationMs = meta.getLong(MediaMetadata.METADATA_KEY_DURATION)
+        val durationSec = if (durationMs > 0L) (durationMs / 1000L).toInt() else 0
 
         val isPlaying = activeController.playbackState?.state == PlaybackState.STATE_PLAYING
         return Arguments.createMap().apply {
             putBoolean("needsPermission", false)
-            putString("trackTitle", title.trim())
-            putString("artistName", artist.trim())
-            putString("albumTitle", album.trim())
+            putString("trackTitle", cleanTitle)
+            putString("artistName", cleanArtist)
+            putString("albumTitle", album)
+            if (artworkUrl.isNotEmpty()) {
+                putString("artworkUrl", artworkUrl)
+            }
+            if (durationSec > 0) {
+                putInt("durationSec", durationSec)
+            }
             putString("sourceApp", sourceAppName)
             putBoolean("isPlaying", isPlaying)
         }
@@ -125,10 +149,29 @@ class MusicpostrMediaSessionModule(
 
     private fun emitCurrentTrackIfChanged(controllers: List<MediaController>) {
         if (!reactContext.hasActiveReactInstance()) return
-        val trackMap = buildTrackMapFromControllers(controllers) ?: return
+        val trackMap = buildTrackMapFromControllers(controllers)
+        if (trackMap == null) {
+            if (lastEmittedSignature != null && lastEmittedSignature != "__STOPPED__") {
+                lastEmittedSignature = "__STOPPED__"
+                try {
+                    val stoppedMap = Arguments.createMap().apply {
+                        putBoolean("needsPermission", false)
+                        putBoolean("isPlaying", false)
+                    }
+                    reactContext
+                        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                        .emit("MusicpostrNowPlayingChanged", stoppedMap)
+                } catch (_: Exception) {
+                    // ignore
+                }
+            }
+            return
+        }
         val signature = listOf(
             trackMap.getString("trackTitle") ?: "",
             trackMap.getString("artistName") ?: "",
+            trackMap.getString("albumTitle") ?: "",
+            trackMap.getString("artworkUrl") ?: "",
             trackMap.getString("sourceApp") ?: "",
             trackMap.getBoolean("isPlaying").toString()
         ).joinToString("|")

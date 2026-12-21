@@ -23,6 +23,8 @@ export interface ListeningStoryTrack {
   albumCover?: string;
   durationSec?: number;
   sourceApp: string;
+  isCover?: boolean;
+  coverLabel?: string;
   playedAt: string;
   expiresAt: string;
 }
@@ -40,6 +42,8 @@ export interface ListeningStoryItem {
   albumCover?: string;
   durationSec?: number;
   sourceApp: string;
+  isCover?: boolean;
+  coverLabel?: string;
   isPlaying: boolean;
   playingUntil?: string;
   updatedAt: string;
@@ -54,6 +58,8 @@ export interface LocalNowPlayingResult {
   trackTitle?: string;
   artistName?: string;
   albumTitle?: string;
+  artworkUrl?: string;
+  durationSec?: number;
   sourceApp?: string;
   isPlaying?: boolean;
   reason?: string;
@@ -191,6 +197,14 @@ export function startNativeNowPlayingListener(
       trackTitle: res.trackTitle ? String(res.trackTitle).trim() : undefined,
       artistName: res.artistName ? String(res.artistName).trim() : '',
       albumTitle: res.albumTitle ? String(res.albumTitle).trim() : undefined,
+      artworkUrl:
+        res.artworkUrl && /^https?:\/\//i.test(String(res.artworkUrl))
+          ? String(res.artworkUrl).trim()
+          : undefined,
+      durationSec:
+        typeof res.durationSec === 'number' && res.durationSec > 0
+          ? Math.round(res.durationSec)
+          : undefined,
       sourceApp: res.sourceApp ? String(res.sourceApp).trim() : 'Streaming',
       isPlaying: Boolean(res.isPlaying ?? false),
     });
@@ -241,6 +255,14 @@ export async function detectLocalNowPlaying(): Promise<LocalNowPlayingResult> {
           trackTitle: String(res.trackTitle).trim(),
           artistName: String(res.artistName || '').trim(),
           albumTitle: res.albumTitle ? String(res.albumTitle).trim() : undefined,
+          artworkUrl:
+            res.artworkUrl && /^https?:\/\//i.test(String(res.artworkUrl))
+              ? String(res.artworkUrl).trim()
+              : undefined,
+          durationSec:
+            typeof res.durationSec === 'number' && res.durationSec > 0
+              ? Math.round(res.durationSec)
+              : undefined,
           sourceApp: res.sourceApp ? String(res.sourceApp).trim() : 'Player Local',
           isPlaying: Boolean(res.isPlaying ?? true),
         };
@@ -271,45 +293,146 @@ export async function detectLocalNowPlaying(): Promise<LocalNowPlayingResult> {
 }
 
 // ---------------------------------------------------------------------------
-// Enriquecimento de metadados via APIs públicas (Deezer + iTunes)
+// Normalização, detecção de cover/terceiros e matching estrito de artista+faixa
+// ---------------------------------------------------------------------------
+function normalizeStrictText(value: string): string {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripTrackNoise(value: string): string {
+  return String(value || '')
+    .replace(/\s*[\(\[](?:official\s*(?:music\s*)?video|audio|lyric(?:s)?(?:\s*video)?|visualizer|hd|4k|explicit|clean|remaster(?:ed)?(?:\s*\d{4})?|live|ao\s*vivo|acoustic|ac[uú]stico|cover|vers[aã]o|tribute|tributo|feat\.?[^)\]]*|ft\.?[^)\]]*)[\)\]]/gi, '')
+    .replace(/\s+-\s+(?:official\s*video|audio|lyric\s*video|cover|live|ao\s*vivo)$/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function splitArtistTokens(artist: string): string[] {
+  return String(artist || '')
+    .replace(/\s+-\s+topic$/i, '')
+    .split(/\s*(?:,|&|feat\.?|ft\.?|with|x|\+|\/)\s*/i)
+    .map((part) => normalizeStrictText(part))
+    .filter((part) => part.length >= 2);
+}
+
+function strictArtistMatches(heardArtist: string, candidateArtist: string): boolean {
+  const normHeard = normalizeStrictText(heardArtist.replace(/\s+-\s+topic$/i, ''));
+  const normCand = normalizeStrictText(candidateArtist);
+  if (!normHeard || !normCand) return false;
+  if (normHeard === normCand) return true;
+
+  const heardTokens = splitArtistTokens(heardArtist);
+  const candTokens = splitArtistTokens(candidateArtist);
+  if (heardTokens.length === 0 || candTokens.length === 0) return false;
+
+  // Verifica se o artista principal ou qualquer artista listado coincide exatamente
+  for (const h of heardTokens) {
+    for (const c of candTokens) {
+      if (h === c) return true;
+    }
+  }
+  return false;
+}
+
+function strictTrackMatches(heardTrack: string, candidateTrack: string): boolean {
+  const normHeard = normalizeStrictText(stripTrackNoise(heardTrack));
+  const normCand = normalizeStrictText(stripTrackNoise(candidateTrack));
+  if (!normHeard || !normCand) return false;
+  if (normHeard === normCand) return true;
+  if (normHeard.length >= 4 && normCand.includes(normHeard)) return true;
+  if (normCand.length >= 4 && normHeard.includes(normCand)) return true;
+  return false;
+}
+
+/**
+ * Identifica se a faixa ouvida é um cover ou interpretação de terceiros.
+ */
+export function detectTrackCoverInfo(
+  trackTitle?: string | null,
+  artistName?: string | null,
+  albumTitle?: string | null
+): { isCover: boolean; coverLabel?: string } {
+  const combined = `${trackTitle || ''} ${albumTitle || ''}`.trim();
+  if (!combined) return { isCover: false };
+
+  const hasCoverKeyword =
+    /\b(cover|covers|tribute|tributo|karaoke|originally\s+by|original\s+de|in\s+the\s+style\s+of|vers[aã]o\s+cover|piano\s+cover|acoustic\s+cover|guitar\s+cover|vocal\s+cover)\b/i.test(
+      combined
+    );
+
+  if (hasCoverKeyword) {
+    return { isCover: true, coverLabel: 'Cover / Terceiros' };
+  }
+
+  // Detecta padrão "(Artista Original)" quando diferente do artista ouvido
+  const byMatch = combined.match(/\((?:by|por)\s+([^)]+)\)/i);
+  if (byMatch?.[1] && artistName) {
+    if (!strictArtistMatches(artistName, byMatch[1])) {
+      return { isCover: true, coverLabel: 'Cover / Terceiros' };
+    }
+  }
+
+  return { isCover: false };
+}
+
+// ---------------------------------------------------------------------------
+// Enriquecimento de metadados via APIs públicas (Deezer + iTunes) com validação estrita
 // ---------------------------------------------------------------------------
 export async function resolveTrackMetadataForStory(
   trackTitle: string,
-  artistName: string
+  artistName: string,
+  preferredAlbumTitle?: string
 ): Promise<ResolvedTrackMetadata> {
   const cleanTrack = trackTitle.trim();
-  const cleanArtist = artistName.trim();
-  const query = `${cleanTrack} ${cleanArtist}`.trim();
-  if (!query) return {};
+  const cleanArtist = artistName.replace(/\s+-\s+topic$/i, '').trim();
+  if (!cleanTrack || !cleanArtist || cleanArtist.toLowerCase() === 'artista') {
+    return {};
+  }
 
-  const cacheKey = `${cleanTrack.toLowerCase()}|${cleanArtist.toLowerCase()}`;
+  const strippedTrack = stripTrackNoise(cleanTrack) || cleanTrack;
+  const cacheKey = `${normalizeStrictText(strippedTrack)}|${normalizeStrictText(cleanArtist)}`;
   const cached = metadataCache.get(cacheKey);
   if (cached) return cached;
 
   let result: ResolvedTrackMetadata = {};
 
-  // 1. Tenta Deezer Search API (rápida, retorna capa oficial + álbum + duração em segundos)
+  // 1. Deezer Search API (busca estruturada por artista + faixa, validando correspondência exata)
   try {
+    const structuredQuery = `artist:"${cleanArtist}" track:"${strippedTrack}"`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4000);
+    const timer = setTimeout(() => controller.abort(), 4500);
     const res = await fetch(
-      `https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=3`,
+      `https://api.deezer.com/search?q=${encodeURIComponent(structuredQuery)}&limit=8`,
       { signal: controller.signal }
     );
     clearTimeout(timer);
     if (res.ok) {
       const json = await res.json();
-      const first = Array.isArray(json?.data) ? json.data[0] : null;
-      if (first) {
+      const list: any[] = Array.isArray(json?.data) ? json.data : [];
+      const exact = list.find(
+        (item) =>
+          strictArtistMatches(cleanArtist, String(item?.artist?.name || '')) &&
+          strictTrackMatches(cleanTrack, String(item?.title || ''))
+      );
+      if (exact) {
         const rawArt = String(
-          first?.album?.cover_medium || first?.album?.cover_big || first?.album?.cover || ''
+          exact?.album?.cover_medium || exact?.album?.cover_big || exact?.album?.cover || ''
         );
+        const isValidCover = Boolean(rawArt && !/\/images\/cover\/\//.test(rawArt));
         result = {
-          coverUrl: rawArt ? optimizeCoverUrl(rawArt, '250') || rawArt : undefined,
-          albumTitle: first?.album?.title ? String(first.album.title) : undefined,
+          coverUrl: isValidCover ? optimizeCoverUrl(rawArt, '250') || rawArt : undefined,
+          albumTitle: exact?.album?.title ? String(exact.album.title) : undefined,
           durationSec:
-            typeof first?.duration === 'number' && first.duration > 0
-              ? Math.round(first.duration)
+            typeof exact?.duration === 'number' && exact.duration > 0
+              ? Math.round(exact.duration)
               : undefined,
         };
       }
@@ -318,29 +441,47 @@ export async function resolveTrackMetadataForStory(
     // fallback para iTunes abaixo
   }
 
-  // 2. Fallback / complemento via iTunes Search API se faltou capa ou duração
+  // 2. Fallback via iTunes Search API — SOMENTE aceita se artista E faixa coincidirem estritamente
   if (!result.coverUrl || !result.durationSec) {
     try {
+      const query = `${cleanArtist} ${strippedTrack}`;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 4500);
       const res = await fetch(
-        `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&entity=song&limit=3`,
+        `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&entity=song&limit=8`,
         { signal: controller.signal }
       );
       clearTimeout(timer);
       if (res.ok) {
         const json = await res.json();
-        const first = Array.isArray(json?.results) ? json.results[0] : null;
-        if (first) {
-          const rawArt = String(first.artworkUrl100 || first.artworkUrl60 || '');
+        const list: any[] = Array.isArray(json?.results) ? json.results : [];
+        const exact =
+          list.find(
+            (item) =>
+              strictArtistMatches(cleanArtist, String(item?.artistName || '')) &&
+              strictTrackMatches(cleanTrack, String(item?.trackName || '')) &&
+              (!preferredAlbumTitle ||
+                normalizeStrictText(String(item?.collectionName || '')) ===
+                  normalizeStrictText(preferredAlbumTitle))
+          ) ||
+          list.find(
+            (item) =>
+              strictArtistMatches(cleanArtist, String(item?.artistName || '')) &&
+              strictTrackMatches(cleanTrack, String(item?.trackName || ''))
+          );
+
+        if (exact) {
+          const rawArt = String(exact.artworkUrl100 || exact.artworkUrl60 || '');
           const itunesCover = rawArt ? optimizeCoverUrl(rawArt, '250') || rawArt : undefined;
           const itunesDur =
-            typeof first.trackTimeMillis === 'number' && first.trackTimeMillis > 0
-              ? Math.round(first.trackTimeMillis / 1000)
+            typeof exact.trackTimeMillis === 'number' && exact.trackTimeMillis > 0
+              ? Math.round(exact.trackTimeMillis / 1000)
               : undefined;
           result = {
             coverUrl: result.coverUrl || itunesCover,
-            albumTitle: result.albumTitle || (first.collectionName ? String(first.collectionName) : undefined),
+            albumTitle:
+              result.albumTitle ||
+              (exact.collectionName ? String(exact.collectionName) : undefined),
             durationSec: result.durationSec || itunesDur,
           };
         }
@@ -350,9 +491,8 @@ export async function resolveTrackMetadataForStory(
     }
   }
 
-  if (result.coverUrl || result.durationSec || result.albumTitle) {
-    metadataCache.set(cacheKey, result);
-  }
+  // Salva em cache mesmo se vazio para evitar repetir requisições inúteis de covers/faixas sem catálogo
+  metadataCache.set(cacheKey, result);
   return result;
 }
 
@@ -491,6 +631,10 @@ export async function fetchHomeListeningStories(
     const mapped: ListeningStoryItem[] = data.map((row: any) => {
       const uid = String(row.user_id);
       const prof = profileMap.get(uid);
+      const trackTitle = String(row.track_title || '');
+      const artistName = String(row.artist_name || '');
+      const albumTitle = row.album_title ? String(row.album_title) : undefined;
+      const coverInfo = detectTrackCoverInfo(trackTitle, artistName, albumTitle);
       return {
         id: String(row.id),
         userId: uid,
@@ -498,12 +642,14 @@ export async function fetchHomeListeningStories(
         displayName: prof?.full_name || prof?.username || 'Usuário',
         avatarUrl: prof?.avatar_url || undefined,
         isPro: Boolean(prof?.is_pro),
-        trackTitle: String(row.track_title || ''),
-        artistName: String(row.artist_name || ''),
-        albumTitle: row.album_title ? String(row.album_title) : undefined,
+        trackTitle,
+        artistName,
+        albumTitle,
         albumCover: row.album_cover ? String(row.album_cover) : undefined,
         durationSec: typeof row.duration_sec === 'number' ? row.duration_sec : undefined,
         sourceApp: String(row.source_app || 'Streaming'),
+        isCover: coverInfo.isCover,
+        coverLabel: coverInfo.coverLabel,
         isPlaying: Boolean(row.is_playing ?? true),
         playingUntil: row.playing_until ? String(row.playing_until) : undefined,
         updatedAt: String(row.updated_at || nowIso),
@@ -551,18 +697,26 @@ export async function fetchUserStoryTracks(
       .limit(100);
 
     if (!error && Array.isArray(data)) {
-      dbTracks = data.map((r: any) => ({
-        id: String(r.id),
-        userId: String(r.user_id),
-        trackTitle: String(r.track_title || ''),
-        artistName: String(r.artist_name || ''),
-        albumTitle: r.album_title ? String(r.album_title) : undefined,
-        albumCover: r.album_cover ? String(r.album_cover) : undefined,
-        durationSec: typeof r.duration_sec === 'number' ? r.duration_sec : undefined,
-        sourceApp: String(r.source_app || 'Streaming'),
-        playedAt: String(r.played_at || nowIso),
-        expiresAt: String(r.expires_at || nowIso),
-      }));
+      dbTracks = data.map((r: any) => {
+        const trackTitle = String(r.track_title || '');
+        const artistName = String(r.artist_name || '');
+        const albumTitle = r.album_title ? String(r.album_title) : undefined;
+        const coverInfo = detectTrackCoverInfo(trackTitle, artistName, albumTitle);
+        return {
+          id: String(r.id),
+          userId: String(r.user_id),
+          trackTitle,
+          artistName,
+          albumTitle,
+          albumCover: r.album_cover ? String(r.album_cover) : undefined,
+          durationSec: typeof r.duration_sec === 'number' ? r.duration_sec : undefined,
+          sourceApp: String(r.source_app || 'Streaming'),
+          isCover: coverInfo.isCover,
+          coverLabel: coverInfo.coverLabel,
+          playedAt: String(r.played_at || nowIso),
+          expiresAt: String(r.expires_at || nowIso),
+        };
+      });
     }
   } catch {
     // ignore
@@ -608,15 +762,22 @@ export async function enrichStoryTracksWithApis(
 ): Promise<ListeningStoryTrack[]> {
   const enriched = await Promise.all(
     tracks.map(async (t) => {
+      const coverInfo = detectTrackCoverInfo(t.trackTitle, t.artistName, t.albumTitle);
       if (t.albumCover && t.durationSec && t.durationSec > 0) {
-        return t;
+        return { ...t, isCover: coverInfo.isCover, coverLabel: coverInfo.coverLabel };
       }
-      const meta = await resolveTrackMetadataForStory(t.trackTitle, t.artistName);
+      const meta = await resolveTrackMetadataForStory(
+        t.trackTitle,
+        t.artistName,
+        t.albumTitle
+      );
       return {
         ...t,
         albumCover: t.albumCover || meta.coverUrl,
         albumTitle: t.albumTitle || meta.albumTitle,
         durationSec: t.durationSec || meta.durationSec,
+        isCover: coverInfo.isCover,
+        coverLabel: coverInfo.coverLabel,
       };
     })
   );
@@ -649,7 +810,7 @@ export async function publishListeningStory(params: {
   let durationSec = params.durationSec;
 
   if (!coverUrl || !durationSec) {
-    const resolved = await resolveTrackMetadataForStory(track, artist);
+    const resolved = await resolveTrackMetadataForStory(track, artist, albumTitle);
     if (!coverUrl) coverUrl = resolved.coverUrl;
     if (!albumTitle) albumTitle = resolved.albumTitle;
     if (!durationSec) durationSec = resolved.durationSec;
