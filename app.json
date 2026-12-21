@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "com.musicpostr.mobile",
-      "versionCode": 11,
+      "versionCode": 12,
       "backgroundColor": "#09090b",
       "adaptiveIcon": {
         "backgroundColor": "#170529",
