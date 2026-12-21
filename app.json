@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "com.musicpostr.mobile",
-      "versionCode": 10,
+      "versionCode": 11,
       "backgroundColor": "#09090b",
       "adaptiveIcon": {
         "backgroundColor": "#170529",
@@ -70,7 +70,8 @@
       ],
       "expo-image",
       "expo-sqlite",
-      "./plugins/withMediaSessionListener"
+      "./plugins/withMediaSessionListener",
+      "./plugins/withAlternateAppIcons"
     ],
     "experiments": {
       "typedRoutes": true,
