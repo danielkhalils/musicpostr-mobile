@@ -9,8 +9,8 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useAppTheme } from '@/context/ThemeContext';
-
-const MUSICPOSTR_ICON = require('../../assets/icon_transparent_96x96.png');
+import { useSettings } from '@/context/SettingsContext';
+import { getAppIconSource } from '@/services/appIcon.service';
 
 interface AppSplashScreenProps {
   visible: boolean;
@@ -22,6 +22,8 @@ interface AppSplashScreenProps {
  */
 export function AppSplashScreen({ visible }: AppSplashScreenProps) {
   const { colors, isDark } = useAppTheme();
+  const { settings } = useSettings();
+  const activeIconSource = getAppIconSource(settings.appIconVariant);
   const [rendered, setRendered] = useState(visible);
   const [fadeAnim] = useState(() => new Animated.Value(visible ? 1 : 0));
   const [pulseAnim] = useState(() => new Animated.Value(0.94));
@@ -112,28 +114,16 @@ export function AppSplashScreen({ visible }: AppSplashScreenProps) {
         <View style={styles.logoWrap}>
           <Animated.View
             style={[
-              styles.pulseRing,
+              styles.logoFreeWrap,
               {
-                borderColor: colors.primary,
-                transform: [{ scale: ringScale }],
-                opacity: ringOpacity,
-              },
-            ]}
-          />
-          <Animated.View
-            style={[
-              styles.logoCircle,
-              {
-                backgroundColor: isDark ? 'rgba(139, 92, 246, 0.16)' : 'rgba(139, 92, 246, 0.12)',
-                borderColor: `${colors.primary}55`,
                 transform: [{ scale: pulseAnim }],
               },
             ]}
           >
             <Image
-              source={MUSICPOSTR_ICON}
-              style={styles.logoImg}
-              contentFit="contain"
+              source={activeIconSource}
+              style={styles.logoFreeImg}
+              contentFit="cover"
             />
           </Animated.View>
         </View>
@@ -171,29 +161,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  pulseRing: {
-    position: 'absolute',
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    borderWidth: 2,
-  },
-  logoCircle: {
-    width: 92,
-    height: 92,
-    borderRadius: 46,
-    borderWidth: 1.5,
+  logoFreeWrap: {
+    width: 104,
+    height: 104,
+    borderRadius: 24,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#8b5cf6',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.28,
-    shadowRadius: 16,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.32,
+    shadowRadius: 18,
     elevation: 10,
   },
-  logoImg: {
-    width: 56,
-    height: 56,
+  logoFreeImg: {
+    width: '100%',
+    height: '100%',
   },
   brandTitle: {
     fontSize: 22,

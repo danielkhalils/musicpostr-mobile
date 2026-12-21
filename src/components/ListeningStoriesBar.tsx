@@ -31,6 +31,7 @@ import { showDynamicToast } from '@/context/ToastContext';
 import {
   clearListeningStory,
   deleteListeningStoryTrack,
+  detectTrackCoverInfo,
   enrichStoryTracksWithApis,
   fetchHomeListeningStories,
   fetchUserStoryTracks,
@@ -194,10 +195,14 @@ export function ListeningStoriesBar() {
           isPro: true,
           trackTitle: settings.nowPlayingTrack.trim(),
           artistName: settings.nowPlayingArtist?.trim() || tr('Artista'),
+          ...detectTrackCoverInfo(
+            settings.nowPlayingTrack.trim(),
+            settings.nowPlayingArtist?.trim() || ''
+          ),
           sourceApp: 'Streaming',
           isPlaying: true,
-          updatedAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+          updatedAt: new Date(nowTick).toISOString(),
+          expiresAt: new Date(nowTick + 24 * 60 * 60 * 1000).toISOString(),
           tracksCount: 1,
           isOwn: true,
         }
@@ -322,14 +327,29 @@ export function ListeningStoriesBar() {
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-        {/* Meu Music Story em cápsula */}
+        {/* Meu Music Story em cápsula (abre a modal mesmo quando nada estiver tocando) */}
         <TouchableOpacity
           onPress={() => {
             triggerHaptic(8);
             if (ownStory) {
               setViewerStory(ownStory);
             } else {
-              router.push('/musicpro' as any);
+              setViewerStory({
+                id: `empty_own_${user?.id || 'me'}`,
+                userId: user?.id || '',
+                username: profile?.username || 'user',
+                displayName: profile?.full_name || profile?.username || tr('Você'),
+                avatarUrl: profile?.avatar_url || undefined,
+                isPro: Boolean(settings.isPro),
+                trackTitle: '',
+                artistName: '',
+                sourceApp: 'Streaming',
+                isPlaying: false,
+                updatedAt: new Date().toISOString(),
+                expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+                tracksCount: 0,
+                isOwn: true,
+              });
             }
           }}
           activeOpacity={0.84}
@@ -512,23 +532,51 @@ export function ListeningStoriesBar() {
                   />
                   <Text style={styles.liveTagText}>
                     {viewerIsPlaying
-                      ? tr('Tocando agora')
-                      : tr('Music Story • 24h')}
+                      ? `${tr('Tocando no')} ${viewerStory.sourceApp}`
+                      : tr('Últimas 24h')}
                   </Text>
                 </View>
 
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  {viewerStory.isOwn && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {viewerStory.isOwn ? (
+                    <>
+                      {viewerTracks.length > 0 && (
+                        <TouchableOpacity
+                          onPress={() => {
+                            triggerHaptic(10);
+                            setConfirmClearAllVisible(true);
+                          }}
+                          activeOpacity={0.8}
+                          style={styles.headerIconBtn}
+                          accessibilityLabel={tr('Excluir Music Story completo')}
+                        >
+                          <Trash2 size={14} color="#fca5a5" />
+                        </TouchableOpacity>
+                      )}
+                      <TouchableOpacity
+                        onPress={() => {
+                          setViewerStory(null);
+                          router.push('/musicpro' as any);
+                        }}
+                        activeOpacity={0.8}
+                        style={styles.headerIconBtn}
+                        accessibilityLabel={tr('Configurar no MusicPro')}
+                      >
+                        <SlidersHorizontal size={14} color="#ffffff" />
+                      </TouchableOpacity>
+                    </>
+                  ) : (
                     <TouchableOpacity
                       onPress={() => {
-                        triggerHaptic(10);
-                        setConfirmClearAllVisible(true);
+                        const targetUsername = viewerStory.username;
+                        setViewerStory(null);
+                        router.push(`/user/${targetUsername}` as any);
                       }}
                       activeOpacity={0.8}
                       style={styles.headerIconBtn}
-                      accessibilityLabel={tr('Excluir Music Story completo')}
+                      accessibilityLabel={tr('Ver perfil')}
                     >
-                      <Trash2 size={15} color="#fca5a5" />
+                      <UserIcon size={14} color="#ffffff" />
                     </TouchableOpacity>
                   )}
                   <TouchableOpacity
@@ -536,18 +584,16 @@ export function ListeningStoriesBar() {
                     activeOpacity={0.8}
                     style={styles.headerIconBtn}
                   >
-                    <X size={16} color="#ffffff" />
+                    <X size={15} color="#ffffff" />
                   </TouchableOpacity>
                 </View>
               </View>
 
-              {/* Hero: Capa principal à esquerda + info à direita */}
+              {/* Hero compacto: Capa à esquerda + informações essenciais à direita */}
               <View style={styles.heroRow}>
                 <View style={styles.heroCoverWrap}>
                   <CoverImage
                     uri={mainTrack?.albumCover || viewerStory.albumCover}
-                    albumTitle={mainTrack?.albumTitle || mainTrack?.trackTitle || viewerStory.trackTitle}
-                    albumArtist={mainTrack?.artistName || viewerStory.artistName}
                     style={styles.heroCoverImg}
                     fallbackType="album"
                     quality="medium"
@@ -555,16 +601,16 @@ export function ListeningStoriesBar() {
                 </View>
 
                 <View style={styles.heroInfoCol}>
-                  <Text style={styles.heroEyebrow} numberOfLines={1}>
-                    {viewerIsPlaying
-                      ? `${tr('Ouvindo no')} ${viewerStory.sourceApp}`
-                      : tr('Últimas 24 horas')}
-                  </Text>
                   <Text style={styles.heroTitle} numberOfLines={2}>
-                    {mainTrack?.trackTitle || viewerStory.trackTitle}
+                    {mainTrack?.trackTitle || viewerStory.trackTitle || tr('Music Story')}
                   </Text>
                   <Text style={styles.heroArtist} numberOfLines={1}>
-                    {mainTrack?.artistName || viewerStory.artistName}
+                    {mainTrack?.artistName ||
+                      viewerStory.artistName ||
+                      tr('Nada tocando no momento')}
+                    {(mainTrack?.isCover || viewerStory.isCover)
+                      ? ` • ${tr('Cover / Terceiros')}`
+                      : ''}
                   </Text>
 
                   <View style={styles.heroUserRow}>
@@ -576,111 +622,15 @@ export function ListeningStoriesBar() {
                     />
                     <Text style={styles.heroUserMeta} numberOfLines={1}>
                       {viewerStory.displayName}
+                      {viewerTracks.length > 0
+                        ? ` • ${formatStorySummaryDuration(viewerTracks)}`
+                        : viewerStory.trackTitle
+                          ? ` • ${formatStorySummaryDuration([{ durationSec: viewerStory.durationSec }])}`
+                          : ''}
                     </Text>
                     {viewerStory.isPro && <PremiumBadge size="xs" label="PRO" />}
                   </View>
-                  <Text style={styles.heroSummaryMeta} numberOfLines={1}>
-                    {formatStorySummaryDuration(
-                      viewerTracks.length > 0
-                        ? viewerTracks
-                        : [{ durationSec: viewerStory.durationSec }]
-                    )}
-                  </Text>
                 </View>
-              </View>
-
-              {/* Barra de controles / status abaixo do hero */}
-              <View style={styles.controlsBar}>
-                <View style={styles.controlsLeft}>
-                  <View
-                    style={[
-                      styles.playCircleBadge,
-                      {
-                        backgroundColor: viewerIsPlaying ? '#22c55e' : 'rgba(255,255,255,0.16)',
-                      },
-                    ]}
-                  >
-                    {viewerIsPlaying ? (
-                      <MusicEqualizerBars color="#052e16" compact />
-                    ) : (
-                      <Play size={14} color="#ffffff" fill="#ffffff" />
-                    )}
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text
-                      style={[
-                        styles.controlsStatusTitle,
-                        { color: isDark ? '#ffffff' : '#0f172a' },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {viewerIsPlaying
-                        ? tr('Ao vivo agora')
-                        : tr('Reprodução pausada')}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.controlsStatusSub,
-                        { color: isDark ? 'rgba(255,255,255,0.68)' : '#475569' },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {viewerIsPlaying
-                        ? tr('Atualiza automaticamente ao trocar de faixa')
-                        : tr('Faixas somem automaticamente após 24h')}
-                    </Text>
-                  </View>
-                </View>
-
-                {viewerStory.isOwn ? (
-                  <TouchableOpacity
-                    onPress={() => {
-                      setViewerStory(null);
-                      router.push('/musicpro' as any);
-                    }}
-                    activeOpacity={0.8}
-                    style={[
-                      styles.actionChip,
-                      {
-                        backgroundColor: isDark
-                          ? 'rgba(255,255,255,0.12)'
-                          : 'rgba(15,23,42,0.08)',
-                      },
-                    ]}
-                  >
-                    <SlidersHorizontal
-                      size={13}
-                      color={isDark ? '#ffffff' : '#0f172a'}
-                    />
-                  </TouchableOpacity>
-                ) : (
-                  <TouchableOpacity
-                    onPress={() => {
-                      const targetUsername = viewerStory.username;
-                      setViewerStory(null);
-                      router.push(`/user/${targetUsername}` as any);
-                    }}
-                    activeOpacity={0.8}
-                    style={[
-                      styles.actionChip,
-                      {
-                        backgroundColor: isDark
-                          ? 'rgba(255,255,255,0.12)'
-                          : 'rgba(15,23,42,0.08)',
-                      },
-                    ]}
-                  >
-                    <UserIcon size={13} color={isDark ? '#ffffff' : '#0f172a'} />
-                    <Text
-                      style={[
-                        styles.actionChipText,
-                        { color: isDark ? '#ffffff' : '#0f172a' },
-                      ]}
-                    >
-                      {tr('Perfil')}
-                    </Text>
-                  </TouchableOpacity>
-                )}
               </View>
             </LinearGradient>
 
@@ -710,6 +660,38 @@ export function ListeningStoriesBar() {
                 <Text style={[styles.loadingText, { color: colors.mutedForeground }]}>
                   {tr('Carregando histórico de 24h...')}
                 </Text>
+              </View>
+            ) : viewerTracks.length === 0 ? (
+              <View style={styles.loadingWrap}>
+                <Headphones size={22} color={colors.mutedForeground} />
+                <Text
+                  style={[
+                    styles.loadingText,
+                    { color: colors.mutedForeground, textAlign: 'center', paddingHorizontal: 24 },
+                  ]}
+                >
+                  {tr('Suas músicas das últimas 24h aparecerão aqui.')}
+                </Text>
+                {viewerStory.isOwn && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setViewerStory(null);
+                      router.push('/musicpro' as any);
+                    }}
+                    activeOpacity={0.82}
+                    style={{
+                      marginTop: 6,
+                      paddingHorizontal: 16,
+                      paddingVertical: 8,
+                      borderRadius: 999,
+                      backgroundColor: colors.primary,
+                    }}
+                  >
+                    <Text style={{ color: '#ffffff', fontSize: 12, fontWeight: '800' }}>
+                      {tr('Ativar no MusicPro')}
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </View>
             ) : (
               <ScrollView
@@ -755,8 +737,6 @@ export function ListeningStoriesBar() {
                       >
                         <CoverImage
                           uri={track.albumCover}
-                          albumTitle={track.albumTitle || track.trackTitle}
-                          albumArtist={track.artistName}
                           style={styles.trackThumbImg}
                           fallbackType="album"
                           quality="thumb"
@@ -783,6 +763,7 @@ export function ListeningStoriesBar() {
                           numberOfLines={1}
                         >
                           {track.artistName}
+                          {track.isCover ? ` • ${tr('Cover / Terceiros')}` : ''}
                           {track.albumTitle ? ` • ${track.albumTitle}` : ''}
                         </Text>
                       </View>
@@ -1018,8 +999,8 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   heroCoverWrap: {
-    width: 92,
-    height: 92,
+    width: 76,
+    height: 76,
     borderRadius: 12,
     overflow: 'hidden',
     backgroundColor: 'rgba(0,0,0,0.25)',
