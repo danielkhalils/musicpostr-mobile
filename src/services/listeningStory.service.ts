@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import { supabase } from './supabase';
 import { getUserFriends } from './profile.service';
@@ -5,6 +6,26 @@ import { optimizeCoverUrl } from './coverArt.service';
 import { AppEvents } from './storage';
 
 export const LISTENING_STORIES_UPDATED_EVENT = 'musicpostr:listening-stories-updated';
+
+/** Janela de permanência do estado "Tocando agora" após o usuário pausar/parar (3 minutos). */
+export const NOW_PLAYING_GRACE_MS = 3 * 60 * 1000;
+/** Retenção máxima do histórico do Music Story (24 horas). */
+export const STORY_TTL_MS = 24 * 60 * 60 * 1000;
+
+const LOCAL_TRACKS_PREFIX = '@musicpostr:story_tracks_v1:';
+
+export interface ListeningStoryTrack {
+  id: string;
+  userId: string;
+  trackTitle: string;
+  artistName: string;
+  albumTitle?: string;
+  albumCover?: string;
+  durationSec?: number;
+  sourceApp: string;
+  playedAt: string;
+  expiresAt: string;
+}
 
 export interface ListeningStoryItem {
   id: string;
@@ -17,10 +38,13 @@ export interface ListeningStoryItem {
   artistName: string;
   albumTitle?: string;
   albumCover?: string;
+  durationSec?: number;
   sourceApp: string;
   isPlaying: boolean;
+  playingUntil?: string;
   updatedAt: string;
   expiresAt: string;
+  tracksCount?: number;
   isOwn?: boolean;
 }
 
@@ -35,10 +59,121 @@ export interface LocalNowPlayingResult {
   reason?: string;
 }
 
+export interface ResolvedTrackMetadata {
+  coverUrl?: string;
+  albumTitle?: string;
+  durationSec?: number;
+}
+
+const metadataCache = new Map<string, ResolvedTrackMetadata>();
+
 /**
- * Inicia o listener nativo em tempo real (Android MediaSessionManager) para detectar
- * trocas de música automaticamente. Retorna uma função de cleanup.
+ * Formata duração individual de faixa em mm:ss (ex: 3:02).
  */
+export function formatTrackDuration(durationSec?: number | null): string {
+  if (!durationSec || !Number.isFinite(durationSec) || durationSec <= 0) {
+    return '--:--';
+  }
+  const total = Math.round(durationSec);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+}
+
+/**
+ * Formata a soma de duração de todas as faixas do Music Story (ex: "4 músicas, 14 min").
+ */
+export function formatStorySummaryDuration(
+  tracks: { durationSec?: number }[]
+): string {
+  const count = tracks.length;
+  const countLabel = count === 1 ? '1 música' : `${count} músicas`;
+  const totalSec = tracks.reduce(
+    (acc, t) => acc + (t.durationSec && t.durationSec > 0 ? t.durationSec : 0),
+    0
+  );
+  if (totalSec <= 0) return countLabel;
+  const totalMins = Math.max(1, Math.round(totalSec / 60));
+  if (totalMins < 60) {
+    return `${countLabel}, ${totalMins} min`;
+  }
+  const hrs = Math.floor(totalMins / 60);
+  const remMins = totalMins % 60;
+  return remMins > 0
+    ? `${countLabel}, ${hrs} h ${remMins} min`
+    : `${countLabel}, ${hrs} h`;
+}
+
+/**
+ * Verifica se o Music Story deve exibir o estado ativo "Tocando agora"
+ * (respeitando a janela de 3 minutos após pausar/parar).
+ */
+export function isStoryCurrentlyPlaying(
+  story: Pick<ListeningStoryItem, 'isPlaying' | 'playingUntil' | 'updatedAt'> | null | undefined,
+  nowMs = Date.now()
+): boolean {
+  if (!story || !story.isPlaying) return false;
+  if (story.playingUntil) {
+    const untilTs = new Date(story.playingUntil).getTime();
+    if (Number.isFinite(untilTs)) {
+      return nowMs < untilTs;
+    }
+  }
+  const updatedTs = new Date(story.updatedAt).getTime();
+  if (!Number.isFinite(updatedTs)) return false;
+  // Tolerância de 3m30s caso playing_until não exista em registros legados
+  return nowMs - updatedTs < NOW_PLAYING_GRACE_MS + 30_000;
+}
+
+// ---------------------------------------------------------------------------
+// Cache local de 24h (garante histórico imediato e limpeza local de expirados)
+// ---------------------------------------------------------------------------
+async function readLocalStoryTracks(userId: string): Promise<ListeningStoryTrack[]> {
+  try {
+    const raw = await AsyncStorage.getItem(`${LOCAL_TRACKS_PREFIX}${userId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const now = Date.now();
+    const active = parsed.filter((item: any) => {
+      const exp = new Date(item?.expiresAt || 0).getTime();
+      return Number.isFinite(exp) && exp > now;
+    });
+    if (active.length !== parsed.length) {
+      await AsyncStorage.setItem(`${LOCAL_TRACKS_PREFIX}${userId}`, JSON.stringify(active));
+    }
+    return active;
+  } catch {
+    return [];
+  }
+}
+
+async function writeLocalStoryTracks(
+  userId: string,
+  tracks: ListeningStoryTrack[]
+): Promise<void> {
+  try {
+    const now = Date.now();
+    const active = tracks
+      .filter((t) => new Date(t.expiresAt).getTime() > now)
+      .slice(0, 120);
+    await AsyncStorage.setItem(`${LOCAL_TRACKS_PREFIX}${userId}`, JSON.stringify(active));
+  } catch {
+    // ignore
+  }
+}
+
+async function clearLocalStoryTracks(userId: string): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(`${LOCAL_TRACKS_PREFIX}${userId}`);
+  } catch {
+    // ignore
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Listener nativo Android MediaSessionManager
+// ---------------------------------------------------------------------------
 export function startNativeNowPlayingListener(
   onTrackChanged: (track: LocalNowPlayingResult) => void
 ): () => void {
@@ -50,14 +185,14 @@ export function startNativeNowPlayingListener(
 
   const emitter = new NativeEventEmitter(nativeModule);
   const sub = emitter.addListener('MusicpostrNowPlayingChanged', (res: any) => {
-    if (!res || !res.trackTitle) return;
+    if (!res) return;
     onTrackChanged({
       supported: true,
-      trackTitle: String(res.trackTitle).trim(),
-      artistName: String(res.artistName || '').trim(),
+      trackTitle: res.trackTitle ? String(res.trackTitle).trim() : undefined,
+      artistName: res.artistName ? String(res.artistName).trim() : '',
       albumTitle: res.albumTitle ? String(res.albumTitle).trim() : undefined,
       sourceApp: res.sourceApp ? String(res.sourceApp).trim() : 'Streaming',
-      isPlaying: Boolean(res.isPlaying ?? true),
+      isPlaying: Boolean(res.isPlaying ?? false),
     });
   });
 
@@ -84,11 +219,6 @@ export async function openNotificationAccessSettings(): Promise<boolean> {
   return false;
 }
 
-/**
- * Tenta capturar automaticamente a música tocando no smartphone via módulo nativo
- * (Android NotificationListenerService / MediaSessionManager em Development Build).
- * No Expo Go / iOS (sandbox do sistema) retorna `supported: false` com explicação clara.
- */
 export async function detectLocalNowPlaying(): Promise<LocalNowPlayingResult> {
   try {
     const nativeModule =
@@ -117,6 +247,7 @@ export async function detectLocalNowPlaying(): Promise<LocalNowPlayingResult> {
       }
       return {
         supported: true,
+        isPlaying: false,
         reason: 'Nenhuma música tocando no momento no dispositivo.',
       };
     }
@@ -135,72 +266,198 @@ export async function detectLocalNowPlaying(): Promise<LocalNowPlayingResult> {
   return {
     supported: false,
     reason:
-      'A captura automática de áudio local requer um build nativo Android com Acesso às Notificações. Você pode publicar seu Music Story manualmente abaixo.',
+      'A captura automática de áudio local requer um build nativo Android com Acesso às Notificações.',
   };
 }
 
-/**
- * Busca a capa oficial da música/álbum no iTunes para enriquecer o Story automaticamente.
- */
-export async function resolveTrackCoverForStory(
+// ---------------------------------------------------------------------------
+// Enriquecimento de metadados via APIs públicas (Deezer + iTunes)
+// ---------------------------------------------------------------------------
+export async function resolveTrackMetadataForStory(
   trackTitle: string,
   artistName: string
-): Promise<{ coverUrl?: string; albumTitle?: string }> {
-  const query = `${trackTitle.trim()} ${artistName.trim()}`.trim();
+): Promise<ResolvedTrackMetadata> {
+  const cleanTrack = trackTitle.trim();
+  const cleanArtist = artistName.trim();
+  const query = `${cleanTrack} ${cleanArtist}`.trim();
   if (!query) return {};
+
+  const cacheKey = `${cleanTrack.toLowerCase()}|${cleanArtist.toLowerCase()}`;
+  const cached = metadataCache.get(cacheKey);
+  if (cached) return cached;
+
+  let result: ResolvedTrackMetadata = {};
+
+  // 1. Tenta Deezer Search API (rápida, retorna capa oficial + álbum + duração em segundos)
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4500);
+    const timer = setTimeout(() => controller.abort(), 4000);
     const res = await fetch(
-      `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&entity=song&limit=3`,
+      `https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=3`,
       { signal: controller.signal }
     );
     clearTimeout(timer);
-    if (!res.ok) return {};
-    const json = await res.json();
-    const first = Array.isArray(json?.results) ? json.results[0] : null;
-    if (!first) return {};
-    const rawArt = String(first.artworkUrl100 || first.artworkUrl60 || '');
-    return {
-      coverUrl: rawArt ? optimizeCoverUrl(rawArt, '500') || rawArt : undefined,
-      albumTitle: first.collectionName ? String(first.collectionName) : undefined,
-    };
+    if (res.ok) {
+      const json = await res.json();
+      const first = Array.isArray(json?.data) ? json.data[0] : null;
+      if (first) {
+        const rawArt = String(
+          first?.album?.cover_medium || first?.album?.cover_big || first?.album?.cover || ''
+        );
+        result = {
+          coverUrl: rawArt ? optimizeCoverUrl(rawArt, '250') || rawArt : undefined,
+          albumTitle: first?.album?.title ? String(first.album.title) : undefined,
+          durationSec:
+            typeof first?.duration === 'number' && first.duration > 0
+              ? Math.round(first.duration)
+              : undefined,
+        };
+      }
+    }
   } catch {
-    return {};
+    // fallback para iTunes abaixo
+  }
+
+  // 2. Fallback / complemento via iTunes Search API se faltou capa ou duração
+  if (!result.coverUrl || !result.durationSec) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      const res = await fetch(
+        `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&entity=song&limit=3`,
+        { signal: controller.signal }
+      );
+      clearTimeout(timer);
+      if (res.ok) {
+        const json = await res.json();
+        const first = Array.isArray(json?.results) ? json.results[0] : null;
+        if (first) {
+          const rawArt = String(first.artworkUrl100 || first.artworkUrl60 || '');
+          const itunesCover = rawArt ? optimizeCoverUrl(rawArt, '250') || rawArt : undefined;
+          const itunesDur =
+            typeof first.trackTimeMillis === 'number' && first.trackTimeMillis > 0
+              ? Math.round(first.trackTimeMillis / 1000)
+              : undefined;
+          result = {
+            coverUrl: result.coverUrl || itunesCover,
+            albumTitle: result.albumTitle || (first.collectionName ? String(first.collectionName) : undefined),
+            durationSec: result.durationSec || itunesDur,
+          };
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (result.coverUrl || result.durationSec || result.albumTitle) {
+    metadataCache.set(cacheKey, result);
+  }
+  return result;
+}
+
+/** Alias legado compatível */
+export async function resolveTrackCoverForStory(
+  trackTitle: string,
+  artistName: string
+): Promise<{ coverUrl?: string; albumTitle?: string; durationSec?: number }> {
+  return resolveTrackMetadataForStory(trackTitle, artistName);
+}
+
+// ---------------------------------------------------------------------------
+// Limpeza definitiva de registros expirados (>24h) na base de dados
+// ---------------------------------------------------------------------------
+export async function purgeExpiredStoriesForUser(userId?: string | null): Promise<void> {
+  if (!userId) return;
+  const nowIso = new Date().toISOString();
+  try {
+    await Promise.allSettled([
+      supabase
+        .from('user_listening_story_tracks')
+        .delete()
+        .eq('user_id', userId)
+        .lte('expires_at', nowIso),
+      supabase
+        .from('user_listening_stories')
+        .delete()
+        .eq('user_id', userId)
+        .lte('expires_at', nowIso),
+      readLocalStoryTracks(userId),
+    ]);
+  } catch {
+    // ignore
   }
 }
 
-/**
- * Carrega o Story ativo do usuário logado e dos amigos (expiração de 24h).
- */
+// ---------------------------------------------------------------------------
+// Carregamento dos Stories ativos da tela inicial (últimas 24h)
+// ---------------------------------------------------------------------------
 export async function fetchHomeListeningStories(
   userId?: string | null
 ): Promise<ListeningStoryItem[]> {
   if (!userId) return [];
   try {
+    // Remove automaticamente qualquer registro expirado (>24h) da base do usuário
+    void purgeExpiredStoriesForUser(userId);
+
     const friends = await getUserFriends({ userId });
     const targetIds = Array.from(
       new Set([userId, ...friends.map((f) => f.id).filter(Boolean)])
     );
 
     const nowIso = new Date().toISOString();
-    const { data, error } = await supabase
+
+    // Tenta buscar com as novas colunas (duration_sec, playing_until); se a migration 11 ainda não foi rodada, faz fallback seguro
+    let data: any[] | null = null;
+    const primaryQuery = await supabase
       .from('user_listening_stories')
       .select(
-        'id, user_id, track_title, artist_name, album_title, album_cover, source_app, is_playing, updated_at, expires_at'
+        'id, user_id, track_title, artist_name, album_title, album_cover, duration_sec, source_app, is_playing, playing_until, updated_at, expires_at'
       )
       .in('user_id', targetIds)
       .gt('expires_at', nowIso)
       .order('updated_at', { ascending: false })
       .limit(30);
 
-    if (error || !Array.isArray(data) || data.length === 0) return [];
+    if (primaryQuery.error) {
+      const fallbackQuery = await supabase
+        .from('user_listening_stories')
+        .select(
+          'id, user_id, track_title, artist_name, album_title, album_cover, source_app, is_playing, updated_at, expires_at'
+        )
+        .in('user_id', targetIds)
+        .gt('expires_at', nowIso)
+        .order('updated_at', { ascending: false })
+        .limit(30);
+      if (fallbackQuery.error || !Array.isArray(fallbackQuery.data)) return [];
+      data = fallbackQuery.data;
+    } else {
+      data = primaryQuery.data;
+    }
+
+    if (!Array.isArray(data) || data.length === 0) return [];
 
     const storyUserIds = Array.from(
       new Set(data.map((r: any) => String(r.user_id)).filter(Boolean))
     );
 
-    // Pré-popula com os dados já carregados dos amigos (garante nome/avatar mesmo se a query extra falhar)
+    // Conta quantas faixas ativas (24h) cada usuário tem na tabela de histórico
+    const countMap = new Map<string, number>();
+    try {
+      const { data: trackRows } = await supabase
+        .from('user_listening_story_tracks')
+        .select('user_id')
+        .in('user_id', storyUserIds)
+        .gt('expires_at', nowIso);
+      for (const row of (trackRows || []) as any[]) {
+        const uid = String(row.user_id);
+        countMap.set(uid, (countMap.get(uid) || 0) + 1);
+      }
+    } catch {
+      // ignore if table not migrated yet
+    }
+
+    // Pré-popula com dados dos amigos já carregados
     const profileMap = new Map<
       string,
       { username: string; full_name: string; avatar_url?: string; is_pro?: boolean }
@@ -215,7 +472,6 @@ export async function fetchHomeListeningStories(
       }
     }
 
-    // Busca perfis atualizados usando colunas garantidas da tabela profiles
     const { data: profilesData } = await supabase
       .from('profiles')
       .select('id, username, full_name, avatar_url')
@@ -246,15 +502,17 @@ export async function fetchHomeListeningStories(
         artistName: String(row.artist_name || ''),
         albumTitle: row.album_title ? String(row.album_title) : undefined,
         albumCover: row.album_cover ? String(row.album_cover) : undefined,
-        sourceApp: String(row.source_app || 'Player Local'),
+        durationSec: typeof row.duration_sec === 'number' ? row.duration_sec : undefined,
+        sourceApp: String(row.source_app || 'Streaming'),
         isPlaying: Boolean(row.is_playing ?? true),
+        playingUntil: row.playing_until ? String(row.playing_until) : undefined,
         updatedAt: String(row.updated_at || nowIso),
         expiresAt: String(row.expires_at || nowIso),
+        tracksCount: Math.max(1, countMap.get(uid) || 1),
         isOwn: uid === userId,
       };
     });
 
-    // Mantém o próprio Story sempre primeiro
     mapped.sort((a, b) => {
       if (a.isOwn && !b.isOwn) return -1;
       if (!a.isOwn && b.isOwn) return 1;
@@ -270,12 +528,111 @@ export async function fetchHomeListeningStories(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Histórico completo de 24h de um usuário (para a modal estilo playlist)
+// ---------------------------------------------------------------------------
+export async function fetchUserStoryTracks(
+  targetUserId: string,
+  fallbackStory?: ListeningStoryItem | null
+): Promise<ListeningStoryTrack[]> {
+  if (!targetUserId) return [];
+  const nowIso = new Date().toISOString();
+
+  let dbTracks: ListeningStoryTrack[] = [];
+  try {
+    const { data, error } = await supabase
+      .from('user_listening_story_tracks')
+      .select(
+        'id, user_id, track_title, artist_name, album_title, album_cover, duration_sec, source_app, played_at, expires_at'
+      )
+      .eq('user_id', targetUserId)
+      .gt('expires_at', nowIso)
+      .order('played_at', { ascending: false })
+      .limit(100);
+
+    if (!error && Array.isArray(data)) {
+      dbTracks = data.map((r: any) => ({
+        id: String(r.id),
+        userId: String(r.user_id),
+        trackTitle: String(r.track_title || ''),
+        artistName: String(r.artist_name || ''),
+        albumTitle: r.album_title ? String(r.album_title) : undefined,
+        albumCover: r.album_cover ? String(r.album_cover) : undefined,
+        durationSec: typeof r.duration_sec === 'number' ? r.duration_sec : undefined,
+        sourceApp: String(r.source_app || 'Streaming'),
+        playedAt: String(r.played_at || nowIso),
+        expiresAt: String(r.expires_at || nowIso),
+      }));
+    }
+  } catch {
+    // ignore
+  }
+
+  if (dbTracks.length > 0) {
+    return dbTracks;
+  }
+
+  // Fallback para cache local (próprio usuário caso a tabela nova ainda não exista no Supabase)
+  const localTracks = await readLocalStoryTracks(targetUserId);
+  if (localTracks.length > 0) {
+    return localTracks;
+  }
+
+  // Último fallback: exibe ao menos a faixa atual de user_listening_stories
+  if (fallbackStory && fallbackStory.trackTitle) {
+    return [
+      {
+        id: fallbackStory.id,
+        userId: fallbackStory.userId,
+        trackTitle: fallbackStory.trackTitle,
+        artistName: fallbackStory.artistName,
+        albumTitle: fallbackStory.albumTitle,
+        albumCover: fallbackStory.albumCover,
+        durationSec: fallbackStory.durationSec,
+        sourceApp: fallbackStory.sourceApp,
+        playedAt: fallbackStory.updatedAt,
+        expiresAt: fallbackStory.expiresAt,
+      },
+    ];
+  }
+
+  return [];
+}
+
+/**
+ * Enriquecimento sob demanda de capa/álbum/duração nas APIs públicas (Deezer / iTunes)
+ * para qualquer faixa do histórico que ainda esteja sem metadados completos.
+ */
+export async function enrichStoryTracksWithApis(
+  tracks: ListeningStoryTrack[]
+): Promise<ListeningStoryTrack[]> {
+  const enriched = await Promise.all(
+    tracks.map(async (t) => {
+      if (t.albumCover && t.durationSec && t.durationSec > 0) {
+        return t;
+      }
+      const meta = await resolveTrackMetadataForStory(t.trackTitle, t.artistName);
+      return {
+        ...t,
+        albumCover: t.albumCover || meta.coverUrl,
+        albumTitle: t.albumTitle || meta.albumTitle,
+        durationSec: t.durationSec || meta.durationSec,
+      };
+    })
+  );
+  return enriched;
+}
+
+// ---------------------------------------------------------------------------
+// Publicação, Heartbeat (enquanto toca), Grace Period (3 min) e Exclusão
+// ---------------------------------------------------------------------------
 export async function publishListeningStory(params: {
   userId: string;
   trackTitle: string;
   artistName: string;
   albumTitle?: string;
   albumCover?: string;
+  durationSec?: number;
   sourceApp?: string;
 }): Promise<{ success: boolean; error?: string }> {
   const track = params.trackTitle.trim();
@@ -284,54 +641,270 @@ export async function publishListeningStory(params: {
     return { success: false, error: 'Informe o nome da música e o artista.' };
   }
 
+  // Limpa da base registros já vencidos (>24h)
+  void purgeExpiredStoriesForUser(params.userId);
+
   let coverUrl = params.albumCover;
   let albumTitle = params.albumTitle;
-  if (!coverUrl) {
-    const resolved = await resolveTrackCoverForStory(track, artist);
-    coverUrl = resolved.coverUrl;
+  let durationSec = params.durationSec;
+
+  if (!coverUrl || !durationSec) {
+    const resolved = await resolveTrackMetadataForStory(track, artist);
+    if (!coverUrl) coverUrl = resolved.coverUrl;
     if (!albumTitle) albumTitle = resolved.albumTitle;
+    if (!durationSec) durationSec = resolved.durationSec;
   }
 
   const now = new Date();
-  const expires = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+  const playingUntil = new Date(now.getTime() + NOW_PLAYING_GRACE_MS);
+  const expires = new Date(now.getTime() + STORY_TTL_MS);
 
-  const { error } = await supabase.from('user_listening_stories').upsert(
-    {
+  // 1. Atualiza o card principal (user_listening_stories)
+  const fullPayload = {
+    user_id: params.userId,
+    track_title: track,
+    artist_name: artist,
+    album_title: albumTitle || null,
+    album_cover: coverUrl || null,
+    duration_sec: durationSec ?? null,
+    source_app: params.sourceApp || 'Streaming',
+    is_playing: true,
+    playing_until: playingUntil.toISOString(),
+    updated_at: now.toISOString(),
+    expires_at: expires.toISOString(),
+  };
+
+  let upsertErr = (
+    await supabase
+      .from('user_listening_stories')
+      .upsert(fullPayload, { onConflict: 'user_id' })
+  ).error;
+
+  if (upsertErr) {
+    // Fallback compatível caso as colunas novas ainda não tenham sido aplicadas no banco
+    const legacyPayload = {
       user_id: params.userId,
       track_title: track,
       artist_name: artist,
       album_title: albumTitle || null,
       album_cover: coverUrl || null,
-      source_app: params.sourceApp || 'Player Local',
+      source_app: params.sourceApp || 'Streaming',
       is_playing: true,
       updated_at: now.toISOString(),
       expires_at: expires.toISOString(),
-    },
-    { onConflict: 'user_id' }
-  );
-
-  if (error) {
-    return { success: false, error: error.message };
+    };
+    upsertErr = (
+      await supabase
+        .from('user_listening_stories')
+        .upsert(legacyPayload, { onConflict: 'user_id' })
+    ).error;
   }
+
+  if (upsertErr) {
+    return { success: false, error: upsertErr.message };
+  }
+
+  // 2. Adiciona ao histórico de 24h (evita duplicar consecutivamente a mesma faixa em <3 min)
+  const localExisting = await readLocalStoryTracks(params.userId);
+  const latestLocal = localExisting[0];
+  const isDuplicateLatest =
+    latestLocal &&
+    latestLocal.trackTitle.toLowerCase() === track.toLowerCase() &&
+    latestLocal.artistName.toLowerCase() === artist.toLowerCase() &&
+    now.getTime() - new Date(latestLocal.playedAt).getTime() < NOW_PLAYING_GRACE_MS;
+
+  if (!isDuplicateLatest) {
+    let insertedId = `local_${now.getTime()}_${Math.random().toString(36).slice(2, 7)}`;
+    try {
+      const { data: inserted } = await supabase
+        .from('user_listening_story_tracks')
+        .insert({
+          user_id: params.userId,
+          track_title: track,
+          artist_name: artist,
+          album_title: albumTitle || null,
+          album_cover: coverUrl || null,
+          duration_sec: durationSec ?? null,
+          source_app: params.sourceApp || 'Streaming',
+          played_at: now.toISOString(),
+          expires_at: expires.toISOString(),
+        })
+        .select('id')
+        .maybeSingle();
+      if (inserted?.id) {
+        insertedId = String(inserted.id);
+      }
+    } catch {
+      // mantém no cache local se a tabela ainda não existir no Supabase
+    }
+
+    const newLocalEntry: ListeningStoryTrack = {
+      id: insertedId,
+      userId: params.userId,
+      trackTitle: track,
+      artistName: artist,
+      albumTitle,
+      albumCover: coverUrl,
+      durationSec,
+      sourceApp: params.sourceApp || 'Streaming',
+      playedAt: now.toISOString(),
+      expiresAt: expires.toISOString(),
+    };
+    await writeLocalStoryTracks(params.userId, [newLocalEntry, ...localExisting]);
+  }
+
   AppEvents.emit(LISTENING_STORIES_UPDATED_EVENT);
   return { success: true };
 }
 
-export async function clearListeningStory(userId: string): Promise<boolean> {
-  if (!userId) return false;
-  const { error } = await supabase
-    .from('user_listening_stories')
-    .delete()
-    .eq('user_id', userId);
-  if (!error) {
-    AppEvents.emit(LISTENING_STORIES_UPDATED_EVENT);
+/**
+ * Mantém o status "Tocando agora" ativo enquanto o usuário continua ouvindo a mesma faixa.
+ */
+export async function refreshListeningStoryHeartbeat(userId: string): Promise<void> {
+  if (!userId) return;
+  const now = new Date();
+  const playingUntil = new Date(now.getTime() + NOW_PLAYING_GRACE_MS);
+  try {
+    const res = await supabase
+      .from('user_listening_stories')
+      .update({
+        is_playing: true,
+        playing_until: playingUntil.toISOString(),
+        updated_at: now.toISOString(),
+      })
+      .eq('user_id', userId);
+    if (res.error) {
+      await supabase
+        .from('user_listening_stories')
+        .update({
+          is_playing: true,
+          updated_at: now.toISOString(),
+        })
+        .eq('user_id', userId);
+    }
+  } catch {
+    // ignore
   }
-  return !error;
 }
 
 /**
- * Busca o Music Story ativo (não expirado) de um usuário específico para exibição no perfil.
+ * Marca que o usuário parou de ouvir após passar a janela de 3 minutos.
+ * IMPORTANTE: mantém o histórico de 24h intacto na base até expirar!
  */
+export async function markListeningStoryStopped(userId: string): Promise<void> {
+  if (!userId) return;
+  const nowIso = new Date().toISOString();
+  try {
+    const res = await supabase
+      .from('user_listening_stories')
+      .update({
+        is_playing: false,
+        playing_until: nowIso,
+      })
+      .eq('user_id', userId);
+    if (res.error) {
+      await supabase
+        .from('user_listening_stories')
+        .update({ is_playing: false })
+        .eq('user_id', userId);
+    }
+    AppEvents.emit(LISTENING_STORIES_UPDATED_EVENT);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Exclui uma única música do histórico de 24h do Music Story do usuário.
+ * Se for a última música restante, exclui também o card principal do Music Story.
+ */
+export async function deleteListeningStoryTrack(
+  userId: string,
+  trackId: string
+): Promise<{ success: boolean; remainingCount: number }> {
+  if (!userId || !trackId) return { success: false, remainingCount: 0 };
+
+  try {
+    // Remove da tabela de histórico (se for UUID real do banco)
+    if (!trackId.startsWith('local_')) {
+      await supabase
+        .from('user_listening_story_tracks')
+        .delete()
+        .eq('user_id', userId)
+        .eq('id', trackId);
+    }
+
+    // Remove também do cache local
+    const localTracks = await readLocalStoryTracks(userId);
+    const updatedLocal = localTracks.filter((t) => t.id !== trackId);
+    await writeLocalStoryTracks(userId, updatedLocal);
+
+    // Recarrega o restante das faixas ativas (24h)
+    const remaining = await fetchUserStoryTracks(userId);
+    const filteredRemaining = remaining.filter((t) => t.id !== trackId);
+
+    if (filteredRemaining.length === 0) {
+      // Não restou nenhuma música no histórico de 24h -> limpa o Story completo
+      await clearListeningStory(userId);
+      return { success: true, remainingCount: 0 };
+    }
+
+    // Atualiza o card principal para refletir a faixa mais recente restante
+    const newest = filteredRemaining[0];
+    const updateRes = await supabase
+      .from('user_listening_stories')
+      .update({
+        track_title: newest.trackTitle,
+        artist_name: newest.artistName,
+        album_title: newest.albumTitle || null,
+        album_cover: newest.albumCover || null,
+        duration_sec: newest.durationSec ?? null,
+        source_app: newest.sourceApp || 'Streaming',
+        updated_at: newest.playedAt,
+        expires_at: newest.expiresAt,
+      })
+      .eq('user_id', userId);
+
+    if (updateRes.error) {
+      await supabase
+        .from('user_listening_stories')
+        .update({
+          track_title: newest.trackTitle,
+          artist_name: newest.artistName,
+          album_title: newest.albumTitle || null,
+          album_cover: newest.albumCover || null,
+          source_app: newest.sourceApp || 'Streaming',
+          updated_at: newest.playedAt,
+          expires_at: newest.expiresAt,
+        })
+        .eq('user_id', userId);
+    }
+
+    AppEvents.emit(LISTENING_STORIES_UPDATED_EVENT);
+    return { success: true, remainingCount: filteredRemaining.length };
+  } catch {
+    return { success: false, remainingCount: 0 };
+  }
+}
+
+/**
+ * Exclui o Music Story completo (card principal + todo o histórico de 24h).
+ */
+export async function clearListeningStory(userId: string): Promise<boolean> {
+  if (!userId) return false;
+  try {
+    await Promise.allSettled([
+      supabase.from('user_listening_story_tracks').delete().eq('user_id', userId),
+      supabase.from('user_listening_stories').delete().eq('user_id', userId),
+      clearLocalStoryTracks(userId),
+    ]);
+    AppEvents.emit(LISTENING_STORIES_UPDATED_EVENT);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchUserListeningStory(
   targetUserId?: string | null
 ): Promise<ListeningStoryItem | null> {

@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Image } from 'expo-image';
 import {
   Check,
   ChevronDown,
@@ -32,6 +33,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useSettings } from '@/context/SettingsContext';
 import { showDynamicToast } from '@/context/ToastContext';
 import { isProfileProActive, updateUserProStatus } from '@/services/profile.service';
+import { applyNativeAppIcon } from '@/services/appIcon.service';
 import {
   clearListeningStory,
   detectLocalNowPlaying,
@@ -55,13 +57,28 @@ const ACTIVITY_OPTIONS: { key: ActivityStatusOption; label: string; color: strin
 const APP_ICON_OPTIONS: {
   key: AppIconVariantOption;
   label: string;
-  bg: [string, string];
-  iconColor: string;
+  source: number;
 }[] = [
-  { key: 'classic', label: 'Clássico', bg: ['#7c3aed', '#4f46e5'], iconColor: '#ffffff' },
-  { key: 'gold', label: 'Dourado', bg: ['#f59e0b', '#b45309'], iconColor: '#18181b' },
-  { key: 'neon', label: 'Neon', bg: ['#06b6d4', '#ec4899'], iconColor: '#ffffff' },
-  { key: 'minimal', label: 'Minimal', bg: ['#18181b', '#27272a'], iconColor: '#fafafa' },
+  { key: 'classic', label: 'Clássico', source: require('../../assets/icon.png') },
+  { key: 'gold', label: 'Dourado', source: require('../../assets/app-icons/icon-gold.png') },
+  { key: 'neon', label: 'Neon', source: require('../../assets/app-icons/icon-neon.png') },
+  { key: 'minimal', label: 'Minimal', source: require('../../assets/app-icons/icon-minimal.png') },
+  { key: 'retro', label: 'Retrô', source: require('../../assets/app-icons/icon-retro.png') },
+  { key: 'urban', label: 'Urbano', source: require('../../assets/app-icons/icon-urban.png') },
+  { key: 'space', label: 'Espacial', source: require('../../assets/app-icons/icon-space.png') },
+  { key: 'jukebox', label: 'Jukebox', source: require('../../assets/app-icons/icon-jukebox.png') },
+  { key: 'cd', label: 'CD', source: require('../../assets/app-icons/icon-cd.png') },
+  { key: 'vinyl', label: 'Vinil', source: require('../../assets/app-icons/icon-vinyl.png') },
+  { key: 'pride', label: 'LGBT+', source: require('../../assets/app-icons/icon-pride.png') },
+  { key: 'christmas', label: 'Natal', source: require('../../assets/app-icons/icon-christmas.png') },
+  { key: 'halloween', label: 'Halloween', source: require('../../assets/app-icons/icon-halloween.png') },
+  { key: 'grammy', label: 'Grammy', source: require('../../assets/app-icons/icon-grammy.png') },
+  { key: 'vma', label: 'VMA', source: require('../../assets/app-icons/icon-vma.png') },
+  { key: 'billboard', label: 'Billboard', source: require('../../assets/app-icons/icon-billboard.png') },
+  { key: 'ama', label: 'AMAs', source: require('../../assets/app-icons/icon-ama.png') },
+  { key: 'bet', label: 'BET', source: require('../../assets/app-icons/icon-bet.png') },
+  { key: 'mama', label: 'MAMA', source: require('../../assets/app-icons/icon-mama.png') },
+  { key: 'melon', label: 'Melon', source: require('../../assets/app-icons/icon-melon.png') },
 ];
 
 export default function MusicproScreen() {
@@ -72,6 +89,7 @@ export default function MusicproScreen() {
 
   const isPro = Boolean(settings.isPro || isProfileProActive(profile));
   const [detectingTrack, setDetectingTrack] = useState(false);
+  const [applyingIconKey, setApplyingIconKey] = useState<AppIconVariantOption | null>(null);
   const [showMusicStoryGuide, setShowMusicStoryGuide] = useState(false);
 
   const handleTogglePro = async () => {
@@ -85,6 +103,8 @@ export default function MusicproScreen() {
     if (!next) {
       setAccentColor('purple');
       await updateSetting('appAccentColor', 'purple');
+      await updateSetting('appIconVariant', 'classic');
+      await applyNativeAppIcon('classic');
     }
     showDynamicToast({
       title: next ? tr('Bem-vindo ao Musicpro!') : tr('Assinatura Musicpro pausada'),
@@ -125,14 +145,31 @@ export default function MusicproScreen() {
   };
 
   const handleSelectIcon = async (key: AppIconVariantOption) => {
-    if (!requireProGuard()) return;
+    if (!requireProGuard() || applyingIconKey) return;
     triggerHaptic(10);
-    await updateSetting('appIconVariant', key);
-    showDynamicToast({
-      title: tr('Ícone do app selecionado'),
-      subtitle: APP_ICON_OPTIONS.find((i) => i.key === key)?.label,
-      type: 'premium',
-    });
+    const optionLabel = APP_ICON_OPTIONS.find((i) => i.key === key)?.label || key;
+    setApplyingIconKey(key);
+    try {
+      const res = await applyNativeAppIcon(key);
+      if (res.error) {
+        showDynamicToast({
+          title: tr('Erro ao alterar ícone'),
+          subtitle: res.error,
+          type: 'error',
+        });
+        return;
+      }
+      await updateSetting('appIconVariant', key);
+      showDynamicToast({
+        title: res.appliedNatively ? tr('Ícone do app atualizado') : tr('Ícone do app selecionado'),
+        subtitle: res.appliedNatively
+          ? `${optionLabel} • ${tr('A tela inicial será atualizada em instantes')}`
+          : `${optionLabel} • ${tr('Disponível na tela inicial em builds nativos')}`,
+        type: 'premium',
+      });
+    } finally {
+      setApplyingIconKey(null);
+    }
   };
 
   const handleDetectNowPlaying = async (silentIfEmpty = false) => {
@@ -732,36 +769,52 @@ export default function MusicproScreen() {
             >
               <Smartphone size={16} color="#ffffff" />
             </LinearGradient>
-            <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-              {tr('Ícone do aplicativo')}
-            </Text>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+                {tr('Ícone do aplicativo')}
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.mutedForeground }]}>
+                {tr('Personalize o ícone do Musicpostr na tela inicial do aparelho')}
+              </Text>
+            </View>
             {!isPro && <Lock size={14} color={colors.mutedForeground} />}
           </View>
 
-          <View style={styles.iconsRow}>
+          <View style={styles.iconsGrid}>
             {APP_ICON_OPTIONS.map((opt) => {
               const selected = (settings.appIconVariant || 'classic') === opt.key;
+              const isApplying = applyingIconKey === opt.key;
               return (
                 <TouchableOpacity
                   key={opt.key}
                   onPress={() => void handleSelectIcon(opt.key)}
+                  disabled={Boolean(applyingIconKey)}
                   activeOpacity={0.82}
                   style={[
                     styles.appIconOption,
                     {
                       borderColor: selected ? colors.primary : colors.border,
-                      backgroundColor: selected ? `${colors.primary}14` : colors.secondary,
+                      backgroundColor: selected ? `${colors.primary}16` : colors.secondary,
                     },
                   ]}
                 >
-                  <LinearGradient
-                    colors={opt.bg}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={styles.appIconPreview}
-                  >
-                    <Crown size={20} color={opt.iconColor} fill={opt.iconColor} />
-                  </LinearGradient>
+                  <View style={styles.appIconPreviewWrap}>
+                    <Image
+                      source={opt.source}
+                      style={styles.appIconPreview}
+                      contentFit="cover"
+                      cachePolicy="memory-disk"
+                    />
+                    {isApplying ? (
+                      <View style={styles.appIconOverlay}>
+                        <ActivityIndicator size="small" color="#ffffff" />
+                      </View>
+                    ) : selected ? (
+                      <View style={[styles.appIconCheckBadge, { backgroundColor: colors.primary }]}>
+                        <Check size={10} color="#ffffff" strokeWidth={3} />
+                      </View>
+                    ) : null}
+                  </View>
                   <Text
                     style={{
                       fontSize: 11,
@@ -954,12 +1007,15 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  iconsRow: {
+  iconsGrid: {
     flexDirection: 'row',
-    gap: 8,
+    flexWrap: 'wrap',
+    justifyContent: 'flex-start',
+    columnGap: '2%',
+    rowGap: 10,
   },
   appIconOption: {
-    flex: 1,
+    width: '23.5%',
     alignItems: 'center',
     gap: 6,
     paddingVertical: 10,
@@ -967,11 +1023,37 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     borderWidth: 1.5,
   },
+  appIconPreviewWrap: {
+    position: 'relative',
+    width: 50,
+    height: 50,
+  },
   appIconPreview: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
+    width: 50,
+    height: 50,
+    borderRadius: 13,
+  },
+  appIconOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: 13,
+    backgroundColor: 'rgba(0,0,0,0.45)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  appIconCheckBadge: {
+    position: 'absolute',
+    right: -4,
+    top: -4,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#ffffff',
   },
 });

@@ -13,7 +13,27 @@ export type AppLanguageOption = 'pt-BR' | 'en-US' | 'es-ES';
 export type DailyLimitOption = 'off' | '30m' | '1h' | '2h';
 export type AppAccentColorOption = 'purple' | 'emerald' | 'rose' | 'blue' | 'amber' | 'cyan';
 export type ActivityStatusOption = 'online' | 'away' | 'offline';
-export type AppIconVariantOption = 'classic' | 'gold' | 'neon' | 'minimal';
+export type AppIconVariantOption =
+  | 'classic'
+  | 'gold'
+  | 'neon'
+  | 'minimal'
+  | 'christmas'
+  | 'halloween'
+  | 'grammy'
+  | 'vma'
+  | 'retro'
+  | 'urban'
+  | 'space'
+  | 'billboard'
+  | 'ama'
+  | 'bet'
+  | 'mama'
+  | 'melon'
+  | 'pride'
+  | 'jukebox'
+  | 'cd'
+  | 'vinyl';
 
 export const FREE_SUPERFAN_LIMIT = 3;
 export const FREE_LISTS_LIMIT = 3;
