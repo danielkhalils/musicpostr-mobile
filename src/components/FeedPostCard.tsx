@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -602,7 +603,13 @@ export const FeedPostCard = React.memo(function FeedPostCard({
                   >
                     {item.friendUsername}{' '}
                   </Text>
-                  <Text style={{ fontStyle: 'italic' }}>
+                  <Text
+                    style={{
+                      fontFamily: Platform.OS === 'ios' ? 'System' : 'sans-serif',
+                      fontWeight: '400',
+                      fontStyle: 'italic',
+                    }}
+                  >
                     &ldquo;{displayText}&rdquo;
                   </Text>
                 </Text>
@@ -887,6 +894,8 @@ const styles = StyleSheet.create({
   },
   compactComment: {
     fontSize: 12,
+    fontFamily: Platform.OS === 'ios' ? 'System' : 'sans-serif',
+    fontWeight: '400',
     fontStyle: 'italic',
     lineHeight: 16,
     opacity: 0.9,

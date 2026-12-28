@@ -1027,7 +1027,7 @@ export default function AlbumCommunityScreen() {
             colors={
               isDark
                 ? ['rgba(9,9,11,0.22)', 'rgba(9,9,11,0.48)', 'rgba(9,9,11,0.68)']
-                : ['rgba(255,255,255,0.22)', 'rgba(255,255,255,0.42)', 'rgba(255,255,255,0.58)']
+                : ['rgba(255,255,255,0.48)', 'rgba(255,255,255,0.72)', 'rgba(255,255,255,0.88)']
             }
             locations={[0, 0.45, 1]}
             style={{

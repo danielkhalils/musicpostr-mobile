@@ -1192,7 +1192,7 @@ export default function AlbumDetailScreen() {
             colors={
               isDark
                 ? ['rgba(9,9,11,0.28)', 'rgba(9,9,11,0.48)', 'rgba(9,9,11,0.62)']
-                : ['rgba(255,255,255,0.12)', 'rgba(255,255,255,0.28)', 'rgba(255,255,255,0.44)']
+                : ['rgba(255,255,255,0.52)', 'rgba(255,255,255,0.78)', 'rgba(255,255,255,0.92)']
             }
             locations={[0, 0.45, 1]}
             style={{
@@ -1445,7 +1445,18 @@ export default function AlbumDetailScreen() {
                         });
                       }
                     }}
-                    style={[styles.musicpostrScoreSection, { width: scorePagerWidth }]}
+                    style={[
+                      styles.musicpostrScoreSection,
+                      {
+                        width: scorePagerWidth,
+                        backgroundColor: isDark
+                          ? 'rgba(255, 255, 255, 0.04)'
+                          : 'rgba(255, 255, 255, 0.72)',
+                        borderColor: isDark
+                          ? 'rgba(255, 255, 255, 0.12)'
+                          : 'rgba(15, 23, 42, 0.10)',
+                      },
+                    ]}
                   >
                     <View
                       style={[
@@ -4212,6 +4223,8 @@ const styles = StyleSheet.create({
   quoteBodyText: {
     flex: 1,
     fontSize: 13,
+    fontFamily: Platform.OS === 'ios' ? 'System' : 'sans-serif',
+    fontWeight: '400',
     fontStyle: 'italic',
     lineHeight: 19,
   },
