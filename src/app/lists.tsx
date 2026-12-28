@@ -12,7 +12,7 @@ import {
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { safeGoBack } from '@/utils/navigation';
 import { INFINITE_PAGE_SIZE, isNearScrollBottom } from '@/utils/pagination';
-import { Disc, ListMusic, Plus, Sparkles, X } from 'lucide-react-native';
+import { Disc, ListMusic, Plus, X } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useSettings } from '@/context/SettingsContext';

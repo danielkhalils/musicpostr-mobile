@@ -8,16 +8,17 @@ import * as Sharing from 'expo-sharing';
 import {
   ArrowRight,
   Check,
+  Disc3,
   Download,
   Heart,
   Share2,
   Smartphone,
-  Sparkles,
   Square,
   Star,
+  User,
   UserCheck,
 } from 'lucide-react-native';
-import { ComponentRef, useRef, useState } from 'react';
+import { ComponentRef, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -28,8 +29,21 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import Svg, { Circle } from 'react-native-svg';
+import Svg, {
+  Circle,
+  Defs,
+  Image as SvgImage,
+  LinearGradient as SvgLinearGradient,
+  Mask,
+  Rect,
+  Stop,
+} from 'react-native-svg';
 import { captureRef } from 'react-native-view-shot';
+import {
+  getCachedArtistImage,
+  resolveArtistImage,
+} from '@/services/artistImage.service';
+import { optimizeCoverUrl } from '@/services/coverArt.service';
 import { formatRating } from '../utils/rating';
 import { CoverImage } from './CoverImage';
 import { FavoriteTrackBadge } from './FavoriteTrackBadge';
@@ -169,12 +183,14 @@ function ScoreGaugeRing({
   size = 46,
   strokeWidth = 4.5,
   trackColor = 'rgba(17, 24, 39, 0.10)',
+  valueFontSize,
 }: {
   rating: number;
   color: string;
   size?: number;
   strokeWidth?: number;
   trackColor?: string;
+  valueFontSize?: number;
 }) {
   const clamped = Math.min(10, Math.max(0, rating));
   const radius = (size - strokeWidth) / 2;
@@ -222,7 +238,7 @@ function ScoreGaugeRing({
       >
         <Text
           style={{
-            fontSize: size >= 46 ? 12.5 : 11,
+            fontSize: valueFontSize ?? (size >= 46 ? 14 : 12),
             fontWeight: '900',
             color,
             letterSpacing: -0.4,
@@ -252,7 +268,38 @@ export function ShareableReviewCard({
   const [exportingAction, setExportingAction] = useState<ExportAction>(null);
   const [savedToGallery, setSavedToGallery] = useState(false);
   const [format, setFormat] = useState<ShareCardFormat>('story');
+  const [storyBackdropMode, setStoryBackdropMode] = useState<'artist' | 'album'>('artist');
   const [selectedThemeId, setSelectedThemeId] = useState<string>('blur');
+  const [artistPhotoUri, setArtistPhotoUri] = useState<string | null>(() => {
+    const cached = getCachedArtistImage(artistName);
+    return cached ? optimizeCoverUrl(cached, '1200') || cached : null;
+  });
+
+  useEffect(() => {
+    if (!artistName) return;
+    let alive = true;
+    resolveArtistImage(artistName)
+      .then((url) => {
+        if (alive && url) {
+          setArtistPhotoUri(optimizeCoverUrl(url, '1200') || url);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [artistName]);
+
+  const isStory = format === 'story';
+  const postBackdropUri = albumCover
+    ? optimizeCoverUrl(albumCover, '1200') || albumCover
+    : null;
+  const useAlbumBlurBackdrop = isStory && storyBackdropMode === 'album' && Boolean(postBackdropUri);
+  const storyBackdropUri =
+    storyBackdropMode === 'album'
+      ? postBackdropUri
+      : artistPhotoUri || postBackdropUri;
+  const activeBackdropUri = isStory ? storyBackdropUri : postBackdropUri;
 
   const cardTheme =
     CARD_THEMES.find((t) => t.id === selectedThemeId) || CARD_THEMES[0];
@@ -263,7 +310,6 @@ export function ShareableReviewCard({
   const isSuperfan = activityType === 'superfan';
   const isIdol = activityType === 'follow_idol' || isSuperfan;
   const scoreColor = getScoreColor(rating);
-  const isStory = format === 'story';
   const cleanComment = comment?.trim() || '';
   const cleanFavoriteTrack = favoriteTrack?.trim() || '';
   const isPaperTheme = cardTheme.id === 'paper';
@@ -426,249 +472,291 @@ export function ShareableReviewCard({
         </TouchableOpacity>
       </View>
 
-      {/* Seletor de Fundo: Cores Estáticas + Blur */}
-      <View style={styles.colorSwatchesRow}>
-        {CARD_THEMES.map((themeItem) => {
-          const isSelected = themeItem.id === cardTheme.id;
-          return (
-            <TouchableOpacity
-              key={themeItem.id}
-              onPress={() => setSelectedThemeId(themeItem.id)}
-              activeOpacity={0.85}
-              accessibilityLabel={`Fundo ${themeItem.label}`}
+      {/* Seletor de Fundo no Story: Foto do Artista vs Capa do Álbum (HD com blur suave) */}
+      {isStory && Boolean(postBackdropUri) && (
+        <View
+          style={[
+            styles.formatSwitchRow,
+            { backgroundColor: colors.secondary, borderColor: colors.border },
+          ]}
+        >
+          <TouchableOpacity
+            onPress={() => setStoryBackdropMode('artist')}
+            activeOpacity={0.85}
+            style={[
+              styles.formatSwitchBtn,
+              storyBackdropMode === 'artist' && { backgroundColor: colors.primary },
+            ]}
+          >
+            <User
+              size={13}
+              color={storyBackdropMode === 'artist' ? '#ffffff' : colors.mutedForeground}
+            />
+            <Text
               style={[
-                styles.colorSwatchRing,
+                styles.formatSwitchText,
                 {
-                  borderColor: isSelected ? colors.primary : 'transparent',
+                  color:
+                    storyBackdropMode === 'artist' ? '#ffffff' : colors.mutedForeground,
                 },
               ]}
             >
-              {themeItem.isBlur ? (
-                <View style={styles.blurSwatchDot}>
-                  {Boolean(albumCover) && (
-                    <Image
-                      source={{ uri: albumCover }}
-                      style={StyleSheet.absoluteFill}
-                      contentFit="cover"
-                      blurRadius={12}
-                    />
-                  )}
-                  <View style={styles.blurSwatchOverlay}>
-                    <Sparkles size={11} color="#ffffff" />
-                  </View>
-                </View>
-              ) : (
-                <View
-                  style={[
-                    styles.colorSwatchDot,
-                    {
-                      backgroundColor: themeItem.bg,
-                      borderColor:
-                        themeItem.id === 'paper'
-                          ? 'rgba(0,0,0,0.22)'
-                          : 'rgba(255,255,255,0.25)',
-                    },
-                  ]}
-                />
-              )}
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+              {tr('Foto do artista')}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setStoryBackdropMode('album')}
+            activeOpacity={0.85}
+            style={[
+              styles.formatSwitchBtn,
+              storyBackdropMode === 'album' && { backgroundColor: colors.primary },
+            ]}
+          >
+            <Disc3
+              size={13}
+              color={storyBackdropMode === 'album' ? '#ffffff' : colors.mutedForeground}
+            />
+            <Text
+              style={[
+                styles.formatSwitchText,
+                {
+                  color:
+                    storyBackdropMode === 'album' ? '#ffffff' : colors.mutedForeground,
+                },
+              ]}
+            >
+              {tr('Capa do álbum')}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* Wrapper de preview com recorte visual arredondado (fora da captura PNG) */}
-      <View style={styles.previewFrame}>
-        {/* Área capturada em PNG: cor estática ou blur completo */}
+      <View
+        style={[
+          styles.previewFrame,
+          isStory ? styles.previewFrameStoryScaled : styles.previewFramePostScaled,
+        ]}
+      >
+        {/* Renderiza o canvas nativamente em HD (360x640 no Story, 360x450 no Post -> @3x = 1080x1920 / 1080x1350 real sem upscale!)
+            e reduz apenas visualmente no preview com scale(0.6) */}
+        <View
+          style={isStory ? styles.storyPreviewScaleWrapper : styles.postPreviewScaleWrapper}
+        >
+        {/* Área capturada em PNG Full HD (1080x1920 no Story, 1080x1350 no Post) */}
         <View
           ref={cardRef}
           collapsable={false}
-          renderToHardwareTextureAndroid
           style={[
             styles.captureCanvas,
-            isStory ? styles.captureCanvasStory : styles.captureCanvasPost,
-            { backgroundColor: cardTheme.bg },
+            isStory ? styles.captureCanvasStoryHd : styles.captureCanvasPostHd,
+            { backgroundColor: '#0c0c10' },
           ]}
         >
-          {/* Fundo Blur (quando selecionado) */}
-          {cardTheme.isBlur && Boolean(albumCover) && (
-            <>
-              <Image
-                source={{ uri: albumCover }}
-                style={[StyleSheet.absoluteFill, { transform: [{ scale: 1.12 }] }]}
-                contentFit="cover"
-                blurRadius={10}
-              />
-              <View
-                style={[
-                  StyleSheet.absoluteFill,
-                  { backgroundColor: 'rgba(8, 8, 14, 0.24)' },
-                ]}
-              />
-            </>
-          )}
-
-          <View
-            style={[
-              styles.canvasInner,
-              isStory ? styles.canvasInnerStory : styles.canvasInnerPost,
-            ]}
-          >
-            {/* 1. Topo: Selo de destaque do app (sempre legível em qualquer fundo) */}
-            <View style={styles.topBrandWrap}>
-              <View style={styles.topBrandPill}>
+          {/* ===== LAYOUT EDITORIAL (Story 9:16 com foto HD do artista ou capa HD com blur | Publicação 4:5 com capa HD do álbum) ===== */}
+          <>
+            {useAlbumBlurBackdrop ? (
+              /* Estilo tela do álbum: fundo ambiente com blur + capa HD no topo com máscara SVG alpha-fade (zero linha) */
+              <>
                 <Image
-                  source={MUSICPOSTR_LOGO}
-                  style={styles.watermarkLogo}
-                  contentFit="contain"
+                  source={{ uri: postBackdropUri! }}
+                  style={[StyleSheet.absoluteFill, { transform: [{ scale: 1.2 }] }]}
+                  contentFit="cover"
+                  blurRadius={45}
+                  cachePolicy="memory-disk"
+                  priority="high"
                 />
-                <Text style={styles.brand}>MUSICPOSTR</Text>
-              </View>
-            </View>
-
-            {/* 2. Centro: Card Flutuante Estilo Sticker */}
-            <View style={styles.stickerOuterWrap}>
-              <View
-                style={[
-                  styles.stickerCard,
-                  {
-                    backgroundColor: stickerBg,
-                    borderColor: stickerBorder,
-                  },
-                ]}
-              >
-                {/* Cabeçalho do Sticker: Avatar com anel + @usuário */}
-                <View style={styles.stickerHeaderRow}>
-                  <View style={styles.stickerUserRow}>
-                    <LinearGradient
-                      colors={['#833ab4', '#fd1d1d', '#fcb045']}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 1 }}
-                      style={styles.stickerAvatarRing}
+                <View
+                  style={[
+                    StyleSheet.absoluteFill,
+                    { backgroundColor: 'rgba(10, 10, 14, 0.34)' },
+                  ]}
+                />
+                <Svg
+                  width={360}
+                  height={420}
+                  viewBox="0 0 360 420"
+                  style={styles.storyAlbumHeroCover}
+                >
+                  <Defs>
+                    <SvgLinearGradient
+                      id="storyAlbumAlphaGrad"
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
                     >
-                      <View style={styles.stickerAvatarInner}>
-                        <CoverImage
-                          uri={userAvatar}
-                          style={styles.stickerAvatar}
-                          fallbackType="artist"
-                          quality="high"
-                        />
-                      </View>
-                    </LinearGradient>
-                    <View style={styles.stickerHandleRow}>
-                      <Text style={styles.stickerUsername} numberOfLines={1}>
-                        @{username}
-                      </Text>
-                      <Text style={styles.stickerTimeLabel}>{tr('agora')}</Text>
-                    </View>
-                  </View>
+                      <Stop offset="0" stopColor="#ffffff" stopOpacity="1" />
+                      <Stop offset="0.56" stopColor="#ffffff" stopOpacity="1" />
+                      <Stop offset="0.76" stopColor="#ffffff" stopOpacity="0.48" />
+                      <Stop offset="0.90" stopColor="#ffffff" stopOpacity="0.12" />
+                      <Stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+                    </SvgLinearGradient>
+                    <Mask id="storyAlbumAlphaMask">
+                      <Rect
+                        x="0"
+                        y="0"
+                        width="360"
+                        height="420"
+                        fill="url(#storyAlbumAlphaGrad)"
+                      />
+                    </Mask>
+                  </Defs>
+                  <SvgImage
+                    href={{ uri: postBackdropUri! }}
+                    x="0"
+                    y="0"
+                    width="360"
+                    height="420"
+                    preserveAspectRatio="xMidYMin slice"
+                    mask="url(#storyAlbumAlphaMask)"
+                  />
+                </Svg>
+                <LinearGradient
+                  colors={[
+                    'rgba(0, 0, 0, 0.22)',
+                    'rgba(0, 0, 0, 0.0)',
+                    'rgba(0, 0, 0, 0.08)',
+                    'rgba(0, 0, 0, 0.45)',
+                  ]}
+                  locations={[0, 0.16, 0.58, 1]}
+                  style={StyleSheet.absoluteFill}
+                />
+              </>
+            ) : (
+              <>
+                {Boolean(activeBackdropUri) && (
+                  <Image
+                    source={{ uri: activeBackdropUri! }}
+                    style={StyleSheet.absoluteFill}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    priority="high"
+                    allowDownscaling={false}
+                  />
+                )}
+
+                {/* Gradiente sutil apenas na parte inferior para contraste sem borrar a foto */}
+                <LinearGradient
+                  colors={[
+                    'rgba(0,0,0,0.24)',
+                    'rgba(0,0,0,0.0)',
+                    'rgba(0,0,0,0.12)',
+                    'rgba(0,0,0,0.72)',
+                  ]}
+                  locations={[0, 0.22, 0.52, 1]}
+                  style={StyleSheet.absoluteFill}
+                />
+              </>
+            )}
+
+            <View
+              style={[
+                styles.storyEditorialWrap,
+                !isStory && styles.postEditorialWrap,
+              ]}
+            >
+              {/* Topo: selo discreto do Musicpostr */}
+              <View style={styles.topBrandWrap}>
+                <View style={styles.topBrandPill}>
+                  <Image
+                    source={MUSICPOSTR_LOGO}
+                    style={styles.watermarkLogo}
+                    contentFit="contain"
+                  />
+                  <Text style={styles.brand}>MUSICPOSTR</Text>
                 </View>
+              </View>
 
-                {/* Linha Principal: Capa + Título/Artista/Faixa + Anel de Nota */}
-                <View style={styles.stickerMainRow}>
-                  <View
-                    style={[
-                      styles.stickerCoverWrap,
-                      isIdol && styles.coverIdolWrap,
-                    ]}
-                  >
-                    <CoverImage
-                      uri={albumCover}
-                      artistName={isIdol ? albumTitle : undefined}
-                      albumTitle={!isIdol ? albumTitle : undefined}
-                      albumArtist={!isIdol ? artistName : undefined}
-                      style={styles.coverFull}
-                      fallbackType={isIdol ? 'artist' : 'album'}
-                      quality="high"
-                    />
-                  </View>
-
-                  <View style={styles.stickerInfoCol}>
-                    <Text style={styles.stickerTitle}>
+              {/* Card inferior estilo editorial */}
+              <View style={styles.storyGlassCard}>
+                {/* Cabeçalho do card: Título + Artista à esquerda, Círculo com a nota à direita */}
+                <View style={styles.storyCardHeader}>
+                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <Text style={styles.storyCardTitle} numberOfLines={2}>
                       {albumTitle}
                     </Text>
-                    <Text style={styles.stickerSubtitle}>
-                      {isIdol ? 'Artista' : `${artistName} · Álbum`}
+                    <Text style={styles.storyCardArtist} numberOfLines={1}>
+                      {artistName}
                     </Text>
-
-                    {Boolean(cleanFavoriteTrack) && !isIdol && (
-                      <FavoriteTrackBadge
-                        trackName={cleanFavoriteTrack}
-                        size="xs"
-                        backgroundColor="rgba(124, 58, 237, 0.10)"
-                        borderColor="rgba(124, 58, 237, 0.24)"
-                        iconColor="#7c3aed"
-                        heartColor="#f43f5e"
-                        textColor="#111827"
-                        style={styles.stickerFavTrack}
-                      />
-                    )}
                   </View>
 
                   {isReview ? (
                     <ScoreGaugeRing
                       rating={rating}
                       color={scoreColor}
-                      size={30}
-                      strokeWidth={3.2}
+                      size={44}
+                      strokeWidth={3.8}
+                      valueFontSize={16}
+                      trackColor="rgba(255, 255, 255, 0.18)"
                     />
                   ) : isFavorite ? (
-                    <View
-                      style={[
-                        styles.stickerActivityCircle,
-                        {
-                          borderColor: '#f43f5e',
-                          backgroundColor: 'rgba(244, 63, 94, 0.10)',
-                        },
-                      ]}
-                    >
+                    <View style={styles.storyBadgeCircle}>
                       <Heart size={18} color="#f43f5e" fill="#f43f5e" />
                     </View>
                   ) : isSuperfan ? (
-                    <View
-                      style={[
-                        styles.stickerActivityCircle,
-                        {
-                          borderColor: '#f59e0b',
-                          backgroundColor: 'rgba(245, 158, 11, 0.12)',
-                        },
-                      ]}
-                    >
+                    <View style={styles.storyBadgeCircle}>
                       <Star size={18} color="#f59e0b" fill="#f59e0b" />
                     </View>
-                  ) : isIdol ? (
-                    <View
-                      style={[
-                        styles.stickerActivityCircle,
-                        {
-                          borderColor: '#a855f7',
-                          backgroundColor: 'rgba(168, 85, 247, 0.12)',
-                        },
-                      ]}
-                    >
+                  ) : (
+                    <View style={styles.storyBadgeCircle}>
                       <UserCheck size={18} color="#a855f7" />
                     </View>
-                  ) : null}
+                  )}
                 </View>
 
-                {/* Comentário do Usuário em itálico com aspas */}
+                {/* Review escrita pelo usuário em formato de citação (aspas + itálico real) */}
                 {Boolean(cleanComment) && (
                   <Text
-                    style={styles.stickerCommentText}
-                    numberOfLines={isStory ? 4 : 3}
+                    style={styles.storyCardReview}
+                    numberOfLines={isStory ? 5 : 4}
                   >
-                    &ldquo;{cleanComment}&rdquo;
+                    {`“${cleanComment}”`}
                   </Text>
                 )}
+
+                {/* Música favorita em destaque (se informada) */}
+                {Boolean(cleanFavoriteTrack) && (
+                  <View style={styles.storyFavTrackWrap}>
+                    <FavoriteTrackBadge
+                      trackName={cleanFavoriteTrack}
+                      size="sm"
+                      backgroundColor="rgba(244, 63, 94, 0.20)"
+                      borderColor="rgba(251, 113, 133, 0.55)"
+                      iconColor="#fda4af"
+                      heartColor="#fb7185"
+                      textColor="#ffffff"
+                    />
+                  </View>
+                )}
+
+                {/* Rodapé interno: capa do álbum + autor da review */}
+                <View style={styles.storyCardFooter}>
+                  {Boolean(albumCover) && (
+                    <CoverImage
+                      uri={albumCover}
+                      style={styles.storyMiniAlbumCover}
+                      fallbackType="album"
+                      quality="medium"
+                    />
+                  )}
+                  <View style={styles.storyAuthorRow}>
+                    <CoverImage
+                      uri={userAvatar}
+                      style={styles.storyMiniAvatar}
+                      fallbackType="artist"
+                      quality="thumb"
+                    />
+                    <Text style={styles.storyAuthorHandle} numberOfLines={1}>
+                      @{username}
+                    </Text>
+                  </View>
+                </View>
               </View>
             </View>
-
-            {/* 3. Rodapé: domínio do app */}
-            <View style={styles.footerRow}>
-              <Text style={[styles.footerTag, { color: cardTheme.muted }]}>
-                musicpostr.app
-              </Text>
-            </View>
-          </View>
+          </>
+        </View>
         </View>
       </View>
 
@@ -1130,5 +1218,135 @@ const styles = StyleSheet.create({
   secondaryShareSubtitle: {
     fontSize: 11,
     marginTop: 1,
+  },
+  // ===== Layout Editorial Story 9:16 (360x640) e Publicação 4:5 (360x450) -> @3x cristalino =====
+  previewFrameStoryScaled: {
+    width: 216,
+    height: 384,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewFramePostScaled: {
+    width: 216,
+    height: 270,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  storyPreviewScaleWrapper: {
+    width: 360,
+    height: 640,
+    transform: [{ scale: 0.6 }],
+  },
+  postPreviewScaleWrapper: {
+    width: 360,
+    height: 450,
+    transform: [{ scale: 0.6 }],
+  },
+  captureCanvasStoryHd: {
+    width: 360,
+    height: 640,
+  },
+  captureCanvasPostHd: {
+    width: 360,
+    height: 450,
+  },
+  storyAlbumHeroCover: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: 360,
+    height: 420,
+  },
+  storyEditorialWrap: {
+    flex: 1,
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingTop: 32,
+    paddingBottom: 28,
+  },
+  postEditorialWrap: {
+    paddingHorizontal: 18,
+    paddingTop: 20,
+    paddingBottom: 20,
+  },
+  storyGlassCard: {
+    backgroundColor: 'rgba(18, 16, 15, 0.78)',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    padding: 14,
+    gap: 8,
+  },
+  storyCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  storyCardTitle: {
+    fontSize: 17,
+    fontWeight: '900',
+    color: '#ffffff',
+    letterSpacing: -0.3,
+    lineHeight: 20,
+  },
+  storyCardArtist: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: 'rgba(255, 255, 255, 0.76)',
+  },
+  storyBadgeCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.22)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  storyCardReview: {
+    fontSize: 12.5,
+    lineHeight: 17.5,
+    color: 'rgba(255, 255, 255, 0.92)',
+    fontFamily: Platform.OS === 'ios' ? 'System' : 'sans-serif',
+    fontWeight: '400',
+    fontStyle: 'italic',
+  },
+  storyFavTrackWrap: {
+    alignSelf: 'flex-start',
+  },
+  storyCardFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(255, 255, 255, 0.14)',
+    gap: 10,
+  },
+  storyMiniAlbumCover: {
+    width: 30,
+    height: 30,
+    borderRadius: 6,
+  },
+  storyAuthorRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 6,
+    minWidth: 0,
+  },
+  storyMiniAvatar: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+  },
+  storyAuthorHandle: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: 'rgba(255, 255, 255, 0.85)',
+    flexShrink: 1,
   },
 });

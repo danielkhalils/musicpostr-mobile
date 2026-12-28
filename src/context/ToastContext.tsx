@@ -13,6 +13,7 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -63,8 +64,21 @@ export function useToast(): ToastContextValue {
   return useContext(ToastContext);
 }
 
+function compactToastText(text: string | undefined, maxChars: number): string {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean || clean.length <= maxChars) return clean;
+  const sliced = clean.slice(0, maxChars).trim();
+  const lastSpace = sliced.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(maxChars * 0.55) ? sliced.slice(0, lastSpace) : sliced;
+  return `${cut.replace(/[.,;:!?-]+$/, '')}…`;
+}
+
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
+  const isCompactScreen = screenWidth < 380;
+  const maxToastWidth = Math.max(240, Math.min(screenWidth - 24, 380));
+  const minToastWidth = Math.min(196, maxToastWidth);
   const [toast, setToast] = useState<DynamicToastPayload | null>(null);
   const [visible, setVisible] = useState(false);
 
@@ -207,6 +221,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             style={[
               styles.islandContainer,
               {
+                maxWidth: maxToastWidth,
+                minWidth: minToastWidth,
+                borderRadius: toast.subtitle ? 22 : 999,
                 transform: [{ translateY }, { scale }],
                 opacity,
                 borderColor: isPremium
@@ -288,25 +305,31 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 <Text
                   style={[
                     styles.titleText,
+                    isCompactScreen && { fontSize: 12.5 },
                     isPremium && { color: '#fde68a' },
                     isFavorite && { color: '#fecdd3' },
                     isRating && { color: accentColor },
                   ]}
                   numberOfLines={1}
+                  ellipsizeMode="tail"
+                  maxFontSizeMultiplier={1.15}
                 >
-                  {toast.title}
+                  {compactToastText(toast.title, isCompactScreen ? 34 : 44)}
                 </Text>
                 {Boolean(toast.subtitle) && (
                   <Text
                     style={[
                       styles.subtitleText,
+                      isCompactScreen && { fontSize: 11, lineHeight: 14 },
                       isPremium && { color: '#fbbf24' },
                       isFavorite && { color: '#fb7185' },
                       isRating && { color: '#e4e4e7' },
                     ]}
-                    numberOfLines={2}
+                    numberOfLines={isCompactScreen ? 1 : 2}
+                    ellipsizeMode="tail"
+                    maxFontSizeMultiplier={1.15}
                   >
-                    {toast.subtitle}
+                    {compactToastText(toast.subtitle, isCompactScreen ? 46 : 72)}
                   </Text>
                 )}
               </View>
@@ -321,15 +344,13 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 const styles = StyleSheet.create({
   overlay: {
     position: 'absolute',
-    left: 16,
-    right: 16,
+    left: 12,
+    right: 12,
     alignItems: 'center',
     zIndex: 9999,
     elevation: 9999,
   },
   islandContainer: {
-    maxWidth: 380,
-    minWidth: 210,
     backgroundColor: '#111114',
     borderRadius: 999,
     borderWidth: 1,
@@ -342,10 +363,10 @@ const styles = StyleSheet.create({
   islandInner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingVertical: 10,
+    gap: 9,
+    paddingVertical: 9,
     paddingLeft: 10,
-    paddingRight: 16,
+    paddingRight: 14,
   },
   iconCircle: {
     width: 30,
@@ -381,6 +402,7 @@ const styles = StyleSheet.create({
   },
   textCol: {
     flexShrink: 1,
+    minWidth: 0,
     gap: 1,
   },
   titleText: {

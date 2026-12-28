@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -70,11 +70,53 @@ type SearchCategory =
   | 'genre'
   | 'label';
 
+interface CachedInitialCatalog {
+  artists: CatalogArtist[];
+  releases: CatalogAlbum[];
+  tracks: CatalogTrack[];
+  genres: GenreRecord[];
+  labels: RecordLabelRecord[];
+  cachedAt: number;
+}
+
+interface CachedSearchResult {
+  artists: CatalogArtist[];
+  releases: CatalogAlbum[];
+  tracks: CatalogTrack[];
+  cachedAt: number;
+}
+
+const INITIAL_CATALOG_TTL_MS = 5 * 60 * 1000;
+const SEARCH_CACHE_TTL_MS = 3 * 60 * 1000;
+let cachedInitialCatalog: CachedInitialCatalog | null = null;
+const searchResultsCache = new Map<string, CachedSearchResult>();
+
+const normSimple = (v: string) =>
+  String(v || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+
+const normKey = (val: string) => {
+  const stripped = String(val || '')
+    .replace(/\s*\([^)]*(?:deluxe|remaster|edition|version|explicit|clean|bonus)[^)]*\)/gi, '')
+    .trim();
+  return safeSemanticKey(stripped || val);
+};
+
 export default function GlobalSearchScreen() {
   const { colors } = useAppTheme();
   const { t, tr } = useSettings();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
+
+  const [hasValidInitialCache] = useState(() =>
+    Boolean(
+      cachedInitialCatalog &&
+        Date.now() - cachedInitialCatalog.cachedAt < INITIAL_CATALOG_TTL_MS
+    )
+  );
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<SearchCategory>('all');
@@ -82,21 +124,37 @@ export default function GlobalSearchScreen() {
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
-  const [initialArtists, setInitialArtists] = useState<CatalogArtist[]>([]);
-  const [initialReleases, setInitialReleases] = useState<CatalogAlbum[]>([]);
-  const [initialTracks, setInitialTracks] = useState<CatalogTrack[]>([]);
-  const [musicGenres, setMusicGenres] = useState<GenreRecord[]>([]);
-  const [recordLabels, setRecordLabels] = useState<RecordLabelRecord[]>([]);
+  const [initialArtists, setInitialArtists] = useState<CatalogArtist[]>(
+    () => (hasValidInitialCache ? cachedInitialCatalog!.artists : [])
+  );
+  const [initialReleases, setInitialReleases] = useState<CatalogAlbum[]>(
+    () => (hasValidInitialCache ? cachedInitialCatalog!.releases : [])
+  );
+  const [initialTracks, setInitialTracks] = useState<CatalogTrack[]>(
+    () => (hasValidInitialCache ? cachedInitialCatalog!.tracks : [])
+  );
+  const [musicGenres, setMusicGenres] = useState<GenreRecord[]>(
+    () => (hasValidInitialCache ? cachedInitialCatalog!.genres : [])
+  );
+  const [recordLabels, setRecordLabels] = useState<RecordLabelRecord[]>(
+    () => (hasValidInitialCache ? cachedInitialCatalog!.labels : [])
+  );
 
-  const [artists, setArtists] = useState<CatalogArtist[]>([]);
-  const [releases, setReleases] = useState<CatalogAlbum[]>([]);
-  const [tracks, setTracks] = useState<CatalogTrack[]>([]);
+  const [artists, setArtists] = useState<CatalogArtist[]>(
+    () => (hasValidInitialCache ? cachedInitialCatalog!.artists : [])
+  );
+  const [releases, setReleases] = useState<CatalogAlbum[]>(
+    () => (hasValidInitialCache ? cachedInitialCatalog!.releases : [])
+  );
+  const [tracks, setTracks] = useState<CatalogTrack[]>(
+    () => (hasValidInitialCache ? cachedInitialCatalog!.tracks : [])
+  );
   const [matchedUsers, setMatchedUsers] = useState<UserSearchResult[]>([]);
   const [visibleUsersCount, setVisibleUsersCount] = useState<number>(10);
 
   const [followedIds, setFollowedIds] = useState<string[]>([]);
   const [refreshing, setRefreshing] = useState(false);
-  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [isInitialLoading, setIsInitialLoading] = useState(!hasValidInitialCache);
   const artistsScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const handleTabBarScroll = useTabBarScroll();
 
@@ -107,22 +165,24 @@ export default function GlobalSearchScreen() {
   }, []);
 
   useEffect(() => {
+    if (
+      cachedInitialCatalog &&
+      Date.now() - cachedInitialCatalog.cachedAt < INITIAL_CATALOG_TTL_MS
+    ) {
+      setIsInitialLoading(false);
+      return;
+    }
+
     let active = true;
     const loadCatalog = async () => {
       const [dbArtists, dbAlbums, dbTracks, dbGenres, dbLabels] = await Promise.all([
-        getFeaturedArtistsFromSupabase(15),
-        getPopularAlbumsFromSupabase(24),
-        getTopTracksFromSupabase(15),
+        getFeaturedArtistsFromSupabase(10),
+        getPopularAlbumsFromSupabase(12),
+        getTopTracksFromSupabase(10),
         getGenresFromSupabase(),
         getRecordLabelsFromSupabase(),
       ]);
       if (!active) return;
-      const normSimple = (v: string) =>
-        String(v || '')
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, '');
 
       const seenArt = new Set<string>();
       const uniqueInitArtists = dbArtists.filter((a) => {
@@ -145,6 +205,15 @@ export default function GlobalSearchScreen() {
         seenTr.add(k);
         return true;
       });
+
+      cachedInitialCatalog = {
+        artists: uniqueInitArtists,
+        releases: uniqueInitAlbums,
+        tracks: uniqueInitTracks,
+        genres: dbGenres,
+        labels: dbLabels,
+        cachedAt: Date.now(),
+      };
 
       setInitialArtists(uniqueInitArtists);
       setInitialReleases(uniqueInitAlbums);
@@ -247,7 +316,7 @@ export default function GlobalSearchScreen() {
       };
     }
 
-    if (!trimmed) {
+    if (!trimmed || trimmed.length < 2) {
       setArtists(initialArtists);
       setReleases(initialReleases);
       setTracks(initialTracks);
@@ -256,7 +325,61 @@ export default function GlobalSearchScreen() {
       return;
     }
 
+    const cacheKey = `${activeCategory}::${trimmed.toLowerCase()}`;
+    const cachedHit = searchResultsCache.get(cacheKey);
+    if (cachedHit && Date.now() - cachedHit.cachedAt < SEARCH_CACHE_TTL_MS) {
+      setArtists(cachedHit.artists);
+      setReleases(cachedHit.releases);
+      setTracks(cachedHit.tracks);
+      setIsLoading(false);
+      return;
+    }
+
     setIsLoading(true);
+
+    const mergeArtists = (primary: CatalogArtist[], secondary: CatalogArtist[]) => {
+      const byName = new Map<string, CatalogArtist>();
+      const ids = new Set<string>();
+      const push = (a: CatalogArtist) => {
+        const nameKey = normKey(a.name);
+        if (!nameKey || ids.has(a.id) || byName.has(nameKey)) return;
+        ids.add(a.id);
+        byName.set(nameKey, a);
+      };
+      primary.forEach(push);
+      secondary
+        .filter((a) => Boolean(a.name && (a.nbFans > 0 || a.imageUrl || a.genre !== 'Artista')))
+        .forEach(push);
+      return Array.from(byName.values());
+    };
+
+    const mergeReleases = (primary: CatalogAlbum[], secondary: CatalogAlbum[]) => {
+      const byKey = new Map<string, CatalogAlbum>();
+      const ids = new Set<string>();
+      const push = (r: CatalogAlbum) => {
+        const rKey = `${normKey(r.title)}::${normKey(r.artist?.name || '')}`;
+        if (!r.title || ids.has(r.id) || (rKey !== '::' && byKey.has(rKey))) return;
+        ids.add(r.id);
+        byKey.set(rKey, r);
+      };
+      primary.forEach(push);
+      secondary.forEach(push);
+      return Array.from(byKey.values());
+    };
+
+    const mergeTracks = (primary: CatalogTrack[], secondary: CatalogTrack[]) => {
+      const byKey = new Map<string, CatalogTrack>();
+      const ids = new Set<string>();
+      const push = (trItem: CatalogTrack) => {
+        const tKey = `${normKey(trItem.title)}::${normKey(trItem.artist?.name || '')}`;
+        if (!trItem.title || ids.has(trItem.id) || (tKey !== '::' && byKey.has(tKey))) return;
+        ids.add(trItem.id);
+        byKey.set(tKey, trItem);
+      };
+      primary.forEach(push);
+      secondary.forEach(push);
+      return Array.from(byKey.values());
+    };
 
     const timer = setTimeout(async () => {
       try {
@@ -273,73 +396,68 @@ export default function GlobalSearchScreen() {
         const shouldSearchTracks =
           activeCategory === 'all' || activeCategory === 'track';
 
-        const [dbLocal, artistRes, albumRes, trackRes] = await Promise.all([
-          searchCatalogInSupabase(trimmed),
+        // Fase 1 (rápida ~150ms): busca local no Supabase e já exibe resultados na tela imediatamente
+        const dbLocal = await searchCatalogInSupabase(trimmed).catch(() => ({
+          artists: [] as CatalogArtist[],
+          albums: [] as CatalogAlbum[],
+          tracks: [] as CatalogTrack[],
+        }));
+        if (!isMounted) return;
+
+        let currentArtists = mergeArtists([], dbLocal.artists);
+        let currentReleases = mergeReleases(dbLocal.albums, []);
+        let currentTracks = mergeTracks(dbLocal.tracks, []);
+
+        if (
+          currentArtists.length > 0 ||
+          currentReleases.length > 0 ||
+          currentTracks.length > 0
+        ) {
+          setArtists(currentArtists);
+          setReleases(currentReleases);
+          setTracks(currentTracks);
+          setIsLoading(false);
+        }
+
+        // Fase 2 (complemento externo com limites enxutos): enriquece sem travar a tela
+        const [artistRes, albumRes, trackRes] = await Promise.all([
           shouldSearchArtists
-            ? searchArtistsInMusicBrainz(trimmed, 14, 0)
+            ? searchArtistsInMusicBrainz(trimmed, 8, 0).catch(() => ({
+                artists: [] as CatalogArtist[],
+                total: 0,
+              }))
             : Promise.resolve({ artists: [] as CatalogArtist[], total: 0 }),
           shouldSearchReleases
-            ? searchAlbumsInMusicBrainz(trimmed, 18, 0)
+            ? searchAlbumsInMusicBrainz(trimmed, 10, 0).catch(() => ({
+                albums: [] as CatalogAlbum[],
+                total: 0,
+              }))
             : Promise.resolve({ albums: [] as CatalogAlbum[], total: 0 }),
           shouldSearchTracks
-            ? searchTracksInMusicBrainz(trimmed, 10)
+            ? searchTracksInMusicBrainz(trimmed, 6).catch(() => [] as CatalogTrack[])
             : Promise.resolve([] as CatalogTrack[]),
         ]);
 
         if (!isMounted) return;
 
-        const normKey = (val: string) => {
-          const stripped = String(val || '')
-            .replace(/\s*\([^)]*(?:deluxe|remaster|edition|version|explicit|clean|bonus)[^)]*\)/gi, '')
-            .trim();
-          return safeSemanticKey(stripped || val);
-        };
+        currentArtists = mergeArtists(artistRes.artists, dbLocal.artists);
+        currentReleases = mergeReleases(dbLocal.albums, albumRes.albums);
+        currentTracks = mergeTracks(dbLocal.tracks, trackRes);
 
-        // Mesclar artistas oficiais sem duplicatas (por ID e por nome normalizado)
-        // Prioriza resultados validados com obras publicadas (`artistRes.artists`)
-        const artistByName = new Map<string, CatalogArtist>();
-        const artistIds = new Set<string>();
-        const pushArtist = (a: CatalogArtist) => {
-          const nameKey = normKey(a.name);
-          if (!nameKey || artistIds.has(a.id) || artistByName.has(nameKey)) return;
-          artistIds.add(a.id);
-          artistByName.set(nameKey, a);
-        };
-        artistRes.artists.forEach(pushArtist);
-        dbLocal.artists
-          .filter((a) => Boolean(a.name && (a.nbFans > 0 || a.imageUrl || a.genre !== 'Artista')))
-          .forEach(pushArtist);
-        setArtists(Array.from(artistByName.values()));
+        setArtists(currentArtists);
+        setReleases(currentReleases);
+        setTracks(currentTracks);
 
-        // Mesclar álbuns / EPs sem duplicatas (por ID e por título+artista normalizado)
-        const releaseByKey = new Map<string, CatalogAlbum>();
-        const releaseIds = new Set<string>();
-        const pushRelease = (r: CatalogAlbum) => {
-          const rKey = `${normKey(r.title)}::${normKey(r.artist?.name || '')}`;
-          if (!r.title || releaseIds.has(r.id) || (rKey !== '::' && releaseByKey.has(rKey))) {
-            return;
-          }
-          releaseIds.add(r.id);
-          releaseByKey.set(rKey, r);
-        };
-        dbLocal.albums.forEach(pushRelease);
-        albumRes.albums.forEach(pushRelease);
-        setReleases(Array.from(releaseByKey.values()));
-
-        // Mesclar músicas sem duplicatas (por ID e por título+artista normalizado)
-        const trackByKey = new Map<string, CatalogTrack>();
-        const trackIds = new Set<string>();
-        const pushTrack = (trItem: CatalogTrack) => {
-          const tKey = `${normKey(trItem.title)}::${normKey(trItem.artist?.name || '')}`;
-          if (!trItem.title || trackIds.has(trItem.id) || (tKey !== '::' && trackByKey.has(tKey))) {
-            return;
-          }
-          trackIds.add(trItem.id);
-          trackByKey.set(tKey, trItem);
-        };
-        dbLocal.tracks.forEach(pushTrack);
-        trackRes.forEach(pushTrack);
-        setTracks(Array.from(trackByKey.values()));
+        if (searchResultsCache.size > 40) {
+          const oldestKey = searchResultsCache.keys().next().value;
+          if (oldestKey) searchResultsCache.delete(oldestKey);
+        }
+        searchResultsCache.set(cacheKey, {
+          artists: currentArtists,
+          releases: currentReleases,
+          tracks: currentTracks,
+          cachedAt: Date.now(),
+        });
       } catch {
         // ignore network errors
       } finally {
@@ -347,7 +465,7 @@ export default function GlobalSearchScreen() {
           setIsLoading(false);
         }
       }
-    }, 260);
+    }, 300);
 
     return () => {
       isMounted = false;
@@ -355,8 +473,14 @@ export default function GlobalSearchScreen() {
     };
   }, [searchQuery, activeCategory, initialArtists, initialReleases, initialTracks]);
 
-  const filteredAlbums = releases.filter((r) => r.record_type === 'album');
-  const filteredEps = releases.filter((r) => r.record_type === 'ep');
+  const filteredAlbums = useMemo(
+    () => releases.filter((r) => r.record_type === 'album'),
+    [releases]
+  );
+  const filteredEps = useMemo(
+    () => releases.filter((r) => r.record_type === 'ep'),
+    [releases]
+  );
 
   const isAtUserSearch = searchQuery.trim().startsWith('@');
   const showUsers =

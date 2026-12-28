@@ -1205,9 +1205,9 @@ export default function ArtistDetailScreen() {
                     ]
                   : [
                       'transparent',
-                      'rgba(255, 255, 255, 0.08)',
-                      'rgba(255, 255, 255, 0.38)',
-                      'rgba(255, 255, 255, 0.78)',
+                      'rgba(255, 255, 255, 0.18)',
+                      'rgba(255, 255, 255, 0.68)',
+                      'rgba(255, 255, 255, 0.92)',
                       colors.background,
                     ]
               }

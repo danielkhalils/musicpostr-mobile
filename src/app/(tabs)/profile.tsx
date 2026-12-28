@@ -2565,6 +2565,8 @@ const styles = StyleSheet.create({
   },
   activityComment: {
     fontSize: 11.5,
+    fontFamily: Platform.OS === 'ios' ? 'System' : 'sans-serif',
+    fontWeight: '400',
     fontStyle: 'italic',
     marginTop: 2,
     opacity: 0.9,
