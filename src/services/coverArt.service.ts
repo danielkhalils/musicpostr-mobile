@@ -4,7 +4,7 @@ import { onStorageHydrated, Storage } from './storage';
 const MB_RELEASE_SEARCH = 'https://musicbrainz.org/ws/2/release';
 const CAA_RELEASE_BASE = 'https://coverartarchive.org/release';
 const CAA_RELEASE_GROUP_BASE = 'https://coverartarchive.org/release-group';
-const CACHE_PREFIX = 'musicpostr_coverart_v2_';
+const CACHE_PREFIX = 'musicpostr_coverart_v3_';
 const RESOLVED_ALBUM_COVER_KEY = 'musicpostr_resolved_album_covers_v1';
 const MISSING_COVERS_KEY = 'musicpostr_missing_covers_v2';
 const CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 dias
@@ -405,6 +405,15 @@ async function fetchCaaJson(url: string): Promise<any | null> {
   }
 }
 
+function ensureHttps(url?: string | null): string | null {
+  if (!url) return null;
+  return String(url).replace(/^http:\/\//i, 'https://');
+}
+
+function isUuid(value?: string | null): boolean {
+  return Boolean(value && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.trim()));
+}
+
 function parseCaaImages(
   data: any,
   mbid: string,
@@ -415,35 +424,47 @@ function parseCaaImages(
   }
 
   const frontImg = data.images.find((img: any) => img.front) || data.images[0];
-  const backImg = data.images.find((img: any) => img.back);
+  const backImg =
+    data.images.find((img: any) => img.back) ||
+    data.images.find(
+      (img: any) =>
+        Array.isArray(img.types) &&
+        img.types.some((t: any) => String(t).toLowerCase() === 'back')
+    );
 
   if (!frontImg) return null;
 
   const frontUrl =
-    frontImg.thumbnails?.['500'] ||
-    frontImg.thumbnails?.large ||
-    frontImg.thumbnails?.['1200'] ||
-    frontImg.image ||
+    ensureHttps(
+      frontImg.thumbnails?.['500'] ||
+        frontImg.thumbnails?.large ||
+        frontImg.thumbnails?.['1200'] ||
+        frontImg.image
+    ) ||
     `${entityType === 'release-group' ? CAA_RELEASE_GROUP_BASE : CAA_RELEASE_BASE}/${mbid}/front-500`;
 
   const frontMediumUrl =
-    frontImg.thumbnails?.['250'] ||
-    frontImg.thumbnails?.small ||
-    frontImg.thumbnails?.['500'] ||
-    frontImg.thumbnails?.large ||
-    frontImg.image;
+    ensureHttps(
+      frontImg.thumbnails?.['250'] ||
+        frontImg.thumbnails?.small ||
+        frontImg.thumbnails?.['500'] ||
+        frontImg.thumbnails?.large ||
+        frontImg.image
+    ) || frontUrl;
 
   const frontSmallUrl =
-    frontImg.thumbnails?.['250'] ||
-    frontImg.thumbnails?.small ||
+    ensureHttps(frontImg.thumbnails?.['250'] || frontImg.thumbnails?.small) ||
     frontMediumUrl;
 
   const backUrl = backImg
-    ? backImg.thumbnails?.['500'] ||
-      backImg.thumbnails?.large ||
-      backImg.thumbnails?.['250'] ||
-      backImg.thumbnails?.small ||
-      `${CAA_RELEASE_BASE}/${mbid}/back-500`
+    ? ensureHttps(
+        backImg.thumbnails?.['500'] ||
+          backImg.thumbnails?.large ||
+          backImg.thumbnails?.['1200'] ||
+          backImg.thumbnails?.['250'] ||
+          backImg.thumbnails?.small ||
+          backImg.image
+      ) || `${CAA_RELEASE_BASE}/${mbid}/back-500`
     : null;
 
   return {
@@ -454,6 +475,79 @@ function parseCaaImages(
     frontSmallUrl,
     backUrl,
   };
+}
+
+/**
+ * Busca especificamente um release físico (CD/Vinil) no MusicBrainz que possua
+ * a foto do verso (`cover-art-archive.back === true`), pois o release padrão
+ * de um release-group frequentemente é digital e só tem a capa frontal.
+ */
+async function findBackCoverFromMusicBrainz(
+  albumTitle: string,
+  artistName: string,
+  releaseGroupMbid?: string
+): Promise<string | null> {
+  const headers = {
+    Accept: 'application/json',
+    'User-Agent': 'MusicpostrMobile/1.2.0 (https://musicpostr.com)',
+  };
+
+  // 1. Consulta direta por release-group MBID (mais exata possível)
+  if (isUuid(releaseGroupMbid)) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(
+        `${MB_RELEASE_SEARCH}?release-group=${encodeURIComponent(releaseGroupMbid!.trim())}&fmt=json&limit=25`,
+        { headers, signal: controller.signal }
+      );
+      clearTimeout(timer);
+      if (res.ok) {
+        const data = await res.json();
+        const releases: any[] = Array.isArray(data?.releases) ? data.releases : [];
+        const withBack = releases.find(
+          (r) => r?.['cover-art-archive']?.back === true && r?.id
+        );
+        if (withBack?.id) {
+          return `${CAA_RELEASE_BASE}/${withBack.id}/back-500`;
+        }
+      }
+    } catch {
+      // fallback abaixo
+    }
+  }
+
+  // 2. Fallback: busca Lucene por título + artista filtrando releases com verso
+  const cleanTitle = sanitizeLucene(albumTitle);
+  const cleanArtist = sanitizeLucene(artistName);
+  if (!cleanTitle && !cleanArtist) return null;
+
+  try {
+    const luceneQuery = cleanArtist
+      ? `release:(${cleanTitle}) AND artist:(${cleanArtist})`
+      : `release:(${cleanTitle})`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(
+      `${MB_RELEASE_SEARCH}?query=${encodeURIComponent(luceneQuery)}&fmt=json&limit=15`,
+      { headers, signal: controller.signal }
+    );
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = await res.json();
+      const releases: any[] = Array.isArray(data?.releases) ? data.releases : [];
+      const withBack = releases.find(
+        (r) => r?.['cover-art-archive']?.back === true && r?.id
+      );
+      if (withBack?.id) {
+        return `${CAA_RELEASE_BASE}/${withBack.id}/back-500`;
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return null;
 }
 
 export async function findAlbumCoverArt(
@@ -467,16 +561,17 @@ export async function findAlbumCoverArt(
   const cached = readCache(cacheKey);
   if (cached.found) return cached.result;
 
+  let resolvedResult: CoverArtResult | null = null;
+
   if (releaseId) {
     const releaseData = await fetchCaaJson(`${CAA_RELEASE_BASE}/${releaseId}`);
     const parsedRelease = parseCaaImages(releaseData, releaseId, 'release');
     if (parsedRelease) {
-      writeCache(cacheKey, parsedRelease);
-      return parsedRelease;
+      resolvedResult = parsedRelease;
     }
   }
 
-  if (mbid) {
+  if (!resolvedResult && mbid) {
     const rgData = await fetchCaaJson(`${CAA_RELEASE_GROUP_BASE}/${mbid}`);
     const parsedRg = parseCaaImages(rgData, mbid, 'release-group');
 
@@ -495,16 +590,30 @@ export async function findAlbumCoverArt(
           }
         }
       }
-      writeCache(cacheKey, parsedRg);
-      return parsedRg;
+      resolvedResult = parsedRg;
+    } else {
+      const relData = await fetchCaaJson(`${CAA_RELEASE_BASE}/${mbid}`);
+      const parsedRel = parseCaaImages(relData, mbid, 'release');
+      if (parsedRel) {
+        resolvedResult = parsedRel;
+      }
     }
+  }
 
-    const relData = await fetchCaaJson(`${CAA_RELEASE_BASE}/${mbid}`);
-    const parsedRel = parseCaaImages(relData, mbid, 'release');
-    if (parsedRel) {
-      writeCache(cacheKey, parsedRel);
-      return parsedRel;
+  // Se já temos a capa frontal mas faltou o verso, procura nos releases físicos (CD/Vinil) do mesmo álbum
+  if (resolvedResult) {
+    if (!resolvedResult.backUrl) {
+      const backUrl = await findBackCoverFromMusicBrainz(
+        albumTitle,
+        artistName,
+        mbid
+      );
+      if (backUrl) {
+        resolvedResult.backUrl = backUrl;
+      }
     }
+    writeCache(cacheKey, resolvedResult);
+    return resolvedResult;
   }
 
   const cleanTitle = sanitizeLucene(albumTitle);

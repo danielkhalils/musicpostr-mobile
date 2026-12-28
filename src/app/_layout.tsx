@@ -95,8 +95,7 @@ function RootNavigator() {
           screenOptions={{
             headerShown: false,
             contentStyle: { backgroundColor: colors.background },
-            animation: settings.reduceMotion ? "fade" : "slide_from_right",
-            animationDuration: settings.reduceMotion ? 80 : 220,
+            animation: settings.reduceMotion ? "none" : "slide_from_right",
             gestureEnabled: true,
           }}
         >
@@ -140,7 +139,8 @@ function RootNavigator() {
               options={{
                 headerShown: false,
                 gestureEnabled: false,
-                animation: "fade",
+                animation: settings.reduceMotion ? "none" : "fade",
+                animationDuration: 180,
               }}
             />
             <Stack.Screen
@@ -148,14 +148,16 @@ function RootNavigator() {
               options={{
                 headerShown: false,
                 gestureEnabled: false,
-                animation: "fade",
+                animation: settings.reduceMotion ? "none" : "fade",
+                animationDuration: 180,
               }}
             />
             <Stack.Screen
               name="forgot-password"
               options={{
                 headerShown: false,
-                animation: "slide_from_right",
+                animation: settings.reduceMotion ? "none" : "fade",
+                animationDuration: 180,
               }}
             />
           </Stack.Protected>

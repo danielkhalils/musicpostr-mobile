@@ -15,7 +15,6 @@ import {
   Clock,
   Headphones,
   History,
-  Play,
   SlidersHorizontal,
   Trash2,
   User as UserIcon,
