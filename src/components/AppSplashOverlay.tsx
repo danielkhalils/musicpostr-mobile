@@ -21,13 +21,12 @@ interface AppSplashScreenProps {
  * com transição suave de saída ao concluir a hidratação.
  */
 export function AppSplashScreen({ visible }: AppSplashScreenProps) {
-  const { colors, isDark } = useAppTheme();
+  const { colors } = useAppTheme();
   const { settings } = useSettings();
   const activeIconSource = getAppIconSource(settings.appIconVariant);
   const [rendered, setRendered] = useState(visible);
   const [fadeAnim] = useState(() => new Animated.Value(visible ? 1 : 0));
   const [pulseAnim] = useState(() => new Animated.Value(0.94));
-  const [ringAnim] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
     if (!rendered) return;
@@ -48,29 +47,11 @@ export function AppSplashScreen({ visible }: AppSplashScreenProps) {
       ])
     );
 
-    const ringLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(ringAnim, {
-          toValue: 1,
-          duration: 1400,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.timing(ringAnim, {
-          toValue: 0,
-          duration: 0,
-          useNativeDriver: true,
-        }),
-      ])
-    );
-
     pulseLoop.start();
-    ringLoop.start();
     return () => {
       pulseLoop.stop();
-      ringLoop.stop();
     };
-  }, [rendered, pulseAnim, ringAnim]);
+  }, [rendered, pulseAnim]);
 
   useEffect(() => {
     if (visible) {
@@ -89,15 +70,6 @@ export function AppSplashScreen({ visible }: AppSplashScreenProps) {
   }, [visible, rendered, fadeAnim]);
 
   if (!rendered) return null;
-
-  const ringScale = ringAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.9, 1.75],
-  });
-  const ringOpacity = ringAnim.interpolate({
-    inputRange: [0, 0.3, 1],
-    outputRange: [0.45, 0.28, 0],
-  });
 
   return (
     <Animated.View

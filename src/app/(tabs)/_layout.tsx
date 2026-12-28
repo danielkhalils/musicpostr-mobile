@@ -20,16 +20,30 @@ function FloatingTabsBar({ state, descriptors, navigateToTab, insets }: TabBarPr
   const { colors, isDark } = useAppTheme();
   const { settings, triggerHaptic } = useSettings();
   const lastTapRef = useRef<Record<string, number>>({});
+  const isExpandedRef = useRef(true);
+  const animRef = useRef<Animated.CompositeAnimation | null>(null);
   const [expandAnim] = useState(() => new Animated.Value(1));
   const bottomOffset = Math.max(insets.bottom, Platform.OS === "ios" ? 14 : 10);
 
   const animateBar = (expanded: boolean) => {
-    Animated.timing(expandAnim, {
+    if (isExpandedRef.current === expanded) return;
+    isExpandedRef.current = expanded;
+    animRef.current?.stop();
+    const duration = settings.reduceMotion
+      ? 0
+      : Platform.OS === "android"
+        ? 140
+        : expanded
+          ? 280
+          : 200;
+    const anim = Animated.timing(expandAnim, {
       toValue: expanded ? 1 : 0,
-      duration: settings.reduceMotion ? 0 : expanded ? 320 : 240,
+      duration,
       easing: Easing.bezier(0.22, 1, 0.36, 1),
       useNativeDriver: false,
-    }).start();
+    });
+    animRef.current = anim;
+    anim.start();
   };
 
   useEffect(() => {
@@ -256,7 +270,13 @@ export default function TabsLayout() {
         tabBar={(props) => <FloatingTabsBar {...props} />}
         screenOptions={{
           headerShown: false,
-          animation: settings.reduceMotion ? "none" : "fade",
+          animation: "fade",
+          transitionSpec: {
+            animation: "timing",
+            config: {
+              duration: settings.reduceMotion ? 1 : 150,
+            },
+          },
           lazy: true,
           sceneStyle: { backgroundColor: colors.background },
         }}

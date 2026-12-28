@@ -10,6 +10,7 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -45,8 +46,10 @@ type RecoveryMethod = 'password_reset' | 'magic_link' | 'social';
 export default function ForgotPasswordScreen() {
   const { email: initialEmail } = useLocalSearchParams<{ email?: string }>();
   const { colors, isDark } = useAppTheme();
-  const { tr } = useSettings();
+  const { settings, tr } = useSettings();
   const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
+  const isCompactScreen = screenWidth < 380;
   const keyboardHeight = useKeyboardHeight();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
@@ -84,6 +87,15 @@ export default function ForgotPasswordScreen() {
     if (next === method) return;
     setErrorMessage(null);
     setSuccessMessage(null);
+
+    if (settings.reduceMotion) {
+      setMethod(next);
+      setCodeSent(false);
+      setOtpCode('');
+      contentAnim.setValue(1);
+      contentTranslateY.setValue(0);
+      return;
+    }
 
     Animated.parallel([
       Animated.timing(contentAnim, {
@@ -253,7 +265,8 @@ export default function ForgotPasswordScreen() {
         contentContainerStyle={[
           styles.scrollContainer,
           {
-            paddingTop: Math.max(insets.top + 12, 24),
+            paddingHorizontal: isCompactScreen ? 12 : 18,
+            paddingTop: Math.max(insets.top + 12, 20),
             paddingBottom:
               keyboardHeight > 0 ? 20 : Math.max(insets.bottom + 20, 28),
             justifyContent: keyboardHeight > 0 ? 'flex-start' : 'center',
@@ -266,7 +279,11 @@ export default function ForgotPasswordScreen() {
         <View
           style={[
             styles.card,
-            { backgroundColor: colors.card, borderColor: colors.border },
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              padding: isCompactScreen ? 15 : 20,
+            },
           ]}
         >
           {/* Botão Voltar */}
@@ -338,6 +355,9 @@ export default function ForgotPasswordScreen() {
                       { color: active ? '#ffffff' : colors.mutedForeground },
                     ]}
                     numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.8}
+                    maxFontSizeMultiplier={1.15}
                   >
                     {tr(tab.label)}
                   </Text>
@@ -673,10 +693,13 @@ const styles = StyleSheet.create({
     paddingBottom: 36,
   },
   card: {
+    width: '100%',
+    maxWidth: 440,
+    alignSelf: 'center',
     borderRadius: 24,
     borderWidth: 1,
     padding: 20,
-    gap: 16,
+    gap: 15,
   },
   backRow: {
     flexDirection: 'row',
@@ -719,17 +742,19 @@ const styles = StyleSheet.create({
   },
   methodTab: {
     flex: 1,
-    flexDirection: 'row',
+    minWidth: 0,
+    flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    paddingVertical: 9,
-    paddingHorizontal: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
     borderRadius: 10,
   },
   methodTabText: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '800',
+    textAlign: 'center',
   },
   alertBox: {
     flexDirection: 'row',
@@ -768,15 +793,19 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     borderWidth: 1,
     paddingHorizontal: 13,
-    height: 48,
+    minHeight: 48,
+    paddingVertical: 4,
   },
   input: {
     flex: 1,
+    minWidth: 0,
     fontSize: 14,
-    height: '100%',
+    paddingVertical: 8,
   },
   submitBtn: {
-    height: 48,
+    minHeight: 48,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
     borderRadius: 14,
     flexDirection: 'row',
     alignItems: 'center',
@@ -788,9 +817,13 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 14,
     fontWeight: '800',
+    textAlign: 'center',
+    flexShrink: 1,
   },
   socialBtn: {
-    height: 48,
+    minHeight: 48,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
     borderRadius: 14,
     borderWidth: 1,
     flexDirection: 'row',
@@ -801,5 +834,7 @@ const styles = StyleSheet.create({
   socialBtnText: {
     fontSize: 14,
     fontWeight: '800',
+    textAlign: 'center',
+    flexShrink: 1,
   },
 });

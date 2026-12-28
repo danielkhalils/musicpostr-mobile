@@ -10,126 +10,126 @@ import {
   SettingsSectionCard,
   SettingsSubHeader,
   SettingsToggleRow,
-} from '@/components/settings/SettingsPrimitives';
-import { useAuth } from '@/context/AuthContext';
-import { showDynamicToast } from '@/context/ToastContext';
-import { showConfirmDialog } from '@/context/ConfirmModalContext';
-import { useSettings } from '@/context/SettingsContext';
-import { useAppTheme } from '@/context/ThemeContext';
-import { useKeyboardHeight } from '@/hooks/use-keyboard-height';
-import { signInWithOAuthProvider } from '@/services/auth.service';
+} from "@/components/settings/SettingsPrimitives";
+import { useAuth } from "@/context/AuthContext";
+import { showConfirmDialog } from "@/context/ConfirmModalContext";
+import { useSettings } from "@/context/SettingsContext";
+import { useAppTheme } from "@/context/ThemeContext";
+import { showDynamicToast } from "@/context/ToastContext";
+import { useKeyboardHeight } from "@/hooks/use-keyboard-height";
+import { signInWithOAuthProvider } from "@/services/auth.service";
 import {
-    notifyCatalogUpdated,
-    subscribeAlbumsUpdated,
+  notifyCatalogUpdated,
+  subscribeAlbumsUpdated,
 } from "@/services/musicBrainz.service";
 import {
-    blockUser,
-    getBlockedUsersFromSupabase,
-    getProfileByUsername,
-    getUserFavoriteAlbums,
-    getUserFriends,
-    getUserListsFromSupabase,
-    getUserReviews,
-    unblockUser,
+  blockUser,
+  getBlockedUsersFromSupabase,
+  getProfileByUsername,
+  getUserFavoriteAlbums,
+  getUserFriends,
+  getUserListsFromSupabase,
+  getUserReviews,
+  unblockUser,
 } from "@/services/profile.service";
 import {
-    pickAndUploadProfileMedia,
-    type ImageSourceMode,
-    type ProfileMediaKind,
+  pickAndUploadProfileMedia,
+  type ImageSourceMode,
+  type ProfileMediaKind,
 } from "@/services/profileMedia.service";
 import {
-    disableTwoFactor,
-    getLoginHistory,
-    getTwoFactorStatus,
-    sendTestLoginAlertEmail,
-    startTwoFactorEnrollment,
-    verifyTwoFactorEnrollment,
-    type LoginActivityRecord,
-    type TwoFactorMethod,
+  disableTwoFactor,
+  getLoginHistory,
+  getTwoFactorStatus,
+  sendTestLoginAlertEmail,
+  startTwoFactorEnrollment,
+  verifyTwoFactorEnrollment,
+  type LoginActivityRecord,
+  type TwoFactorMethod,
 } from "@/services/security.service";
 import {
-    clearTemporaryCache,
-    clearUserLocalData,
-    DEFAULT_EXTENDED_SETTINGS,
-    getTemporaryCacheCount,
-    loadExtendedSettings,
-    normalizeHandleTag,
-    saveExtendedSettings,
-    type ExtendedSettings,
+  clearTemporaryCache,
+  clearUserLocalData,
+  DEFAULT_EXTENDED_SETTINGS,
+  getTemporaryCacheCount,
+  loadExtendedSettings,
+  normalizeHandleTag,
+  saveExtendedSettings,
+  type ExtendedSettings,
 } from "@/services/settings.service";
 import { AppEvents } from "@/services/storage";
 import { supabase } from "@/services/supabase";
 import {
-    extractProfileExtras,
-    extractProfilePrivacy,
+  extractProfileExtras,
+  extractProfilePrivacy,
 } from "@/utils/moderation";
 import { safeGoBack } from "@/utils/navigation";
 import {
-    buildSocialUrl,
-    extractSocialHandle,
-    openSocialLink,
-    SOCIAL_PLATFORM_CONFIG,
-    type SocialPlatformKey,
+  buildSocialUrl,
+  extractSocialHandle,
+  openSocialLink,
+  SOCIAL_PLATFORM_CONFIG,
+  type SocialPlatformKey,
 } from "@/utils/social";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
 import {
-    AlertTriangle,
-    ArrowLeftRight,
-    BellRing,
-    Camera,
-    CheckCircle2,
-    ChevronRight,
-    Clock,
-    Copy,
-    Crown,
-    Download,
-    EyeOff,
-    FileText,
-    Globe,
-    HardDrive,
-    HelpCircle,
-    Image as ImageIcon,
-    Info,
-    KeyRound,
-    LockKeyhole,
-    LogOut,
-    Mail,
-    MessageSquareOff,
-    Moon,
-    Plus,
-    Save,
-    Search,
-    ShieldCheck,
-    Smartphone,
-    Sparkles,
-    Sun,
-    Trash2,
-    User,
-    UserCircle2,
-    UserPlus,
-    UserX,
-    X,
+  AlertTriangle,
+  ArrowLeftRight,
+  BellRing,
+  Camera,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  Copy,
+  Crown,
+  Download,
+  EyeOff,
+  FileText,
+  Globe,
+  HardDrive,
+  HelpCircle,
+  Image as ImageIcon,
+  Info,
+  KeyRound,
+  LockKeyhole,
+  LogOut,
+  Mail,
+  MessageSquareOff,
+  Moon,
+  Plus,
+  Save,
+  Search,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  Sun,
+  Trash2,
+  User,
+  UserCircle2,
+  UserPlus,
+  UserX,
+  X,
 } from "lucide-react-native";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    Animated,
-    BackHandler,
-    Easing,
-    KeyboardAvoidingView,
-    Linking,
-    Platform,
-    ScrollView,
-    Share,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  Animated,
+  BackHandler,
+  Easing,
+  KeyboardAvoidingView,
+  Linking,
+  Platform,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -168,7 +168,13 @@ const SOCIAL_KEYS: SocialPlatformKey[] = [
 export default function SettingsScreen() {
   const { colors, isDark, setDarkMode } = useAppTheme();
   const { user, profile: authProfile, updateProfileData, signOut } = useAuth();
-  const { t, tr, dailyUsageMinutes, triggerHaptic } = useSettings();
+  const {
+    settings: globalSettings,
+    t,
+    tr,
+    dailyUsageMinutes,
+    triggerHaptic,
+  } = useSettings();
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -291,7 +297,6 @@ export default function SettingsScreen() {
     null,
   );
   const [isClearingCache, setIsClearingCache] = useState(false);
-  const [savedSuccess, setSavedSuccess] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const hubItems = useMemo<HubItemDef[]>(
@@ -459,6 +464,11 @@ export default function SettingsScreen() {
   const [transitionDirection, setTransitionDirection] = useState<1 | -1>(1);
   const isFirstSectionRender = useRef(true);
 
+  const savedReduceMotionRef = useRef(globalSettings.reduceMotion);
+  useEffect(() => {
+    savedReduceMotionRef.current = globalSettings.reduceMotion;
+  }, [globalSettings.reduceMotion]);
+
   useEffect(() => {
     scrollRef.current?.scrollTo({ y: 0, animated: false });
 
@@ -467,7 +477,7 @@ export default function SettingsScreen() {
       return;
     }
 
-    if (ext.reduceMotion) {
+    if (savedReduceMotionRef.current) {
       sectionOpacity.setValue(1);
       sectionTranslateX.setValue(0);
       return;
@@ -490,18 +500,19 @@ export default function SettingsScreen() {
         useNativeDriver: true,
       }),
     ]).start();
-  }, [
-    activeSection,
-    transitionDirection,
-    sectionOpacity,
-    sectionTranslateX,
-    ext.reduceMotion,
-  ]);
+  }, [activeSection, transitionDirection, sectionOpacity, sectionTranslateX]);
+
+  const discardUnsavedExtendedChanges = () => {
+    loadExtendedSettings(user?.id)
+      .then((saved) => setExt(saved))
+      .catch(() => {});
+  };
 
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       if (activeSection !== "hub") {
+        discardUnsavedExtendedChanges();
         setTransitionDirection(-1);
         setErrorMessage(null);
         setActiveSection("hub");
@@ -510,10 +521,13 @@ export default function SettingsScreen() {
       return false;
     });
     return () => sub.remove();
-  }, [activeSection]);
+  }, [activeSection, user?.id]);
 
   const openSection = (section: SettingsSection) => {
     triggerHaptic(8);
+    if (section === "hub" && activeSection !== "hub") {
+      discardUnsavedExtendedChanges();
+    }
     setTransitionDirection(section === "hub" ? -1 : 1);
     setErrorMessage(null);
     setActiveSection(section);
@@ -524,11 +538,7 @@ export default function SettingsScreen() {
     value: ExtendedSettings[K],
   ) => {
     triggerHaptic(8);
-    setExt((prev) => {
-      const next = { ...prev, [key]: value };
-      saveExtendedSettings(next, user?.id).catch(() => {});
-      return next;
-    });
+    setExt((prev) => ({ ...prev, [key]: value }));
   };
 
   const showToast = (msg: string) => {
@@ -540,9 +550,10 @@ export default function SettingsScreen() {
   };
 
   /**
-   * Confirma o salvamento com toast estilo Dynamic Island e retorna para a tela anterior.
+   * Persiste as alterações locais, confirma o salvamento com toast estilo cápsula e retorna.
    */
   const confirmSaveAndGoBack = (message?: string) => {
+    saveExtendedSettings(ext, user?.id).catch(() => {});
     const finalMsg = message ? tr(message) : t("common.savedMessage");
     triggerHaptic(15);
     showToast(finalMsg);
@@ -588,11 +599,7 @@ export default function SettingsScreen() {
           : { banner_url: result.url },
       );
       if (saved.success) {
-        showToast(
-          kind === "avatar"
-            ? "Foto de avatar atualizada com sucesso!"
-            : "Foto de capa atualizada com sucesso!",
-        );
+        showToast(kind === "avatar" ? "Avatar atualizado" : "Capa atualizada");
       } else {
         setErrorMessage("Imagem enviada, mas houve erro ao salvar no perfil.");
       }
@@ -649,9 +656,7 @@ export default function SettingsScreen() {
 
     if (!user) {
       setIsSaving(false);
-      confirmSaveAndGoBack(
-        customSuccessMessage || "Preferências locais salvas com sucesso!",
-      );
+      confirmSaveAndGoBack(customSuccessMessage || "Preferências salvas");
       return;
     }
 
@@ -690,7 +695,7 @@ export default function SettingsScreen() {
     }
 
     setIsSaving(false);
-    confirmSaveAndGoBack(customSuccessMessage || t("common.savedMessage"));
+    confirmSaveAndGoBack(customSuccessMessage || "Preferências salvas");
   };
 
   const handleSaveLocalSection = async (customSuccessMessage?: string) => {
@@ -714,7 +719,7 @@ export default function SettingsScreen() {
           theme_preference: isDark ? "dark" : "light",
         }).catch(() => {});
       }
-      confirmSaveAndGoBack(customSuccessMessage || t("common.savedMessage"));
+      confirmSaveAndGoBack(customSuccessMessage || "Preferências salvas");
     } finally {
       setIsSaving(false);
     }
@@ -761,7 +766,7 @@ export default function SettingsScreen() {
       setNewPassword("");
       setConfirmPassword("");
       setCurrentPassword("");
-      confirmSaveAndGoBack("Senha atualizada com sucesso!");
+      confirmSaveAndGoBack("Senha atualizada");
     } finally {
       setIsSaving(false);
     }
@@ -811,7 +816,7 @@ export default function SettingsScreen() {
         }
         setTwoFactorMethod(null);
         updateExt("twoFactorEnabled", false);
-        showToast("Autenticação em dois fatores desativada.");
+        showToast("2FA desativado");
       };
 
       if (Platform.OS === "web") {
@@ -864,7 +869,7 @@ export default function SettingsScreen() {
     setTwoFactorSetupData(null);
     setTwoFactorCode("");
     updateExt("twoFactorEnabled", true);
-    showToast("Autenticação em dois fatores (2FA) ativada com sucesso!");
+    showToast("2FA ativado");
   };
 
   const handleTestLoginAlertEmail = async () => {
@@ -886,7 +891,7 @@ export default function SettingsScreen() {
       );
       return;
     }
-    showToast(`Alerta de atividade de login registrado para ${targetEmail}!`);
+    showToast("Alerta de login enviado");
   };
 
   const handleToggleGoogleProvider = async () => {
@@ -897,7 +902,7 @@ export default function SettingsScreen() {
     if (isLinkedGoogle) {
       setIsLinkedGoogle(false);
       await updateProfileData({ is_linked_google: false });
-      showToast("Conta Google desvinculada das preferências do perfil.");
+      showToast("Google desvinculado");
       return;
     }
 
@@ -905,7 +910,7 @@ export default function SettingsScreen() {
     if (res.success) {
       setIsLinkedGoogle(true);
       await updateProfileData({ is_linked_google: true });
-      showToast("Conta Google conectada com sucesso!");
+      showToast("Google conectado");
     } else if (!res.canceled && res.error) {
       setErrorMessage(res.error);
     }
@@ -933,7 +938,7 @@ export default function SettingsScreen() {
         "Não foi possível encerrar outras sessões: " + error.message,
       );
     } else {
-      showToast("Outras sessões conectadas foram encerradas.");
+      showToast("Sessões encerradas");
     }
   };
 
@@ -943,11 +948,7 @@ export default function SettingsScreen() {
     const remaining = await getTemporaryCacheCount();
     setCacheCount(remaining);
     setIsClearingCache(false);
-    showToast(
-      removed > 0
-        ? `Cache limpo (${removed} itens temporários e cache de imagens removidos).`
-        : "Cache de imagens e dados temporários limpo com sucesso!",
-    );
+    showToast(removed > 0 ? `Cache limpo (${removed})` : "Cache limpo");
   };
 
   const handleAddListTag = async (
@@ -978,14 +979,14 @@ export default function SettingsScreen() {
           await blockUser(user.id, target.id, target.username);
         }
       }
-      showToast(`${formatted} adicionado à lista de bloqueios.`);
+      showToast(`${formatted} bloqueado`);
     } else if (listKey === "mutedUsers" || listKey === "mutedWords") {
       await saveExtendedSettings(nextExt, user?.id);
       notifyCatalogUpdated();
       showToast(
         listKey === "mutedUsers"
-          ? `${formatted} silenciado no seu feed.`
-          : `Termo "${formatted}" adicionado aos filtros.`,
+          ? `${formatted} silenciado`
+          : `Filtro "${formatted}" salvo`,
       );
     }
   };
@@ -1049,7 +1050,7 @@ export default function SettingsScreen() {
         link.click();
         document.body.removeChild(link);
         URL.revokeObjectURL(url);
-        showToast("Arquivo JSON exportado com sucesso!");
+        showToast("JSON exportado");
         return;
       }
 
@@ -1057,7 +1058,7 @@ export default function SettingsScreen() {
         title: "Meus dados do Musicpostr (LGPD)",
         message: jsonText,
       });
-      showToast("Exportação de dados concluída!");
+      showToast("Dados exportados");
     } catch {
       Alert.alert("Erro", "Não foi possível exportar seus dados agora.");
     } finally {
@@ -2052,9 +2053,7 @@ export default function SettingsScreen() {
         </SettingsSectionCard>
 
         {renderSaveButton(t("settings.profile.saveBtn"), () => {
-          void handleSaveProfileAndAccount(
-            "Perfil e links salvos com sucesso!",
-          );
+          void handleSaveProfileAndAccount("Dados do perfil atualizados!");
         })}
       </>
     );
@@ -2216,7 +2215,7 @@ export default function SettingsScreen() {
       </SettingsSectionCard>
 
       {renderSaveButton("Salvar Dados da Conta", () => {
-        void handleSaveProfileAndAccount("Dados da conta salvos com sucesso!");
+        void handleSaveProfileAndAccount("Dados da conta salvos!");
       })}
     </>
   );
@@ -2468,9 +2467,7 @@ export default function SettingsScreen() {
         </SettingsSectionCard>
 
         {renderSaveButton(t("settings.security.saveBtn"), () => {
-          void handleSaveLocalSection(
-            "Configurações de segurança salvas com sucesso!",
-          );
+          void handleSaveLocalSection("Configurações salvas com sucesso!");
         })}
       </>
     );
@@ -2581,9 +2578,7 @@ export default function SettingsScreen() {
       </SettingsSectionCard>
 
       {renderSaveButton(t("settings.privacy.saveBtn"), () => {
-        void handleSaveProfileAndAccount(
-          "Preferências de privacidade salvas com sucesso!",
-        );
+        void handleSaveProfileAndAccount("Prefências salvas com sucesso!");
       })}
     </>
   );
@@ -2839,9 +2834,7 @@ export default function SettingsScreen() {
       </SettingsSectionCard>
 
       {renderSaveButton(t("settings.moderation.saveBtn"), () => {
-        void handleSaveLocalSection(
-          "Configurações de moderação e bem-estar salvas!",
-        );
+        void handleSaveLocalSection("Prefências salvas com sucesso!");
       })}
     </>
   );
@@ -2944,9 +2937,7 @@ export default function SettingsScreen() {
       </SettingsSectionCard>
 
       {renderSaveButton(t("settings.notifications.saveBtn"), () => {
-        void handleSaveProfileAndAccount(
-          "Preferências de notificação salvas com sucesso!",
-        );
+        void handleSaveProfileAndAccount("Prefências salvas com sucesso!");
       })}
     </>
   );
@@ -3238,9 +3229,7 @@ export default function SettingsScreen() {
       </SettingsSectionCard>
 
       {renderSaveButton(t("settings.appearance.saveBtn"), () => {
-        void handleSaveLocalSection(
-          "Preferências de aparência e idioma salvas com sucesso!",
-        );
+        void handleSaveLocalSection("Preferências salvas com sucesso!");
       })}
     </>
   );

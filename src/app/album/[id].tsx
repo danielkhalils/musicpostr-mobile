@@ -1,9 +1,16 @@
 import { AwardLogo } from '@/components/AwardLogo';
+import Svg, {
+  Defs,
+  Image as SvgImage,
+  LinearGradient as SvgLinearGradient,
+  Mask,
+  Rect,
+  Stop,
+} from 'react-native-svg';
 import { CoverImage } from '@/components/CoverImage';
 import { CreditPersonAvatar } from '@/components/CreditPersonAvatar';
 import { FavoriteTrackBadge } from '@/components/FavoriteTrackBadge';
 import { FavoriteCelebration } from '@/components/FavoriteCelebration';
-import { FeedPostCard } from '@/components/FeedPostCard';
 import { KeyboardAwareSheetModal } from '@/components/KeyboardAwareSheetModal';
 import { MobileHeader } from '@/components/MobileHeader';
 import { ShareableReviewCard } from '@/components/ShareableReviewCard';
@@ -52,7 +59,6 @@ import {
   type AlbumAward,
   type AlbumUserReview,
   type CatalogAlbum,
-  type FeedPostItem,
   type UserListRecord,
 } from '@/services/musicBrainz.service';
 import {
@@ -62,24 +68,18 @@ import {
 } from '@/services/profile.service';
 import { safeGoBack } from '@/utils/navigation';
 import { formatRating } from '@/utils/rating';
-import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image as ExpoImage } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   ArrowLeft,
-  ArrowRight,
   Award,
-  Calendar,
   Check,
   Clock,
-  ExternalLink,
   Headphones,
   Heart,
   Info,
-  Layers,
   ListPlus,
-  Maximize2,
   Mic,
   ChevronRight,
   MoreVertical,
@@ -98,7 +98,6 @@ import {
 import { Fragment, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Animated,
   Dimensions,
   Easing,
@@ -348,6 +347,8 @@ export default function AlbumDetailScreen() {
     let isMounted = true;
     if (!id) return;
 
+    setAlbum(null);
+    setSubmittedReviews([]);
     setCoverArt(null);
     setIsLoading(true);
     setIsLoadingTracks(false);
@@ -362,37 +363,33 @@ export default function AlbumDetailScreen() {
       setVisibleAwardsCount(5);
       setAwardsFilter('all');
 
-      if (dbAlbum) {
-        const enriched: CatalogAlbum = { ...dbAlbum, isFavorite: isFav };
-        setAlbum(enriched);
-        setSubmittedReviews(enriched.reviews || []);
+      // Se o álbum já veio completo do Supabase (com faixas), exibe imediatamente
+      if (dbAlbum && dbAlbum.tracks && dbAlbum.tracks.data.length > 0) {
+        const completeAlbum: CatalogAlbum = { ...dbAlbum, isFavorite: isFav };
+        setAlbum(completeAlbum);
+        setSubmittedReviews(completeAlbum.reviews || []);
         setIsLoading(false);
-
-        if (enriched.tracks && enriched.tracks.data.length > 0) {
-          setIsLoadingTracks(false);
-          return;
-        }
-        setIsLoadingTracks(true);
+        setIsLoadingTracks(false);
+        return;
       }
 
+      // Caso contrário, aguarda o carregamento completo das informações e faixas antes de exibir a tela
       const mbAlbum = await fetchAlbumDetailsFromMusicBrainz(id).catch(() => null);
       if (!isMounted) return;
 
-      if (mbAlbum) {
-        setAlbum((prev) => {
-          if (prev) {
-            return {
-              ...prev,
-              tracks:
-                prev.tracks && prev.tracks.data.length > 0 ? prev.tracks : mbAlbum.tracks,
-              releaseId: prev.releaseId || mbAlbum.releaseId,
-            };
-          }
-          return { ...mbAlbum, isFavorite: isFav };
-        });
-        if (!dbAlbum) {
-          setSubmittedReviews(mbAlbum.reviews || []);
-        }
+      if (dbAlbum) {
+        const mergedAlbum: CatalogAlbum = {
+          ...dbAlbum,
+          isFavorite: isFav,
+          tracks: mbAlbum?.tracks?.data?.length ? mbAlbum.tracks : dbAlbum.tracks,
+          releaseId: dbAlbum.releaseId || mbAlbum?.releaseId,
+        };
+        setAlbum(mergedAlbum);
+        setSubmittedReviews(mergedAlbum.reviews || []);
+      } else if (mbAlbum) {
+        const completeMb: CatalogAlbum = { ...mbAlbum, isFavorite: isFav };
+        setAlbum(completeMb);
+        setSubmittedReviews(completeMb.reviews || []);
       }
 
       setIsLoading(false);
@@ -1168,6 +1165,7 @@ export default function AlbumDetailScreen() {
       {Boolean(ambientCoverUri) && (
         <View
           pointerEvents="none"
+          renderToHardwareTextureAndroid
           style={{
             position: 'absolute',
             top: 0,
@@ -1186,7 +1184,7 @@ export default function AlbumDetailScreen() {
               transform: [{ scale: 1.35 }],
             }}
             contentFit="cover"
-            blurRadius={Platform.OS === 'android' ? 45 : 85}
+            blurRadius={Platform.OS === 'android' ? 18 : 65}
             cachePolicy="memory-disk"
             allowDownscaling
           />
@@ -1194,7 +1192,7 @@ export default function AlbumDetailScreen() {
             colors={
               isDark
                 ? ['rgba(9,9,11,0.28)', 'rgba(9,9,11,0.48)', 'rgba(9,9,11,0.62)']
-                : ['rgba(255,255,255,0.12)', 'rgba(255,255,255,0.28)', 'rgba(255,255,255,0.44)']
+                : ['rgba(255,255,255,0.52)', 'rgba(255,255,255,0.78)', 'rgba(255,255,255,0.92)']
             }
             locations={[0, 0.45, 1]}
             style={{
@@ -1241,84 +1239,143 @@ export default function AlbumDetailScreen() {
         onScroll={handleAlbumScroll}
         scrollEventThrottle={32}
       >
-        {/* Banner Hero (usa o fundo ambiente contínuo da tela inteira, sem linha de corte) */}
+        {/* Banner Hero Expandido Full-Bleed com Blur Progressivo Contínuo (sem linhas de corte) */}
         <View style={styles.blurHeroWrapper}>
-          {/* Capa do Álbum centralizada */}
-          <View style={[styles.heroSlidePage, { paddingTop: Math.max(insets.top + 48, 60) }]}>
-            <TouchableOpacity
-              onPress={handleOpenCoverModal}
-              style={styles.heroCoverTouch}
-              activeOpacity={0.88}
-            >
-              <CoverImage
-                uri={coverImage}
-                style={styles.heroCoverImage}
-                quality="high"
-              />
-              <View style={styles.hdBadgeOverlay}>
-                <Maximize2 size={11} color="#fff" />
-                <Text style={styles.hdBadgeText}>HD</Text>
-              </View>
-            </TouchableOpacity>
-          </View>
-
-          {/* Conteúdo Central do Hero: Título, Artista, Badges de Informações e Notas */}
-          <View style={styles.heroForegroundContent}>
-            {/* Título e Artista */}
-            <View style={styles.heroTitlesBlock}>
-              <Text
-                style={[
-                  styles.heroAlbumTitle,
-                  { color: colors.foreground },
-                ]}
-              >
-                {album.title}
-              </Text>
+          {(() => {
+            const heroHeight = Math.min(Math.max(screenWidth * 1.12, 400), 490);
+            const heroCoverUri = optimizeCoverUrl(coverImage, '500') || coverImage;
+            return (
               <TouchableOpacity
-                disabled={!artistId}
-                onPress={() =>
-                  artistId && router.push(`/artist/${artistId}` as any)
-                }
-                activeOpacity={0.7}
+                onPress={handleOpenCoverModal}
+                activeOpacity={0.95}
+                style={[styles.heroExpandedCoverWrap, { height: heroHeight }]}
               >
-                <Text style={[styles.heroArtistName, { color: colors.primary }]}>
-                  {artistName}
-                </Text>
-              </TouchableOpacity>
-            </View>
+                {/* Capa nítida com máscara alpha progressiva que dissolve 100% no fundo borrado da tela */}
+                {heroCoverUri ? (
+                  <Svg
+                    width={screenWidth}
+                    height={heroHeight}
+                    style={styles.heroExpandedCoverImg}
+                  >
+                    <Defs>
+                      <SvgLinearGradient
+                        id="albumHeroFadeMask"
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="1"
+                      >
+                        <Stop offset="0" stopColor="#ffffff" stopOpacity="1" />
+                        <Stop offset="0.46" stopColor="#ffffff" stopOpacity="1" />
+                        <Stop offset="0.68" stopColor="#ffffff" stopOpacity="0.6" />
+                        <Stop offset="0.86" stopColor="#ffffff" stopOpacity="0.16" />
+                        <Stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+                      </SvgLinearGradient>
+                      <Mask id="albumHeroMask">
+                        <Rect
+                          x="0"
+                          y="0"
+                          width={screenWidth}
+                          height={heroHeight}
+                          fill="url(#albumHeroFadeMask)"
+                        />
+                      </Mask>
+                    </Defs>
+                    <SvgImage
+                      x="0"
+                      y="0"
+                      width={screenWidth}
+                      height={heroHeight}
+                      href={{ uri: heroCoverUri }}
+                      preserveAspectRatio="xMidYMid slice"
+                      mask="url(#albumHeroMask)"
+                    />
+                  </Svg>
+                ) : (
+                  <CoverImage
+                    uri={coverImage}
+                    style={styles.heroExpandedCoverImg}
+                    quality="high"
+                    contentFit="cover"
+                  />
+                )}
 
-            {/* Badges em Destaque abaixo da Capa: Formato, Lançamento, Gênero, Duração e Ouvintes */}
-            <View style={styles.heroMetaBadgesWrap}>
-              {[
-                { icon: Layers, label: tr('Formato'), value: recordTypeLabel },
-                { icon: Calendar, label: tr('Lançamento'), value: album.release_date?.substring(0, 4) || '—' },
-                { icon: Music, label: tr('Gênero'), value: tr(album.genreName || 'Música') },
-                { icon: Clock, label: tr('Duração'), value: totalAlbumDuration },
-                { icon: Users, label: tr('Ouvintes'), value: album.listenersCount.toLocaleString('pt-BR') },
-              ].map(({ icon: Icon, label, value }) => (
-                <View
-                  key={label}
-                  style={[
-                    styles.heroMetaPill,
-                    {
-                      backgroundColor: colors.card,
-                      borderColor: `${colors.primary}38`,
-                    },
-                  ]}
-                >
-                  <Icon size={12} color={colors.primary} />
-                  <Text style={[styles.heroMetaPillLabel, { color: colors.mutedForeground }]}>
-                    {label}:
-                  </Text>
+                {/* Apenas leve sombra no topo para leitura da status bar e botões flutuantes */}
+                <LinearGradient
+                  colors={['rgba(0,0,0,0.34)', 'rgba(0,0,0,0.0)']}
+                  locations={[0, 1]}
+                  style={styles.heroTopReadabilityScrim}
+                  pointerEvents="none"
+                />
+
+                {/* Informações minimalistas centralizadas sobre a área dissolvida */}
+                <View style={styles.heroExpandedTextOverlay}>
                   <Text
-                    style={[styles.heroMetaPillValue, { color: colors.foreground }]}
+                    style={[
+                      styles.heroExpandedTitle,
+                      {
+                        color: isDark ? '#ffffff' : colors.foreground,
+                        textShadowColor: isDark
+                          ? 'rgba(0,0,0,0.55)'
+                          : 'rgba(255,255,255,0.75)',
+                      },
+                    ]}
+                    numberOfLines={2}
+                  >
+                    {album.title}
+                  </Text>
+                  <TouchableOpacity
+                    disabled={!artistId}
+                    onPress={() =>
+                      artistId && router.push(`/artist/${artistId}` as any)
+                    }
+                    activeOpacity={0.75}
+                    style={{ alignSelf: 'center' }}
+                  >
+                    <Text
+                      style={[
+                        styles.heroExpandedArtist,
+                        {
+                          color: isDark
+                            ? 'rgba(255,255,255,0.92)'
+                            : colors.foreground,
+                          textShadowColor: isDark
+                            ? 'rgba(0,0,0,0.45)'
+                            : 'rgba(255,255,255,0.7)',
+                        },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {artistName}
+                    </Text>
+                  </TouchableOpacity>
+                  <Text
+                    style={[
+                      styles.heroExpandedMetaLine,
+                      {
+                        color: isDark
+                          ? 'rgba(255,255,255,0.76)'
+                          : colors.mutedForeground,
+                      },
+                    ]}
                     numberOfLines={1}
                   >
-                    {value}
+                    {[
+                      tr(album.genreName || 'Música'),
+                      album.release_date?.substring(0, 4),
+                      recordTypeLabel,
+                      totalAlbumDuration !== '—' ? totalAlbumDuration : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' • ')}
                   </Text>
                 </View>
-              ))}
-            </View>
+              </TouchableOpacity>
+            );
+          })()}
+
+          {/* Notas em swipe logo abaixo da capa expandida */}
+          <View style={styles.heroForegroundContent}>
 
             {/* Notas em swipe: 1) Comunidade  2) Amigos */}
             <View style={{ width: scorePagerWidth, alignSelf: 'center' }}>
@@ -1388,7 +1445,18 @@ export default function AlbumDetailScreen() {
                         });
                       }
                     }}
-                    style={[styles.musicpostrScoreSection, { width: scorePagerWidth }]}
+                    style={[
+                      styles.musicpostrScoreSection,
+                      {
+                        width: scorePagerWidth,
+                        backgroundColor: isDark
+                          ? 'rgba(255, 255, 255, 0.04)'
+                          : 'rgba(255, 255, 255, 0.72)',
+                        borderColor: isDark
+                          ? 'rgba(255, 255, 255, 0.12)'
+                          : 'rgba(15, 23, 42, 0.10)',
+                      },
+                    ]}
                   >
                     <View
                       style={[
@@ -3717,10 +3785,68 @@ const styles = StyleSheet.create({
     position: 'relative',
     overflow: 'hidden',
   },
+  heroExpandedCoverWrap: {
+    width: '100%',
+    position: 'relative',
+    overflow: 'hidden',
+    justifyContent: 'flex-end',
+  },
+  heroExpandedCoverImg: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    width: '100%',
+    height: '100%',
+  },
+  heroTopReadabilityScrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 110,
+  },
+  heroExpandedTextOverlay: {
+    paddingHorizontal: 24,
+    paddingBottom: 14,
+    paddingTop: 24,
+    alignItems: 'center',
+    gap: 5,
+    zIndex: 4,
+  },
+  heroExpandedTitle: {
+    fontSize: 28,
+    fontWeight: '900',
+    color: '#ffffff',
+    letterSpacing: -0.5,
+    lineHeight: 32,
+    textAlign: 'center',
+    textShadowColor: 'rgba(0,0,0,0.45)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 8,
+  },
+  heroExpandedArtist: {
+    fontSize: 17,
+    fontWeight: '600',
+    color: 'rgba(255,255,255,0.92)',
+    letterSpacing: -0.2,
+    textAlign: 'center',
+    textShadowColor: 'rgba(0,0,0,0.35)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 6,
+  },
+  heroExpandedMetaLine: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: 'rgba(255,255,255,0.78)',
+    textAlign: 'center',
+    marginTop: 2,
+  },
   heroForegroundContent: {
     paddingHorizontal: 20,
-    paddingTop: 10,
-    paddingBottom: 24,
+    paddingTop: 14,
+    paddingBottom: 22,
     alignItems: 'center',
     gap: 16,
   },
@@ -4097,6 +4223,8 @@ const styles = StyleSheet.create({
   quoteBodyText: {
     flex: 1,
     fontSize: 13,
+    fontFamily: Platform.OS === 'ios' ? 'System' : 'sans-serif',
+    fontWeight: '400',
     fontStyle: 'italic',
     lineHeight: 19,
   },

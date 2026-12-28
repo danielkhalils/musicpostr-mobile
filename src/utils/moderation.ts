@@ -1,4 +1,4 @@
-import type { AudienceOption } from '@/services/settings.service';
+import type { AudienceOption } from "@/services/settings.service";
 
 const EXPLICIT_PATTERNS = [
   /\b(porra|caralho|puta|merda|foda|foder|buceta|cuzao|cuzão|arrombado|desgraça|viado|bosta|cacete)\b/i,
@@ -16,7 +16,7 @@ export function containsExplicitContent(text?: string | null): boolean {
  */
 export function isRecentReleaseSpoiler(
   releaseDate?: string | null,
-  comment?: string | null
+  comment?: string | null,
 ): boolean {
   if (!comment || comment.trim().length < 80) return false;
   if (!releaseDate) return false;
@@ -39,9 +39,9 @@ export interface ProfilePrivacyPrefs {
 }
 
 export const DEFAULT_PROFILE_PRIVACY: ProfilePrivacyPrefs = {
-  whoCanComment: 'everyone',
-  whoCanMention: 'everyone',
-  whoCanMessage: 'friends',
+  whoCanComment: "everyone",
+  whoCanMention: "everyone",
+  whoCanMessage: "friends",
   showOnlineStatus: true,
   showListeningActivity: true,
   discoverableByContact: false,
@@ -51,15 +51,17 @@ export const DEFAULT_PROFILE_PRIVACY: ProfilePrivacyPrefs = {
 /**
  * Extrai preferências de privacidade salvas dentro do JSONB `profiles.socials._privacy`.
  */
-export function extractProfilePrivacy(socials?: Record<string, any> | null): ProfilePrivacyPrefs {
-  if (!socials || typeof socials !== 'object') {
+export function extractProfilePrivacy(
+  socials?: Record<string, any> | null,
+): ProfilePrivacyPrefs {
+  if (!socials || typeof socials !== "object") {
     return { ...DEFAULT_PROFILE_PRIVACY };
   }
   const raw = socials._privacy;
   if (!raw) return { ...DEFAULT_PROFILE_PRIVACY };
   try {
-    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    if (!parsed || typeof parsed !== 'object') {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!parsed || typeof parsed !== "object") {
       return { ...DEFAULT_PROFILE_PRIVACY };
     }
     return {
@@ -75,11 +77,11 @@ export function extractProfileExtras(socials?: Record<string, any> | null): {
   pronouns: string;
   location: string;
 } {
-  if (!socials || typeof socials !== 'object') {
-    return { pronouns: '', location: '' };
+  if (!socials || typeof socials !== "object") {
+    return { pronouns: "", location: "" };
   }
   return {
-    pronouns: typeof socials._pronouns === 'string' ? socials._pronouns : '',
-    location: typeof socials._location === 'string' ? socials._location : '',
+    pronouns: typeof socials._pronouns === "string" ? socials._pronouns : "",
+    location: typeof socials._location === "string" ? socials._location : "",
   };
 }

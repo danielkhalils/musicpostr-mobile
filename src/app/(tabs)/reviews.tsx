@@ -1166,6 +1166,8 @@ const styles = StyleSheet.create({
   reviewCommentText: {
     fontSize: 13.5,
     lineHeight: 20,
+    fontFamily: Platform.OS === 'ios' ? 'System' : 'sans-serif',
+    fontWeight: '400',
     fontStyle: 'italic',
   },
   albumAttachmentRow: {
